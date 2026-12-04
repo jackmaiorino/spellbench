@@ -89,14 +89,14 @@ _INTRO = (
 )
 _HERO_SUBTITLE = (
     "Each bot's Elo minus the random bot's, averaged over the benchmarks it entered. "
-    "Whiskers show 95% intervals. "
+    "Whiskers show 95% intervals, approximated from pair-resampled intervals when combining benchmarks. "
     "The score compares skill above random across formats, not head-to-head results."
 )
 
 # The top table when the home view names one benchmark (``hero["headline"]``): {board} is its linked title.
 _HEADLINE_SUBTITLE = (
     "Each bot's Elo minus the random bot's on {board}, the current rated board. "
-    "Whiskers show 95% intervals."
+    "Whiskers show 95% pair-resampled intervals."
 )
 
 # How a benchmark pairs the decks of its pool, as the Hero note says it.
@@ -139,16 +139,20 @@ _METHOD_SECTIONS = (
     (
         "What counts",
         "Wins, losses, and draws count. A bot that times out, crashes, or answers with an illegal choice "
-        "forfeits that game, and a forfeit counts as a loss. Games the engine halts or stops at its step "
-        "limit are recorded and left out.",
+        "forfeits that game, and a forfeit counts as a loss, so a bot cannot escape a lost game by crashing. "
+        "Elo, ranks, intervals and the rated score count every forfeit as a loss. Forfeits are also shown apart "
+        "from finished-game results: each bot's record over finished games and each matchup's score over "
+        "finished games sit next to the rated numbers, with the denominators and the forfeit counts. Games the "
+        "engine halts or stops at its step limit are recorded and left out.",
     ),
     (
         "Ratings",
         "Ratings come from a Bradley-Terry fit over complete seat-swapped pairs. A draw counts as half a "
         "win, and every matchup with a complete pair gets one extra virtual draw so a perfect record still has a "
         "finite rating. "
-        "The random bot is the anchor: its Elo is fixed at 1000. The 95% intervals come from a bootstrap "
-        "that resamples whole pairs within each matchup.",
+        "The random bot is the anchor: its Elo is fixed at 1000. The 95% intervals are pair-resampled: a "
+        "bootstrap resamples whole seat-swapped pairs within each matchup, pooling the board's own decks. "
+        "They describe results on these decks and do not include deck-to-deck variation beyond them.",
     ),
     (
         "Bots that won or lost every game",
@@ -168,6 +172,24 @@ _METHOD_SECTIONS = (
         "averages the score over the benchmarks a bot entered and combines the per-benchmark errors as if "
         "independent, so its interval is approximate. The Hero score is not a head-to-head result.",
     ),
+)
+
+# What a board's interval resamples, by the kind a view names (``interval_kind``, "pairs" when it names none). The
+# published interval resamples seat-swapped pairs within each matchup, pooling the board's decks.
+_INTERVAL_KINDS = {
+    "pairs": (
+        "pair-resampled",
+        "Lines show 95% pair-resampled intervals: they resample seat-swapped pairs within each matchup, pooling this "
+        "board's decks, so they do not include deck-to-deck variation beyond these decks.",
+    ),
+}
+
+_FORFEIT_NOTE = (
+    "Elo counts each forfeit as a loss, so a bot cannot escape a lost game by crashing."
+)
+_GRID_SPLIT_NOTE = (
+    " The smaller figure is the share over finished games. The table below each affected grid shows both records, "
+    "their denominators and each side's forfeits. Rated shares use complete seat-swapped pairs."
 )
 
 _TAB_SCRIPT = """<script>
@@ -394,6 +416,9 @@ table.leaders tbody tr { border-bottom: 1px solid var(--border); }
 thead th.ci-cell svg.ticks { margin-top: 2px; }
 table.leaders .by .ident { display: inline-block; max-width: 15rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 .ci-text { color: var(--muted); font-size: 13px; }
+.sub { color: var(--muted); font-size: 11.5px; font-weight: 400; }
+thead th .sub { display: block; line-height: 1.2; }
+table.grid td .fin { display: block; color: var(--muted); font-size: 11.5px; line-height: 1.2; }
 .matchups { margin-top: 56px; }
 .matchups .note { margin: 4px 0 16px; }
 table.grid { width: auto; border-collapse: separate; border-spacing: 3px; }
@@ -506,7 +531,7 @@ def render_home(view: Mapping[str, Any]) -> str:
     if view.get("tracks"):
         main += ['<section id="tracks">', "<h2>Tracks</h2>"]
         main += [f'<figure class="chart"><img src="{_e(track["chart"])}" alt="{_e(track["title"])}: Elo above random '
-                 f'with 95% intervals"></figure>' for track in view["tracks"]]
+                 f'with 95% intervals based on pair-resampled results"></figure>' for track in view["tracks"]]
         main.append("</section>")
     return _page(
         site,
@@ -541,7 +566,8 @@ def render_benchmark(view: Mapping[str, Any]) -> str:
         f'<p class="lead">{_e(view["summary"])}</p>',
         f'<p class="meta">{meta}</p>',
         _tiles(view),
-        *([f'<figure class="chart"><img src="{_e(view["chart"])}" alt="Elo with 95% intervals for every rated bot">'
+        *([f'<figure class="chart"><img src="{_e(view["chart"])}" '
+           'alt="Elo with 95% pair-resampled intervals for every rated bot">'
            "</figure>"] if view.get("chart") else []),
         _leaderboards(view),
         _grid(view["grid"], _panel_opponents(view)),
@@ -722,7 +748,7 @@ def _model_rating(row: Mapping[str, Any]) -> str:
     elif lower == upper:
         detail = "interval not estimable"
     else:
-        detail = f"95% interval {format_margin(lower)} to {format_margin(upper)}"
+        detail = f"95% pair-resampled interval {format_margin(lower)} to {format_margin(upper)}"
     return f"<li>{link}: {rating} ({detail})</li>"
 
 
@@ -1087,7 +1113,8 @@ def _hero_bar(row: Mapping[str, Any], scale: tuple[float, float], ticks: Sequenc
                 f'<line x1="{low:.1f}%" y1="8" x2="{low:.1f}%" y2="16"/>'
                 f'<line x1="{high:.1f}%" y1="8" x2="{high:.1f}%" y2="16"/></g>'
             )
-            interval = "approximate 95% interval" if row["approximate"] else "95% interval"
+            interval = ("approximate 95% interval from pair-resampled results" if row["approximate"]
+                        else "95% pair-resampled interval")
             label += f", {interval} {format_margin(lower)} to {format_margin(upper)}"
     return (
         f'<svg class="bar" width="100%" height="24" role="img" aria-label="{_e(label)}">'
@@ -1349,12 +1376,15 @@ def _leaderboards(view: Mapping[str, Any]) -> str:
     table's scale and each bot keeps its position across those tabs. Each deck
     table is its own fit and gets its own scale.
     """
+    kind = view.get("interval_kind", "pairs")
+    interval_label, interval_note = _INTERVAL_KINDS[kind]
     overall_scale = _elo_scale(view["overall"])
     overall = [
         '<section data-panel="overall">',
         '<h2 class="panel-title">Overall</h2>',
-        _note("The random bot is the anchor, fixed at 1000. Lines show 95% intervals."),
-        _leader_table(view["overall"], overall_scale),
+        _note(f"The random bot is the anchor, fixed at 1000. {interval_note}"),
+        _note(_forfeit_note(view["overall"])),
+        _leader_table(view["overall"], overall_scale, kind),
         "</section>",
     ]
     by_deck = ['<h2 class="panel-title">By deck</h2>']
@@ -1365,7 +1395,11 @@ def _leaderboards(view: Mapping[str, Any]) -> str:
                                  "Off-mirror games are under Deck matchups."))
         else:
             by_deck.append(_note(f"Each deck is rated on its own games ({pairs} per matchup), still anchored on the random bot."))
-        by_deck += [_deck_section(table) for table in view["deck_tables"]]
+        by_deck.append(_note(f"Each {interval_label} interval resamples that deck's pairs only."))
+        deck_rows = [row for table in view["deck_tables"] if table["status"] == "ok" for row in table["rows"]]
+        if _has_forfeits(deck_rows):
+            by_deck.append(_note(_forfeit_note(deck_rows)))
+        by_deck += [_deck_section(table, kind) for table in view["deck_tables"]]
     elif view.get("deck_slices") is False:
         by_deck.append(_note("This board publishes no per-deck bot ratings: its matchups play too few pairs of one "
                              "deck pairing to rate a deck's games on their own. Scores by deck are under Deck "
@@ -1375,7 +1409,7 @@ def _leaderboards(view: Mapping[str, Any]) -> str:
     by_style = ['<h2 class="panel-title">By training style</h2>']
     if view["style_tables"]:
         by_style.append(_note("The overall ratings and ranks, filtered by training-style tag."))
-        by_style += [_style_section(table, overall_scale) for table in view["style_tables"]]
+        by_style += [_style_section(table, overall_scale, kind) for table in view["style_tables"]]
     else:
         by_style.append(_note("No training-style tags yet."))
     panels = (("overall", "Overall", overall), ("deck", "By deck", by_deck), ("style", "By training style", by_style))
@@ -1395,9 +1429,9 @@ def _leaderboards(view: Mapping[str, Any]) -> str:
     return "\n".join(parts)
 
 
-def _deck_section(table: Mapping[str, Any]) -> str:
+def _deck_section(table: Mapping[str, Any], kind: str = "pairs") -> str:
     if table["status"] == "ok":
-        content = _leader_table(table["rows"], _elo_scale(table["rows"]))
+        content = _leader_table(table["rows"], _elo_scale(table["rows"]), kind)
     else:
         reason = _e(table["reason"] or table["status"])
         if table["fit_error"]:  # the fit's own words, on hover
@@ -1407,9 +1441,9 @@ def _deck_section(table: Mapping[str, Any]) -> str:
     return f'<section data-panel="deck" data-deck="{label}">\n<h3>{label}</h3>\n{content}\n</section>'
 
 
-def _style_section(table: Mapping[str, Any], scale: tuple[float, float]) -> str:
+def _style_section(table: Mapping[str, Any], scale: tuple[float, float], kind: str = "pairs") -> str:
     tag = _e(table["tag"])
-    return f'<section data-panel="style" data-tag="{tag}">\n<h3>{tag}</h3>\n{_leader_table(table["rows"], scale)}\n</section>'
+    return f'<section data-panel="style" data-tag="{tag}">\n<h3>{tag}</h3>\n{_leader_table(table["rows"], scale, kind)}\n</section>'
 
 
 def _elo_scale(rows: Sequence[Mapping[str, Any]]) -> tuple[float, float]:
@@ -1430,15 +1464,53 @@ def _row_bound(row: Mapping[str, Any]) -> str | None:
     return _bound_kind(row["bound"])
 
 
-def _leader_table(rows: Sequence[Mapping[str, Any]], scale: tuple[float, float]) -> str:
-    """One leaderboard; every row's interval bar is drawn on ``scale``, under an Elo axis in the header."""
+def _has_forfeits(rows: Sequence[Mapping[str, Any]]) -> bool:
+    """Whether a leaderboard shows its forfeit split: some row has a forfeit, lost or won, and its finished record."""
+    return any("finished" in row and (row["forfeits"] or row.get("forfeits_won")) for row in rows)
+
+
+def _forfeit_note(rows: Sequence[Mapping[str, Any]]) -> str:
+    """The note on how forfeits count; once a row has one, it says where the finished-game results are."""
+    if not _has_forfeits(rows):
+        return _FORFEIT_NOTE
+    return (f"{_FORFEIT_NOTE} The Finished W-D-L column leaves forfeits out and shows its denominator: it takes out "
+            "the games a bot forfeited and the games it won because its opponent forfeited.")
+
+
+def _finished_cell(row: Mapping[str, Any]) -> str:
+    """A row's record over finished games with its denominator; its title says what came out."""
+    finished = row.get("finished")
+    if finished is None:
+        return "<td></td>"
+    lost, won = row["forfeits"], row.get("forfeits_won", 0)
+    title = (f"Rated {row['wins']}-{row['draws']}-{row['losses']} of {row['games']}; "
+             f"{_count(lost, 'forfeit')} by this bot (rated as losses)")
+    won_text = f"{_count(won, 'game')} won because an opponent forfeited" if won else ""
+    if won_text:
+        title += f" and {won_text}"
+    accessible = f'<span class="sr-only">. {won_text}.</span>' if won_text else ""
+    return (f'<td class="num finished" title="{_e(title)}">'
+            f'{finished["wins"]}-{finished["draws"]}-{finished["losses"]} of {finished["games"]}{accessible}</td>')
+
+
+def _leader_table(rows: Sequence[Mapping[str, Any]], scale: tuple[float, float], kind: str = "pairs") -> str:
+    """One leaderboard; every row's interval bar is drawn on ``scale``, under an Elo axis in the header.
+
+    A table with a forfeit among its rows adds the Finished W-D-L column: the record over finished games, with its
+    denominator, after the rated W-D-L (forfeits counted as losses) and the forfeit count.
+    """
     ticks = _ticks(scale)
+    finished = _has_forfeits(rows)
+    interval_label = _INTERVAL_KINDS[kind][0]
     head = (
         '<thead><tr><th scope="col" class="num" aria-label="Rank">#</th><th scope="col">Bot</th>'
         '<th scope="col" class="num">Elo</th>'
-        f'<th scope="col" class="ci-cell">95% interval{_axis_labels(ticks, scale, lambda value: f"{value:.0f}")}</th>'
+        f'<th scope="col" class="ci-cell">95% interval <span class="sub">{interval_label}</span>'
+        f'{_axis_labels(ticks, scale, lambda value: f"{value:.0f}")}</th>'
         '<th scope="col" class="num">W-D-L</th><th scope="col" class="num">Games</th>'
-        '<th scope="col" class="num">Forfeits</th></tr></thead>'
+        '<th scope="col" class="num">Forfeits</th>'
+        + ('<th scope="col" class="num">Finished W-D-L</th>' if finished else "")
+        + "</tr></thead>"
     )
     return "\n".join(
         [
@@ -1446,7 +1518,7 @@ def _leader_table(rows: Sequence[Mapping[str, Any]], scale: tuple[float, float])
             '<table class="leaders">',
             head,
             "<tbody>",
-            *(_leader_row(row, scale, ticks) for row in rows),
+            *(_leader_row(row, scale, ticks, finished, interval_label) for row in rows),
             "</tbody>",
             "</table>",
             "</div>",
@@ -1454,7 +1526,9 @@ def _leader_table(rows: Sequence[Mapping[str, Any]], scale: tuple[float, float])
     )
 
 
-def _leader_row(row: Mapping[str, Any], scale: tuple[float, float], ticks: Sequence[float]) -> str:
+def _leader_row(
+    row: Mapping[str, Any], scale: tuple[float, float], ticks: Sequence[float], finished: bool, interval_label: str,
+) -> str:
     bound = _row_bound(row)
     rank = "-" if row["rank"] is None else str(row["rank"])
     bot = f'<span class="label">{_model_link("../../", row["name"], row["label"], row["description"])}</span>'
@@ -1481,16 +1555,19 @@ def _leader_row(row: Mapping[str, Any], scale: tuple[float, float], ticks: Seque
             f'<td class="num rank">{rank}</td>',
             f'<td class="bot">{bot}</td>',
             f'<td class="num elo">{elo}</td>',
-            f'<td class="ci-cell">{_interval_bar(row, scale, ticks, bound)}</td>',
+            f'<td class="ci-cell">{_interval_bar(row, scale, ticks, bound, interval_label)}</td>',
             f'<td class="num">{row["wins"]}-{row["draws"]}-{row["losses"]}</td>',
             f'<td class="num">{row["games"]}</td>',
             f'<td class="num">{row["forfeits"]}</td>',
+            *([_finished_cell(row)] if finished else []),
             "</tr>",
         ]
     )
 
 
-def _interval_bar(row: Mapping[str, Any], scale: tuple[float, float], ticks: Sequence[float], bound: str | None) -> str:
+def _interval_bar(
+    row: Mapping[str, Any], scale: tuple[float, float], ticks: Sequence[float], bound: str | None, interval_label: str,
+) -> str:
     """A dot at the Elo and a line across its 95% interval, over the axis's gridlines and a dashed line at the
     random bot's 1000; empty for an unrated row. The label is also the hover text.
 
@@ -1532,7 +1609,7 @@ def _interval_bar(row: Mapping[str, Any], scale: tuple[float, float], ticks: Seq
         elif interval is None:
             label = f"Elo {elo}, no interval"
         else:
-            label = f"Elo {elo}, 95% interval {format_elo(interval[0])} to {format_elo(interval[1])}"
+            label = f"Elo {elo}, 95% {interval_label} interval {format_elo(interval[0])} to {format_elo(interval[1])}"
     marks.append(f'<circle cx="{x:.1f}%" cy="8" r="4" fill="currentColor"/></g>')
     return (
         f'<svg class="ci" width="100%" height="16" role="img" aria-label="{_e(label)}">'
@@ -1562,6 +1639,9 @@ def _grid(grid: Mapping[str, Any], panel: Sequence[str] | None = None) -> str:
             "Entrants play the reference panel, not one another, so the columns are the panel's bots. "
             "Each cell is the row bot's share of the points against the column bot."
         )
+    forfeits_table = _matchup_forfeits(labels, grid["cells"], columns)
+    if forfeits_table:
+        note += " Forfeits count as losses in that share." + _GRID_SPLIT_NOTE
     legend = (
         '<div class="legend" aria-hidden="true"><span>row bot behind</span><span class="ramp"></span>'
         "<span>row bot ahead</span><span class=\"key none\"></span><span>not measured</span></div>"
@@ -1580,6 +1660,7 @@ def _grid(grid: Mapping[str, Any], panel: Sequence[str] | None = None) -> str:
             "</tbody>",
             "</table>",
             "</div>",
+            *([forfeits_table] if forfeits_table else []),
             "</section>",
         ]
     )
@@ -1608,7 +1689,73 @@ def _grid_cell(row: tuple[str, str], col: tuple[str, str], cell: Mapping[str, An
         f"{_e(row[1])} vs {_e(col[1])}: {share} of the points, "
         f"over {_count(pairs, 'complete pair')} ({_count(2 * pairs, 'game')})"
     )
-    return f'<td {position} title="{sample}"{tint}>{share}</td>'
+    return f'<td {position} title="{sample}{_finished_title(cell, row[1], col[1])}"{tint}>{share}{_finished_mark(cell)}</td>'
+
+
+def _finished_mark(cell: Mapping[str, Any]) -> str:
+    """The share over finished games under a cell's rated share; empty for a cell without forfeits."""
+    finished = cell.get("finished")
+    if finished is None:
+        return ""
+    share = "n/a" if finished["score"] is None else format_share(finished["score"])
+    forfeits = finished["forfeits"] + finished["opponent_forfeits"]
+    return (f'<span class="fin"><span class="sr-only">. Finished share </span>{share}'
+            f'<span class="sr-only"> over {_count(finished["games"], "finished game")} '
+            f'with {_count(forfeits, "forfeit")} excluded.</span></span>')
+
+
+def _finished_title(cell: Mapping[str, Any], row: str, col: str) -> str:
+    """What a cell's hover adds for a matchup with forfeits: the rated and the finished records with their
+    denominators, the finished share, and each side's forfeits. The rated share, which counts each forfeit as a
+    loss, stays the cell's figure."""
+    finished = cell.get("finished")
+    if finished is None:
+        return ""
+    rated = finished["rated"]
+    share = "no finished games" if finished["score"] is None else f"{format_share(finished['score'])} of the points"
+    forfeits = finished["forfeits"] + finished["opponent_forfeits"]
+    return (
+        f"; rated {rated['wins']}-{rated['draws']}-{rated['losses']} of {rated['games']}; "
+        f"finished {finished['wins']}-{finished['draws']}-{finished['losses']} of {finished['games']} ({share}); "
+        f"{_count(forfeits, 'forfeit')} ({finished['forfeits']} by {_e(row)}, {finished['opponent_forfeits']} by {_e(col)})"
+    )
+
+
+def _matchup_forfeits(
+    labels: Sequence[str], cells: Sequence[Sequence[Mapping[str, Any] | None]], columns: Sequence[int],
+) -> str:
+    """List each visible matchup with forfeits once, from the first displayed side's perspective."""
+    seen = set()
+    rows = []
+    for i, line in enumerate(cells):
+        for j in columns:
+            cell = line[j]
+            if cell is None or "finished" not in cell or (j, i) in seen:
+                continue
+            seen.add((i, j))
+            row, col = _e(labels[i]), _e(labels[j])
+            finished = cell["finished"]
+            rated = finished["rated"]
+            finished_share = "n/a" if finished["score"] is None else format_share(finished["score"])
+            forfeits = finished["forfeits"] + finished["opponent_forfeits"]
+            rows.append(
+                f'<tr><th scope="row">{row} vs {col}</th>'
+                f'<td class="num">{rated["wins"]}-{rated["draws"]}-{rated["losses"]} of {rated["games"]} '
+                f'({format_share(cell["score"])})</td>'
+                f'<td class="num">{finished["wins"]}-{finished["draws"]}-{finished["losses"]} of {finished["games"]} '
+                f'({finished_share})</td>'
+                f'<td>{forfeits} total ({finished["forfeits"]} by {row}, {finished["opponent_forfeits"]} by {col})</td></tr>'
+            )
+    if not rows:
+        return ""
+    return "\n".join([
+        '<div class="table-wrap">',
+        '<table class="attribution matchup-forfeits">',
+        '<caption>Matchups with forfeits (records from the first side)</caption>',
+        '<thead><tr><th scope="col">Matchup</th><th scope="col" class="num">Rated W-D-L and share</th>'
+        '<th scope="col" class="num">Finished W-D-L and share</th><th scope="col">Forfeits by side</th></tr></thead>',
+        '<tbody>', *rows, '</tbody>', '</table>', '</div>',
+    ])
 
 
 def _deck_grid(grid: Mapping[str, Any]) -> str:
@@ -1618,19 +1765,30 @@ def _deck_grid(grid: Mapping[str, Any]) -> str:
     bot's score against even, by its own deck and by its opponent's.
     """
     decks = grid["decks"]
+    columns = range(len(decks))
     head = "".join(f'<th scope="col">{_e(deck)}</th>' for deck in decks)
+    forfeits_tables = [_matchup_forfeits(decks, report["cells"], columns) for report in grid["reports"]]
+    note = " Forfeits count as losses in that share."
+    if any(forfeits_tables):
+        note += _GRID_SPLIT_NOTE
     parts = ['<section class="matchups deck-grid">', "<h2>Deck matchups</h2>",
              _note("Every pairing of the pool's decks, with each bot piloting both sides of every pair, so pilot skill "
-                   "cancels. Each cell is the row deck's share of the points against the column deck.")]
-    for report in grid["reports"]:
+                   "cancels. Each cell is the row deck's share of the points against the column deck."
+                   + note),
+             _note("Cell and Deck Elo intervals are 95% pair-resampled intervals. Cells resample seat-swapped pairs "
+                   "from their own deck matchup. Deck Elo resamples those pairs within each deck matchup and refits "
+                   "the pool's deck ratings.")]
+    for report, forfeits_table in zip(grid["reports"], forfeits_tables, strict=True):
         title = "All games" if report["pilots"] == "all" else "Strong pilots (top half of the table)"
         rows = []
         for i, deck in enumerate(decks):
-            tds = "".join(_deck_cell(deck, decks[j], report["cells"][i][j], i == j) for j in range(len(decks)))
+            tds = "".join(_deck_cell(deck, decks[j], report["cells"][i][j], i == j) for j in columns)
             rows.append(f'<tr><th scope="row">{_e(deck)}</th>{tds}</tr>')
         parts += [f"<h3>{title}</h3>", '<div class="table-wrap">', '<table class="grid">',
                   f'<thead><tr><th scope="col"><span class="sr-only">Deck</span></th>{head}</tr></thead>',
                   "<tbody>", *rows, "</tbody>", "</table>", "</div>"]
+        if forfeits_table:
+            parts.append(forfeits_table)
         if report["ratings"]:
             body = []
             for row in report["ratings"]:
@@ -1641,7 +1799,7 @@ def _deck_grid(grid: Mapping[str, Any]) -> str:
             parts += ['<div class="table-wrap">', '<table class="deck-elo">',
                       "<caption>Deck Elo (the average deck is 1500)</caption>",
                       '<thead><tr><th scope="col">Deck</th><th scope="col" class="num">Elo</th>'
-                      '<th scope="col" class="num">95% interval</th></tr></thead>',
+                      '<th scope="col" class="num">95% pair-resampled interval</th></tr></thead>',
                       "<tbody>", *body, "</tbody>", "</table>", "</div>"]
             if report["residual"] is not None:
                 parts.append(_note(f"Matchups are not fully transitive: the observed shares differ from what the "
@@ -1678,8 +1836,9 @@ def _deck_cell(row: str, col: str, cell: Mapping[str, Any] | None, self_cell: bo
     if "complete_pairs" in cell:
         title += f", over {_count(cell['complete_pairs'], 'complete pair')} ({_count(2 * cell['complete_pairs'], 'game')})"
     if cell.get("low") is not None:
-        title += f", 95% interval {format_share(cell['low'])} to {format_share(cell['high'])}"
-    return f'<td {position} title="{title}"{tint}>{share}</td>'
+        title += f", 95% pair-resampled interval {format_share(cell['low'])} to {format_share(cell['high'])}"
+    title += _finished_title(cell, row, col)
+    return f'<td {position} title="{title}"{tint}>{share}{_finished_mark(cell)}</td>'
 
 
 def _details(view: Mapping[str, Any]) -> str:

@@ -68,7 +68,7 @@ from ..arena.validate import validate_tournament_dir
 from ..bench import definition, panel
 from ..errors import MalformedJsonError
 from ..messages import ENGINE_DEFAULT_KEYS, EngineIdentity
-from . import charts, hero, render
+from . import charts, forfeits as forfeit_split, hero, render
 
 REPO_URL = "https://github.com/jackmaiorino/spellbench"
 SITE_URL = "https://jackmaiorino.github.io/spellbench/"
@@ -151,6 +151,7 @@ class _Run:
     newer_runs: tuple[dict[str, Any], ...]  # the runs published after this one: name, status, rated
     withheld_runs: tuple[dict[str, Any], ...] = ()
     snapshot: bool = False
+    forfeits: forfeit_split.Forfeits = forfeit_split.Forfeits()  # the board's forfeited games, from its ledger
 
 
 def build_site(benchmarks_dir: Path, out_dir: Path) -> list[str]:
@@ -478,6 +479,7 @@ def _read_run(run_dir: Path, newer_runs: tuple[dict[str, Any], ...]) -> _Run:
         config=config,
         manifest=manifest,
         newer_runs=newer_runs,
+        forfeits=forfeit_split.collect(rows),
     )
 
 
@@ -486,17 +488,21 @@ def _read_snapshot(directory: Path, newer_runs: tuple[dict[str, Any], ...]) -> _
     config = TournamentConfig.from_json(store.read_json(directory / store.CONFIG_NAME))
     files = {name: (directory / name).read_bytes() for name in (store.MANIFEST_NAME, *snapshot.FILES)}
     rows = []
+    board_rows = []  # the games the board was fitted from: each receipt's matchup blocks, whole
     for receipt in manifest["sources"]:
         source = snapshot.source_directory(directory, receipt["run"])
         for name in RUN_FILES:
             files[f"sources/{receipt['run']}/{name}"] = (source / name).read_bytes()
-        rows.extend(parse_ledger(store.read_jsonl(source / store.LEDGER_NAME)))
+        source_rows = parse_ledger(store.read_jsonl(source / store.LEDGER_NAME))
+        rows.extend(source_rows)
+        chosen = {tuple(sorted(pair)) for pair in receipt["matchups"]}
+        board_rows.extend(row for row in source_rows if tuple(sorted(seat.name for seat in row.seats)) in chosen)
     return _Run(name=directory.name, legacy=False, files=files, format=config.format,
         decks=_deck_labels(config, rows), pairs_per_deck=config.pairs_per_matchup // len(config.deck_pool or (1,)),
         entries={spec.name: _entry(spec) for spec in config.bots}, engine=manifest["engine"],
         owners={entry.name: entry.owner for entry in registry.read_registry(directory / store.REGISTRY_NAME)},
         board=store.read_json(directory / store.LEADERBOARD_JSON_NAME), config=config, manifest=manifest,
-        newer_runs=newer_runs, snapshot=True)
+        newer_runs=newer_runs, snapshot=True, forfeits=forfeit_split.collect(board_rows))
 
 
 def _read_legacy_run(run_dir: Path, newer_runs: tuple[dict[str, Any], ...]) -> _Run:
@@ -516,6 +522,8 @@ def _read_legacy_run(run_dir: Path, newer_runs: tuple[dict[str, Any], ...]) -> _
         config=None,
         manifest=None,
         newer_runs=newer_runs,
+        forfeits=forfeit_split.collect(
+            legacy_v1.parse_ledger(store.read_jsonl(run_dir / store.LEDGER_NAME, schema=legacy_v1.LEDGER_SCHEMA_V1))),
     )
 
 
@@ -851,7 +859,7 @@ def _benchmark_view(benchmark: definition.Benchmark, run: _Run, stale: frozenset
         for name, owner in run.owners.items()
     }
     anchor_id = board["anchor"]["bot_id"]
-    overall = _leader_rows(board["rows"], anchor_id, display)
+    overall = _leader_rows(board["rows"], anchor_id, display, run.forfeits.by_bot())
     tags = sorted({tag for row in overall for tag in row["tags"]})
     return {
         "site": _SITE,
@@ -876,12 +884,12 @@ def _benchmark_view(benchmark: definition.Benchmark, run: _Run, stale: frozenset
             **_run_secrets(run),
         },
         "overall": overall,
-        "deck_tables": [_deck_table(deck_slice, anchor_id, display) for deck_slice in board["slices"]["deck"]],
+        "deck_tables": [_deck_table(deck_slice, anchor_id, display, run.forfeits) for deck_slice in board["slices"]["deck"]],
         "style_tables": [{"tag": tag, "rows": [row for row in overall if tag in row["tags"]]} for tag in tags],
-        "grid": _grid(board["rows"], board["matchups"], display),
+        "grid": _grid(board["rows"], board["matchups"], display, run.forfeits),
         "deck_pairing": run.config.deck_pairing if run.config is not None else "mirror",
         "deck_slices": run.config.deck_slices if run.config is not None else True,
-        "deck_grid": _deck_grid(board.get("deck_grid"), display),
+        "deck_grid": _deck_grid(board.get("deck_grid"), display, run.forfeits),
     }
 
 
@@ -993,17 +1001,28 @@ def _display_of(bot: definition.BenchmarkBot | None, name: str, owner: str) -> d
 
 
 def _leader_rows(
-    rows: Sequence[Mapping[str, Any]], anchor_id: str, display: Mapping[str, Mapping[str, Any]]
+    rows: Sequence[Mapping[str, Any]],
+    anchor_id: str,
+    display: Mapping[str, Mapping[str, Any]],
+    forfeits: Mapping[str, tuple[int, int]] = {},
 ) -> list[dict[str, Any]]:
     """Leaderboard rows (overall or one deck's), in leaderboard order.
 
     ``version`` is the rated bot's registry version. ``bound`` marks a rating
     that is only a bound (``hero.rating_bound``); the anchor's rating is
-    fixed, so it never is.
+    fixed, so it never is. ``forfeits`` is the ledger's (forfeits lost, games
+    won by an opponent's forfeit) by bot id for these rows' games; each row
+    adds ``finished``, its record over finished games, and ``forfeits_won``.
+    The rated ``wins``, ``draws``, ``losses`` and ``games`` are unchanged.
     """
     views = []
     for row in rows:
         anchor = row["bot_id"] == anchor_id
+        lost, won = forfeits.get(row["bot_id"], (0, 0))
+        if lost != row["forfeit_losses"]:
+            raise SiteError(
+                f"{row['name']}: the ledger has {lost} forfeit losses but the leaderboard counts {row['forfeit_losses']}"
+            )
         views.append(
             {
                 "rank": row["rank"],
@@ -1020,13 +1039,19 @@ def _leader_rows(
                 "losses": row["losses"],
                 "games": row["games"],
                 "forfeits": row["forfeit_losses"],
+                "forfeits_won": won,
+                "finished": forfeit_split.finished_record(
+                    row["wins"], row["draws"], row["losses"], row["games"], lost, won),
             }
         )
     return views
 
 
 def _deck_table(
-    deck_slice: Mapping[str, Any], anchor_id: str, display: Mapping[str, Mapping[str, Any]]
+    deck_slice: Mapping[str, Any],
+    anchor_id: str,
+    display: Mapping[str, Mapping[str, Any]],
+    forfeits: forfeit_split.Forfeits = forfeit_split.Forfeits(),
 ) -> dict[str, Any]:
     """One deck's table from ``slices.deck``, with a reason for readers when it is not rated.
 
@@ -1046,12 +1071,16 @@ def _deck_table(
         "status": status,
         "reason": reason,
         "fit_error": fit_error,
-        "rows": _leader_rows(deck_slice["rows"], anchor_id, display),
+        "rows": _leader_rows(deck_slice["rows"], anchor_id, display,
+                             forfeits.by_bot(forfeit_split.pairing_key(deck_slice["decks"])) if "decks" in deck_slice else {}),
     }
 
 
 def _grid(
-    rows: Sequence[Mapping[str, Any]], matchups: Sequence[Mapping[str, Any]], display: Mapping[str, Mapping[str, Any]]
+    rows: Sequence[Mapping[str, Any]],
+    matchups: Sequence[Mapping[str, Any]],
+    display: Mapping[str, Mapping[str, Any]],
+    forfeits: forfeit_split.Forfeits = forfeit_split.Forfeits(),
 ) -> dict[str, Any]:
     """Each overall bot's share of the points against each other, over complete pairs.
 
@@ -1059,9 +1088,12 @@ def _grid(
     complement. A cell carries the matchup's rated ``games`` and the
     ``complete_pairs`` the share is computed over. The diagonal, a pair of
     bots without a matchup, and a matchup without complete pairs
-    (``a_score`` null) have no cell.
+    (``a_score`` null) have no cell. A matchup with forfeits (from the ledger,
+    ``forfeits``) adds ``finished`` to its cells: the row bot's record and
+    score over the matchup's finished games, with each side's forfeits.
     """
     by_bots = {frozenset((matchup["a_bot_id"], matchup["b_bot_id"])): matchup for matchup in matchups}
+    lost_by_matchup = forfeits.by_matchup()
     cells: list[list[dict[str, Any] | None]] = []
     for i, row in enumerate(rows):
         line: list[dict[str, Any] | None] = []
@@ -1072,7 +1104,18 @@ def _grid(
                 continue
             num, den = matchup["a_score"]["num"], matchup["a_score"]["den"]
             share = num / den if matchup["a_bot_id"] == row["bot_id"] else (den - num) / den
-            line.append({"score": share, "games": matchup["games"], "complete_pairs": matchup["complete_pairs"]})
+            cell = {"score": share, "games": matchup["games"], "complete_pairs": matchup["complete_pairs"]}
+            lost_a, lost_b = lost_by_matchup.get((matchup["a_bot_id"], matchup["b_bot_id"]), (0, 0))
+            if lost_a or lost_b:
+                mine, theirs = (lost_a, lost_b) if matchup["a_bot_id"] == row["bot_id"] else (lost_b, lost_a)
+                wins, losses = ((matchup["a_wins"], matchup["b_wins"]) if matchup["a_bot_id"] == row["bot_id"]
+                                else (matchup["b_wins"], matchup["a_wins"]))
+                record = forfeit_split.finished_record(wins, matchup["draws"], losses, matchup["games"], mine, theirs)
+                cell["finished"] = {**record, "score": forfeit_split.finished_score(record),
+                                    "forfeits": mine, "opponent_forfeits": theirs,
+                                    "rated": {"wins": wins, "draws": matchup["draws"], "losses": losses,
+                                              "games": matchup["games"]}}
+            line.append(cell)
         cells.append(line)
     return {
         "names": [row["name"] for row in rows],
@@ -1086,11 +1129,17 @@ def _share(value: Mapping[str, int] | None) -> float | None:
     return None if value is None else value["num"] / value["den"]
 
 
-def _deck_grid(grid: Mapping[str, Any] | None, display: Mapping[str, Mapping[str, Any]]) -> dict[str, Any] | None:
+def _deck_grid(
+    grid: Mapping[str, Any] | None,
+    display: Mapping[str, Mapping[str, Any]],
+    forfeits: forfeit_split.Forfeits = forfeit_split.Forfeits(),
+) -> dict[str, Any] | None:
     """The leaderboard's ``deck_grid`` for the page: full matrices, deck Elo rows and robustness scores.
 
     A stored cell holds the earlier deck's score; the page shows both halves, the later deck's as the complement
-    (its interval mirrored). None when the board has no grid or the grid was skipped.
+    (its interval mirrored). None when the board has no grid or the grid was skipped. A cell whose games hold
+    forfeits (from the ledger, ``forfeits``; the strong-pilot report counts the games between its pilots) adds
+    ``finished``, each half's score over finished games.
     """
     if grid is None or grid["status"] != "ok":
         return None
@@ -1101,6 +1150,7 @@ def _deck_grid(grid: Mapping[str, Any] | None, display: Mapping[str, Mapping[str
         if report["status"] != "ok":
             continue
         cells: list[list[dict[str, Any] | None]] = [[None] * len(decks) for _ in decks]
+        lost_by_cell = forfeits.by_decks(decks, report["bot_ids"] if report["pilots"] != "all" else None)
         for cell in report["cells"]:
             if cell["score"] is None:
                 continue
@@ -1112,6 +1162,18 @@ def _deck_grid(grid: Mapping[str, Any] | None, display: Mapping[str, Mapping[str
             cells[i][j] = {**base, "score": score, "low": low, "high": high}
             cells[j][i] = {**base, "score": 1 - score, "low": None if high is None else 1 - high,
                            "high": None if low is None else 1 - low}
+            lost_first, lost_second = lost_by_cell.get((i, j), (0, 0))  # the stored cell's i is the earlier deck
+            if lost_first or lost_second:
+                record = forfeit_split.finished_record(
+                    cell["wins"], cell["draws"], cell["losses"], cell["games"], lost_first, lost_second)
+                share = forfeit_split.finished_score(record)
+                rated = {key: cell[key] for key in ("wins", "draws", "losses", "games")}
+                cells[i][j]["finished"] = {**record, "score": share, "forfeits": lost_first,
+                                           "opponent_forfeits": lost_second, "rated": rated}
+                cells[j][i]["finished"] = {**record, "wins": record["losses"], "losses": record["wins"],
+                                           "score": None if share is None else 1 - share,
+                                           "forfeits": lost_second, "opponent_forfeits": lost_first,
+                                           "rated": {**rated, "wins": rated["losses"], "losses": rated["wins"]}}
         deck_ratings = report["deck_ratings"]
         rated = deck_ratings is not None and deck_ratings["status"] == "ok"
         reports.append({

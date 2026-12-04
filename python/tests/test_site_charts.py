@@ -43,6 +43,7 @@ def test_benchmark_chart_draws_every_rated_row_with_bounds_and_the_heuristic_lin
     assert "unplayed" not in svg
     assert "&gt; 1800 (bound)" in svg  # all wins: a lower bound, not an interval
     assert "1500 [1440, 1560]" in svg
+    assert "95% pair-resampled intervals for bots" in svg
     assert 'class="ref"' in svg and "heuristic is not on this board" not in svg
     assert "strong (reference)" not in svg and "heuristic (reference)" in svg
     assert "UNRATED PREVIEW" not in svg
@@ -79,6 +80,7 @@ def test_human_estimate_needs_enough_games_and_bounds_a_perfect_record():
     wins = [ledger_row("p0", "p0")] * 10
     svg = charts.benchmark_chart("fixture", "t", BOARD, label="x", sessions=[session(wins)])
     assert "human (human, descriptive)" in svg and "(bound), 10 games" in svg
+    assert "95% likelihood interval" in svg
     value, lower, upper, bound = charts.human_estimate([(1500.0, 1.0)] * 10)
     assert value is None and upper is None and bound == "lower" and 1500 < lower < 1900
     mixed = [(1500.0, 1.0)] * 6 + [(1500.0, 0.0)] * 4
