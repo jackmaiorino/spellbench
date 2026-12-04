@@ -5,17 +5,19 @@ In a rated Spellbench run, the two games of a seat-swapped pair always get indep
 After a protocol v2 run finishes, its `manifest.json` reveals `secrets.run_secret`. Anyone can then run an unrated deal-swap replay on selected games from that published run:
 
 ```bash
-uv run spellbench deal-swap <published-run-dir> --out <out-dir> [--matchup BOT_A,BOT_B] [--games i,j,...] [--workers N] [--same-seats]
+uv run spellbench deal-swap <published-run-dir> --out <out-dir> [--matchup BOT_A,BOT_B] [--games i,j,...] [--workers N] [--same-seats] [--placement TEXT]
 ```
 
 ## What it does
 
 For each selected original game (by default, every game in the ledger, or every game of `--matchup BOT_A,BOT_B`), `spellbench deal-swap`:
 
-1. Verifies that `<published-run-dir>` is a published protocol v2 run whose `run_secret` is revealed and matches its commitment. Runs whose secret is unrevealed, withheld, or mismatched are refused.
-2. Starts the run's original engine and bot builds in fresh processes per game, reusing the arena runner, worker pool, validation, and clock handling with the run's recorded decks, rules, limits, and `time_control`.
-3. Replays each selected game with its original `game_index` and `game_id` (and therefore the same derived `game_secret`, initial shuffles, seat decks, and starting seat), swapping the two bots between `p0` and `p1`.
-4. With `--same-seats`, replays without swapping seats as a determinism self-check and reports how many replays reproduced the original `game_digest`.
+1. Verifies that `<published-run-dir>` is a published protocol v2 run with a readable `COMMITMENT.json`, matching manifest file digests (`store.verify_file_digests`), and a revealed `run_secret` that hashes to its commitment. Runs whose secret is unrevealed, withheld, or mismatched, or whose published files fail digest verification, are refused.
+2. Refuses runs whose selected games include hosted-model (paid inference) entrants outright, so an unrated replay never spends against hosted inference budgets.
+3. Enforces original engine and bot identities before play: the engine's `hello` identity is checked against `manifest.json` (and each replayed row's engine provenance against the original row's), every participating bot's current `bot_id` (including checkpoint SHA-256) is checked against `registry.json` and `matches.jsonl`, and configured `evaluation_engine_identity` and bot `evaluation_identity` file hashes are verified. All launch files are pinned and verified before and after play.
+4. Plans the launch through the arena launch guard (`plan_for`: disk reserve check, qualification, and `--placement` for substantial runs) and starts fresh engine and bot processes per game, reusing the arena runner, worker pool, validation, and clock handling with the run's recorded decks, rules, limits, and `time_control`.
+5. Replays each selected game with its original `game_index` and `game_id` (and therefore the same derived `game_secret`, initial shuffles, and seat decks), swapping the two bots between `p0` and `p1`. Under `host_assigned`, the starting seat comes from `rules.starting_seat` rather than from the game secret; under `toss_winner_chooses`, the starting-player toss is derived from the game secret.
+6. With `--same-seats`, replays without swapping seats as a determinism self-check and reports how many replays reproduced the original `game_digest`.
 
 ### Agent seeds
 
@@ -23,7 +25,7 @@ Agent seeds follow the seat (`agent_seed_policy: "seat_seed"`): each bot receive
 
 ## Outputs and counts
 
-All output is written strictly under `--out`, which must not be inside `benchmarks/` and must not overlap the source run directory. Published files are never modified, and no ratings are computed or written.
+All output is written strictly under `--out`, which must not be inside `benchmarks/` (matched case-insensitively, so unrated output stays separate from published benchmark trees) and must not overlap the source run directory. Published files are never modified, no ratings are computed or written, and an aborted or interrupted replay leaves no partial output in `--out`.
 
 `--out` receives:
 
@@ -40,9 +42,11 @@ For each comparison (named by its two bots), the summary reports plain counts ac
 - `split`: both games ended naturally with a winner, without the same seat or the same distinct bot winning both (for example, a non-deterministic flip under `--same-seats` or in self-play).
 - `draws`, `forfeits`, `halts`, `truncations`, and `failed_replays`: counted apart from natural decisive comparisons.
 
+Under `--same-seats`, seats are not swapped, so one decisive natural game where the same side wins both counts in both a seat column (`both_p0` or `both_p1`) and a bot column (`both_by_bot[<bot>]`); those columns overlap and do not sum to the game count.
+
 ## Limits
 
-The shared game secret fixes only the initial randomness (opening hands, initial library order, and starting seat):
+The shared game secret fixes only the initial randomness (opening hands, initial library order, and the starting-player toss when `starting_player` is `toss_winner_chooses`; under `host_assigned` the starting seat is fixed by `rules.starting_seat`):
 
 - Either pilot can mulligan differently, which reshuffles its library and changes subsequent cards.
 - Different lines of play can change later draws through shuffles, scrys, tutors, extra card draw, or game length.

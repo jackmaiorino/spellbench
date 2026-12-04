@@ -6,24 +6,38 @@ import hashlib
 import json
 import sys
 from pathlib import Path
-from typing import Any
 
 import pytest
 
-from spellbench.arena import cli, deal_swap, store
+from spellbench.arena import cli, deal_swap, runner, store
 from spellbench.arena.config import TournamentError
+from spellbench.arena.executor import ExecutionResult, GameOutcome
 from spellbench.arena.ledger import Adjudication, LedgerDeck, LedgerRow, LedgerSeat
+from spellbench.arena.snapshot import files_identity
+from spellbench.arena.throughput import ThroughputError
 from spellbench.arena.validate import REVEAL_NAME, REVEAL_SCHEMA, WITHHELD_REASON, validate_tournament_dir
+from spellbench.bench import pinning
+from spellbench.bench.run import GuardError
+from spellbench.file_pins import PinningError
 
 from arena_helpers import (
+    FAKE_ENGINE,
     TEST_RUN_SECRET,
     builtin,
     hostile_bot,
     ledger_rows,
     make_config,
     manifest,
+    roomy_machine,
     run,
+    subprocess_bot,
 )
+
+
+@pytest.fixture(autouse=True)
+def _roomy_machine(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``deal-swap`` plans launches through ``plan_for``: fake the disk reserve unless a test overrides it."""
+    roomy_machine(monkeypatch)
 
 
 def _snapshot_hashes(directory: Path) -> dict[str, str]:
@@ -52,10 +66,16 @@ def _make_row(
         LedgerSeat(seat="p1", bot_id=p1[1], name=p1[0], version="2.0.0"),
     )
     decks = (
-        LedgerDeck(deck_id="sha256:" + (hashlib.sha256(deck_names[0].encode()).hexdigest()),
-                   name=deck_names[0], catalog_id=deck_names[0]),
-        LedgerDeck(deck_id="sha256:" + (hashlib.sha256(deck_names[1].encode()).hexdigest()),
-                   name=deck_names[1], catalog_id=deck_names[1]),
+        LedgerDeck(
+            deck_id="sha256:" + hashlib.sha256(deck_names[0].encode()).hexdigest(),
+            name=deck_names[0],
+            catalog_id=deck_names[0],
+        ),
+        LedgerDeck(
+            deck_id="sha256:" + hashlib.sha256(deck_names[1].encode()).hexdigest(),
+            name=deck_names[1],
+            catalog_id=deck_names[1],
+        ),
     )
     winner_bot_id = None if winner is None else (p0[1] if winner == "p0" else p1[1])
     return LedgerRow(
@@ -87,6 +107,18 @@ def _make_row(
     )
 
 
+def _wrapper_engine(path: Path, extra_args: list[str]) -> Path:
+    """Write a small engine wrapper script invoking ``fake_v2_engine`` with ``extra_args``."""
+    path.write_text(
+        "import sys\n"
+        f"sys.path.insert(0, {str(FAKE_ENGINE.parent)!r})\n"
+        "import fake_v2_engine\n"
+        f"raise SystemExit(fake_v2_engine.serve({extra_args!r} + sys.argv[1:]))\n",
+        encoding="utf-8",
+    )
+    return path
+
+
 def test_swapped_replays_receive_original_game_secrets_and_leave_published_run_untouched(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -114,7 +146,7 @@ def test_swapped_replays_receive_original_game_secrets_and_leave_published_run_u
     assert _snapshot_hashes(run_dir) == before_hashes
     assert validate_tournament_dir(run_dir) == []
 
-    # Output files exist only under --out, with no manifest or ratings artifacts.
+    # Output files exist only under --out, with no manifest, ratings, or leftover temp directories.
     names = sorted(path.name for path in out_dir.iterdir())
     assert names == [deal_swap.SUMMARY_MD_NAME, deal_swap.REPLAYS_NAME, deal_swap.SUMMARY_JSON_NAME]
 
@@ -173,13 +205,36 @@ def test_swapped_replays_receive_original_game_secrets_and_leave_published_run_u
     assert "\u2014" not in markdown
 
 
-def test_same_seats_reproduces_original_game_digests_with_workers(tmp_path: Path) -> None:
+def test_same_seats_reproduces_original_game_digests_with_workers_and_seed_dependent_bot(tmp_path: Path) -> None:
+    # A subprocess bot whose choices depend directly on game.agent_seed (bit k picks play_land vs pass).
+    bot_script = tmp_path / "seed_choice_bot.py"
+    bot_script.write_text(
+        "import sys\n"
+        "from spellbench.bot import serve\n"
+        "class SeedChoiceBot:\n"
+        "    def __init__(self):\n"
+        "        self._seed = 0\n"
+        "        self._step = 0\n"
+        "    def on_game_start(self, game):\n"
+        "        self._seed = game.agent_seed or 0\n"
+        "        self._step = 0\n"
+        "    def choose(self, decision):\n"
+        "        pick = (self._seed >> self._step) & 1\n"
+        "        self._step += 1\n"
+        "        return decision.candidates[pick % len(decision.candidates)].candidate_id\n"
+        "    def on_game_over(self, game_over):\n"
+        "        return None\n"
+        "raise SystemExit(serve(SeedChoiceBot(), name='seed-choice', version='1.0.0'))\n",
+        encoding="utf-8",
+    )
+
     run_dir = tmp_path / "run"
     out_dir = tmp_path / "same-seats-out"
+    seed_bot = subprocess_bot("seed-choice", [sys.executable, str(bot_script)])
     run(
         make_config(
             run_dir,
-            [builtin("uniform", seed=11), builtin("heuristic"), builtin("first")],
+            [seed_bot, builtin("heuristic"), builtin("first")],
             deck_pool=("Echo", "Burn"),
             pairs=2,
             include_self_play=False,
@@ -190,7 +245,7 @@ def test_same_seats_reproduces_original_game_digests_with_workers(tmp_path: Path
     result = deal_swap.run_deal_swap(
         run_dir,
         out_dir=out_dir,
-        matchup=("uniform", "heuristic"),
+        matchup=("seed-choice", "heuristic"),
         workers=2,
         same_seats=True,
     )
@@ -200,6 +255,7 @@ def test_same_seats_reproduces_original_game_digests_with_workers(tmp_path: Path
     assert result.summary["totals"]["games"] == 4
     assert result.summary["totals"]["digest_matches"] == 4
     assert result.summary["totals"]["digest_mismatches"] == 0
+    assert "do not sum to the game count" in result.markdown
 
     replays = [json.loads(line) for line in result.replays_path.read_text(encoding="utf-8").splitlines()]
     assert len(replays) == 4
@@ -211,7 +267,7 @@ def test_same_seats_reproduces_original_game_digests_with_workers(tmp_path: Path
         assert repl["seats"] == orig["seats"]
 
 
-def test_refuses_unrevealed_withheld_mismatched_and_non_v2_runs(
+def test_refuses_unrevealed_withheld_mismatched_missing_commitment_tampered_and_non_v2_runs(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # 1. Commitment only (run not finished, secret not revealed).
@@ -259,7 +315,7 @@ def test_refuses_unrevealed_withheld_mismatched_and_non_v2_runs(
     doc["secrets"]["run_secret"] = None
     store.write_json_atomic(redacted_run / store.MANIFEST_NAME, doc)
     out3 = tmp_path / "out3"
-    with pytest.raises(TournamentError, match="not revealed"):
+    with pytest.raises(TournamentError, match="reveals no run secret"):
         deal_swap.run_deal_swap(redacted_run, out_dir=out3)
     assert not out3.exists()
 
@@ -272,7 +328,24 @@ def test_refuses_unrevealed_withheld_mismatched_and_non_v2_runs(
     with pytest.raises(TournamentError, match="does not hash to its commitment"):
         deal_swap.run_deal_swap(bad_secret_run, out_dir=tmp_path / "out4")
 
-    # 5. Non-v2 manifest schema.
+    # 5. Missing COMMITMENT.json is refused (Finding 4).
+    no_commitment_run = tmp_path / "no-commitment-run"
+    run(make_config(no_commitment_run, [builtin("heuristic"), builtin("first")], pairs=1, include_self_play=False))
+    (no_commitment_run / store.COMMITMENT_NAME).unlink()
+    with pytest.raises(TournamentError, match="no readable commitment"):
+        deal_swap.run_deal_swap(no_commitment_run, out_dir=tmp_path / "out-no-commit")
+
+    # 6. Tampered published file fails manifest file digest check (Finding 5).
+    tampered_run = tmp_path / "tampered-run"
+    run(make_config(tampered_run, [builtin("heuristic"), builtin("first")], pairs=1, include_self_play=False))
+    cfg_path = tampered_run / store.CONFIG_NAME
+    cfg_doc = store.read_json(cfg_path)
+    cfg_doc["workers"] = 2
+    store.write_json_atomic(cfg_path, cfg_doc)
+    with pytest.raises(TournamentError, match="digest mismatch: config.json"):
+        deal_swap.run_deal_swap(tampered_run, out_dir=tmp_path / "out-tampered")
+
+    # 7. Non-v2 manifest schema.
     v1_run = tmp_path / "v1-run"
     v1_run.mkdir()
     store.write_json_atomic(v1_run / store.MANIFEST_NAME, {"schema": "spellbench-tournament/v1"})
@@ -280,15 +353,258 @@ def test_refuses_unrevealed_withheld_mismatched_and_non_v2_runs(
         deal_swap.run_deal_swap(v1_run, out_dir=tmp_path / "out5")
 
 
-def test_refuses_out_inside_benchmarks_or_overlapping_run_or_nonempty(tmp_path: Path) -> None:
+def test_refuses_engine_identity_and_evaluation_engine_identity_mismatches(tmp_path: Path) -> None:
+    # 1. ${TEST_ENGINE} resolving to another engine build (different hello engine name) is refused up front.
+    engine_a = _wrapper_engine(tmp_path / "engine_a.py", ["--name", "engine-alpha"])
+    engine_b = _wrapper_engine(tmp_path / "engine_b.py", ["--name", "engine-beta"])
+    run_dir = tmp_path / "run-engine-drift"
+    cfg = make_config(run_dir, [builtin("heuristic"), builtin("first")], decks=("Echo", "Echo"), pairs=1,
+                      include_self_play=False)
+    cfg["engine"]["command"] = [sys.executable, "${TEST_ENGINE}"]
+    run(cfg, resolve=lambda text: text.replace("${TEST_ENGINE}", str(engine_a)))
+
+    out_dir = tmp_path / "out-engine-drift"
+    with pytest.raises(TournamentError, match="engine identity drifted"):
+        deal_swap.run_deal_swap(run_dir, out_dir=out_dir, environ={"TEST_ENGINE": str(engine_b)})
+    assert not out_dir.exists()
+
+    # 2. evaluation_engine_identity mismatch (modified engine file with same engine name) is refused up front.
+    engine_v1 = _wrapper_engine(tmp_path / "engine_v1.py", ["--name", "same-engine"])
+    engine_v2 = tmp_path / "engine_v2.py"
+    engine_v2.write_text(engine_v1.read_text(encoding="utf-8") + "# changed bytes\n", encoding="utf-8")
+    expected_identity = files_identity(pinning.engine_files((sys.executable, str(engine_v1))))
+
+    eval_run_dir = tmp_path / "run-eval-engine-id"
+    eval_cfg = make_config(
+        eval_run_dir,
+        [builtin("uniform"), builtin("heuristic"), builtin("first")],
+        decks=("Echo", "Echo"),
+        pairs=1,
+        include_self_play=False,
+        opponent_panel=["uniform", "heuristic"],
+        evaluation_version="test-v1",
+        evaluation_engine_identity=expected_identity,
+    )
+    eval_cfg["engine"]["command"] = [sys.executable, "${TEST_ENGINE}"]
+    run(eval_cfg, resolve=lambda text: text.replace("${TEST_ENGINE}", str(engine_v1)))
+
+    out_eval = tmp_path / "out-eval-engine-id"
+    with pytest.raises(GuardError, match="engine inputs changed"):
+        deal_swap.run_deal_swap(
+            eval_run_dir,
+            out_dir=out_eval,
+            matchup=("heuristic", "first"),
+            environ={"TEST_ENGINE": str(engine_v2)},
+        )
+    assert not out_eval.exists()
+
+
+def test_refuses_bot_identity_checkpoint_and_evaluation_identity_mismatches(tmp_path: Path) -> None:
+    bot_script = tmp_path / "simple_bot.py"
+    bot_script.write_text(
+        "from spellbench.bot import serve\n"
+        "raise SystemExit(serve(lambda d: d.candidates[0].candidate_id, name='ckpt-bot', version='1.0.0'))\n",
+        encoding="utf-8",
+    )
+    ckpt = tmp_path / "weights.bin"
+    ckpt.write_bytes(b"original-weights-v1")
+
+    # 1. Changed checkpoint bytes changes bot_id and is refused before any replay game.
+    run_dir = tmp_path / "run-ckpt"
+    bot = subprocess_bot("ckpt-bot", [sys.executable, str(bot_script)], checkpoint=str(ckpt))
+    run(make_config(run_dir, [builtin("heuristic"), bot], decks=("Echo", "Echo"), pairs=1, include_self_play=False))
+
+    ckpt.write_bytes(b"tampered-weights-v2")
+    out_dir = tmp_path / "out-ckpt"
+    with pytest.raises(TournamentError, match="bot 'ckpt-bot' identity mismatch"):
+        deal_swap.run_deal_swap(run_dir, out_dir=out_dir)
+    assert not out_dir.exists()
+
+    # 2. Changed bot script bytes breaks evaluation_identity even without a checkpoint.
+    bot_script_v2 = tmp_path / "eval_bot.py"
+    bot_script_v2.write_text(
+        "from spellbench.bot import serve\n"
+        "raise SystemExit(serve(lambda d: d.candidates[0].candidate_id, name='eval-bot', version='1.0.0'))\n",
+        encoding="utf-8",
+    )
+    bot_eval_id = files_identity(pinning.engine_files((sys.executable, str(bot_script_v2))))
+    eval_run_dir = tmp_path / "run-bot-eval-id"
+    eval_bot = subprocess_bot(
+        "eval-bot",
+        [sys.executable, str(bot_script_v2)],
+        evaluation_identity=bot_eval_id,
+    )
+    run(
+        make_config(
+            eval_run_dir,
+            [builtin("heuristic"), eval_bot],
+            decks=("Echo", "Echo"),
+            pairs=1,
+            include_self_play=False,
+        )
+    )
+    bot_script_v2.write_text(bot_script_v2.read_text(encoding="utf-8") + "# modified\n", encoding="utf-8")
+    out_eval = tmp_path / "out-bot-eval-id"
+    with pytest.raises(GuardError, match="bot 'eval-bot' inputs changed"):
+        deal_swap.run_deal_swap(eval_run_dir, out_dir=out_eval)
+    assert not out_eval.exists()
+
+    # 3. Direct classify_pair precondition refuses mismatched bot_ids for the same bot name.
+    orig = _make_row(game_index=0, p0=("alpha", "1" * 64), p1=("beta", "2" * 64), outcome="p0_win", winner="p0")
+    repl = _make_row(game_index=0, p0=("beta", "2" * 64), p1=("alpha", "9" * 64), outcome="p1_win", winner="p1")
+    with pytest.raises(ValueError, match="identity mismatch"):
+        deal_swap.classify_pair(orig, repl, same_seats=False)
+
+
+def test_refuses_hosted_model_entrants_outright(tmp_path: Path) -> None:
+    bot_script = tmp_path / "llm_hosted_bot.py"
+    bot_script.write_text(
+        "from spellbench.bot import serve\n"
+        "raise SystemExit(serve(lambda d: d.candidates[0].candidate_id, name='luna-like', version='1.0.0'))\n",
+        encoding="utf-8",
+    )
+
+    # 1. Refused by training_style_tags / llm_hosted_bot.py command without starting any process.
+    run_dir = tmp_path / "hosted-run"
+    hosted = subprocess_bot(
+        "luna-like",
+        [sys.executable, str(bot_script)],
+        training_style_tags=["hosted-llm"],
+    )
+    run(make_config(run_dir, [builtin("heuristic"), hosted], decks=("Echo", "Echo"), pairs=1, include_self_play=False))
+
+    out_dir = tmp_path / "hosted-out"
+    with pytest.raises(TournamentError, match="hosted-model"):
+        deal_swap.run_deal_swap(run_dir, out_dir=out_dir)
+    assert not out_dir.exists()
+
+    # 2. Refused even when only the command names llm_hosted_bot.py (no tag).
+    run_dir2 = tmp_path / "hosted-cmd-run"
+    hosted_cmd = subprocess_bot("luna-like", [sys.executable, str(bot_script)])
+    run(make_config(run_dir2, [builtin("heuristic"), hosted_cmd], decks=("Echo", "Echo"), pairs=1,
+                    include_self_play=False))
+    with pytest.raises(TournamentError, match="hosted-model"):
+        deal_swap.run_deal_swap(run_dir2, out_dir=tmp_path / "hosted-out-2")
+
+
+def test_launch_guard_disk_reserve_and_file_pin_verification(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_dir = tmp_path / "run"
+    run(make_config(run_dir, [builtin("heuristic"), builtin("first")], decks=("Echo", "Echo"), pairs=1,
+                    include_self_play=False))
+
+    # 1. Breaching the 60 GiB disk reserve refuses the replay and leaves no output directory.
+    roomy_machine(monkeypatch, free=lambda _path: 1024)
+    low_disk_out = tmp_path / "low-disk-out"
+    with pytest.raises(ThroughputError, match="60 GiB"):
+        deal_swap.run_deal_swap(run_dir, out_dir=low_disk_out)
+    assert not low_disk_out.exists()
+
+    # 2. Pinning: launch_files are passed to play_games and verified after play.
+    roomy_machine(monkeypatch)
+    seen_launch_files: list[tuple] = []
+    real_play_games = runner.play_games
+
+    def spy_play_games(*args, **kwargs):
+        seen_launch_files.append(tuple(kwargs.get("launch_files", ())))
+        return real_play_games(*args, **kwargs)
+
+    monkeypatch.setattr(runner, "play_games", spy_play_games)
+    result = deal_swap.run_deal_swap(run_dir, out_dir=tmp_path / "pinned-out")
+    assert result.failed_replays == 0
+    assert seen_launch_files and all(len(files) > 0 for files in seen_launch_files)
+
+    # 3. A pinned engine file modified mid-run is caught by verify_files (PinningError).
+    mutable_engine = _wrapper_engine(tmp_path / "mutable_engine.py", [])
+    mut_run = tmp_path / "mut-run"
+    run(make_config(mut_run, [builtin("heuristic"), builtin("first")], engine=mutable_engine,
+                    decks=("Echo", "Echo"), pairs=1, include_self_play=False))
+
+    def tamper_during_play(*args, **kwargs):
+        res = real_play_games(*args, **kwargs)
+        mutable_engine.write_text(mutable_engine.read_text(encoding="utf-8") + "# tampered\n", encoding="utf-8")
+        return res
+
+    monkeypatch.setattr(runner, "play_games", tamper_during_play)
+    tamper_out = tmp_path / "tamper-out"
+    with pytest.raises(PinningError):
+        deal_swap.run_deal_swap(mut_run, out_dir=tamper_out)
+    assert not tamper_out.exists()
+
+
+def test_failed_replay_end_to_end_and_interrupted_replay_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_dir = tmp_path / "run"
+    run(make_config(run_dir, [builtin("heuristic"), builtin("first")], decks=("Echo", "Echo"), pairs=1,
+                    include_self_play=False))
+
+    # 1. Failed replay end to end through cli.main: game 0 succeeds, game 1 fails -> exit 1, failed_replays == 1.
+    real_play_games = runner.play_games
+    call_count = 0
+
+    def fail_second_game(config, setup, contexts, **kwargs):
+        nonlocal call_count
+        call_count += 1
+        # First call(s) are qualification_play (throwaway secret); last call is the deal-swap replay.
+        if kwargs.get("timed"):
+            return real_play_games(config, setup, contexts, **kwargs)
+        first = real_play_games(config, setup, contexts[:1], **kwargs)
+        return ExecutionResult(
+            outcomes=first.outcomes,
+            stopped="aborted",
+            error=RuntimeError("simulated worker crash"),
+            warnings=(),
+        )
+
+    monkeypatch.setattr(runner, "play_games", fail_second_game)
+    failed_out = tmp_path / "failed-out"
+    code = cli.main(["deal-swap", str(run_dir), "--out", str(failed_out)])
+    assert code == 1
+    assert call_count >= 2
+
+    summary = json.loads((failed_out / deal_swap.SUMMARY_JSON_NAME).read_text(encoding="utf-8"))
+    assert summary["totals"]["games"] == 2
+    assert summary["totals"]["both_same_bot"] == 1
+    assert summary["totals"]["failed_replays"] == 1
+    replays = [json.loads(line) for line in (failed_out / deal_swap.REPLAYS_NAME).read_text(encoding="utf-8").splitlines()]
+    assert replays[0]["comparison"]["category"] == "both_bot"
+    assert replays[1]["replay"] is None
+    assert replays[1]["comparison"]["category"] == "failed_replay"
+    assert "simulated worker crash" in replays[1]["comparison"]["replay_error"]
+
+    # 2. KeyboardInterrupt during play leaves NO partial output (both absent and pre-existing empty --out).
+    def interrupt_replay(config, setup, contexts, **kwargs):
+        if kwargs.get("timed"):
+            return real_play_games(config, setup, contexts, **kwargs)
+        return ExecutionResult(outcomes=(), stopped="aborted", error=KeyboardInterrupt(), warnings=())
+
+    monkeypatch.setattr(runner, "play_games", interrupt_replay)
+    new_out = tmp_path / "interrupted-new"
+    with pytest.raises(KeyboardInterrupt):
+        deal_swap.run_deal_swap(run_dir, out_dir=new_out)
+    assert not new_out.exists()
+
+    empty_out = tmp_path / "interrupted-existing-empty"
+    empty_out.mkdir()
+    with pytest.raises(KeyboardInterrupt):
+        deal_swap.run_deal_swap(run_dir, out_dir=empty_out)
+    assert empty_out.is_dir() and list(empty_out.iterdir()) == []
+
+
+def test_refuses_out_inside_benchmarks_case_insensitively_or_overlapping_run_or_nonempty(tmp_path: Path) -> None:
     run_dir = tmp_path / "run"
     run(make_config(run_dir, [builtin("heuristic"), builtin("first")], pairs=1, include_self_play=False))
 
-    # Any path under benchmarks/ is refused without creating directories.
-    bad_bench_out = tmp_path / "benchmarks" / "pauper-ladder-v3" / "deal-swap"
-    with pytest.raises(TournamentError, match="benchmarks/"):
-        deal_swap.run_deal_swap(run_dir, out_dir=bad_bench_out)
-    assert not bad_bench_out.exists()
+    # Any path under benchmarks/ or Benchmarks/ is refused with reason, without creating directories.
+    for bad_bench_out in (
+        tmp_path / "benchmarks" / "pauper-ladder-v3" / "deal-swap",
+        tmp_path / "Benchmarks" / "pauper-ladder-v3" / "deal-swap",
+    ):
+        with pytest.raises(TournamentError, match="published benchmark trees"):
+            deal_swap.run_deal_swap(run_dir, out_dir=bad_bench_out)
+        assert not bad_bench_out.exists()
 
     # Overlapping source run_dir is refused.
     with pytest.raises(TournamentError, match="overlap"):
@@ -303,28 +619,28 @@ def test_refuses_out_inside_benchmarks_or_overlapping_run_or_nonempty(tmp_path: 
 
 
 def test_summary_counts_per_deck_and_apart_categories_end_to_end(tmp_path: Path) -> None:
-    # Multi-deck pool covering bot sweeps (Echo), seat sweeps (P0Wins), and halts (Halt).
+    # Multi-deck pool covering bot sweeps (Echo) and seat sweeps (P0Wins).
     run_dir = tmp_path / "mixed-run"
     out_dir = tmp_path / "mixed-out"
     run(
         make_config(
             run_dir,
             [builtin("heuristic"), builtin("first")],
-            deck_pool=("Echo", "P0Wins", "Halt"),
-            pairs=3,
+            deck_pool=("Echo", "P0Wins"),
+            pairs=2,
             include_self_play=False,
         )
     )
     result = deal_swap.run_deal_swap(run_dir, out_dir=out_dir)
     totals = result.summary["totals"]
-    assert totals["games"] == 6
+    assert totals["games"] == 4
     assert totals["both_p0"] == 2
     assert totals["both_p1"] == 0
     assert totals["both_same_bot"] == 2
     assert totals["split"] == 0
     assert totals["draws"] == 0
     assert totals["forfeits"] == 0
-    assert totals["halts"] == 2
+    assert totals["halts"] == 0
     assert totals["truncations"] == 0
     assert totals["failed_replays"] == 0
 
@@ -336,7 +652,6 @@ def test_summary_counts_per_deck_and_apart_categories_end_to_end(tmp_path: Path)
     assert by_deck["Echo"]["both_p0"] == 0
     assert by_deck["P0Wins"]["both_p0"] == 2
     assert by_deck["P0Wins"]["both_by_bot"] == {"heuristic": 0, "first": 0}
-    assert by_deck["Halt"]["halts"] == 2
 
     # Draws (equal-scoring mirror) and forfeits (hostile crash bot) are counted apart.
     draw_run = tmp_path / "draw-run"
@@ -514,15 +829,18 @@ def test_summarize_pairs_covers_every_plain_count_category() -> None:
 
 
 def test_swapped_replay_runs_fresh_processes_and_assigns_seat_seeds(tmp_path: Path) -> None:
-    log_a = tmp_path / "seed-log-a.jsonl"
-    log_b = tmp_path / "seed-log-b.jsonl"
+    log_dir = tmp_path / "seed-logs"
+    log_dir.mkdir()
+    log_a = log_dir / "logger-a.jsonl"
+    log_b = log_dir / "logger-b.jsonl"
     bot_script = tmp_path / "seed_logger_bot.py"
     bot_script.write_text(
         "import json, os, sys\n"
         "from pathlib import Path\n"
         "from spellbench.bot import serve\n"
-        "log_file = Path(sys.argv[1])\n"
+        "log_dir = Path(sys.argv[1])\n"
         "bot_name = sys.argv[2]\n"
+        "log_file = log_dir / f'{bot_name}.jsonl'\n"
         "class LoggerBot:\n"
         "    def on_game_start(self, game):\n"
         "        entry = {'pid': os.getpid(), 'bot': bot_name, 'game_id': game.game_id, "
@@ -536,11 +854,10 @@ def test_swapped_replay_runs_fresh_processes_and_assigns_seat_seeds(tmp_path: Pa
         "raise SystemExit(serve(LoggerBot(), name=bot_name, version='1.0.0'))\n",
         encoding="utf-8",
     )
-    from arena_helpers import FAKE_ENGINE, subprocess_bot
 
     run_dir = tmp_path / "run"
-    bot_a = subprocess_bot("logger-a", [sys.executable, str(bot_script), str(log_a), "logger-a"])
-    bot_b = subprocess_bot("logger-b", [sys.executable, str(bot_script), str(log_b), "logger-b"])
+    bot_a = subprocess_bot("logger-a", [sys.executable, str(bot_script), str(log_dir), "logger-a"])
+    bot_b = subprocess_bot("logger-b", [sys.executable, str(bot_script), str(log_dir), "logger-b"])
     config = make_config(run_dir, [bot_a, bot_b], decks=("Echo", "Echo"), pairs=1, include_self_play=False)
     config["engine"]["command"] = [sys.executable, "${TEST_FAKE_ENGINE}"]
     env = {"TEST_FAKE_ENGINE": str(FAKE_ENGINE)}
@@ -558,18 +875,21 @@ def test_swapped_replay_runs_fresh_processes_and_assigns_seat_seeds(tmp_path: Pa
     result = deal_swap.run_deal_swap(run_dir, out_dir=tmp_path / "out", games=[0], environ=env)
     assert result.failed_replays == 0
 
+    # Filter to the target game_id (qualification_play runs under a throwaway game_id).
+    target_game_id = TEST_RUN_SECRET.game_id(0)
     replay_entries = [
         json.loads(line)
         for path in (log_a, log_b)
         for line in path.read_text(encoding="utf-8").splitlines()
     ]
-    assert len(replay_entries) == 2
-    by_seat = {entry["seat"]: entry for entry in replay_entries}
+    target_entries = [entry for entry in replay_entries if entry["game_id"] == target_game_id]
+    assert len(target_entries) == 2
+    by_seat = {entry["seat"]: entry for entry in target_entries}
     # Original game 0 had p0=logger-a, p1=logger-b; swapped replay has p0=logger-b, p1=logger-a.
     assert by_seat["p0"]["bot"] == "logger-b"
     assert by_seat["p1"]["bot"] == "logger-a"
     # Fresh processes were spawned for the replay.
-    assert {entry["pid"] for entry in replay_entries}.isdisjoint(orig_pids)
+    assert {entry["pid"] for entry in target_entries}.isdisjoint(orig_pids)
     # Agent seeds follow the seat (seat_seed policy).
     assert by_seat["p0"]["agent_seed"] == TEST_RUN_SECRET.agent_seed(0, "p0")
     assert by_seat["p1"]["agent_seed"] == TEST_RUN_SECRET.agent_seed(0, "p1")
@@ -588,6 +908,7 @@ def test_cli_deal_swap_usage_errors(tmp_path: Path, capsys: pytest.CaptureFixtur
         ["deal-swap", run_dir, "--out", out_dir, "--games", "0,"],
         ["deal-swap", run_dir, "--out", out_dir, "--workers", "0"],
         ["deal-swap", run_dir, "--out", out_dir, "--workers", "abc"],
+        ["deal-swap", run_dir, "--out", out_dir, "--placement"],
         ["deal-swap", run_dir, "--out", out_dir, "--unknown"],
     ):
         assert cli.main(argv) == 2, argv

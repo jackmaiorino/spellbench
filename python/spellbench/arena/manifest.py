@@ -26,6 +26,8 @@ from ..errors import ValidationError
 from ..host.validator import VALIDATOR_VERSION
 from ..messages import EngineIdentity, EngineProfile, Rules
 from ..run_secret import RunSecret
+from ..wire import canonical_json_dumps
+from . import store
 from .allocation import Allocation
 from .config import BotSpec, TournamentConfig
 from .ledger import LedgerRow
@@ -184,6 +186,39 @@ def commitment_record(*, run_secret: RunSecret, benchmark_id: str | None, run_la
         "run_label": run_label,
         "commitment": run_secret.commitment(),
     }
+
+
+def revealed_secret(
+    run_dir: Path,
+    manifest: Mapping[str, Any],
+    *,
+    error_type: type[Exception] = ValidationError,
+) -> RunSecret:
+    """The run secret ``manifest`` reveals: it must hash to ``secrets.commitment`` and match
+    ``COMMITMENT.json`` for this run (spec 11.6). Always requires a readable ``COMMITMENT.json``."""
+    secrets = manifest.get("secrets")
+    try:
+        secret = RunSecret.from_hex(secrets.get("run_secret") if isinstance(secrets, dict) else None)
+    except ValueError:
+        raise error_type(f"{store.MANIFEST_NAME} reveals no run secret (spec 11.6)") from None
+    if secret.commitment() != secrets.get("commitment"):
+        raise error_type(f"the run secret in {store.MANIFEST_NAME} does not hash to its commitment (spec 11.6)")
+    names = manifest.get("run") if isinstance(manifest.get("run"), dict) else {}
+    expected = commitment_record(
+        run_secret=secret,
+        benchmark_id=names.get("benchmark_id"),
+        run_label=names.get("label"),
+    )
+    try:
+        committed = store.read_json(Path(run_dir) / store.COMMITMENT_NAME)
+    except store.StoreError as exc:
+        raise error_type(f"no readable commitment for this run: {exc}") from None
+    if canonical_json_dumps(committed) != canonical_json_dumps(expected):
+        raise error_type(
+            f"the run secret in {store.MANIFEST_NAME} is not the one committed in "
+            f"{store.COMMITMENT_NAME} for this run (spec 11.6)"
+        )
+    return secret
 
 
 # ---------------------------------------------------------------------------

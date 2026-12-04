@@ -12,10 +12,11 @@
   bytes.
 - ``spellbench leaderboard TOURNAMENT_DIR``: print the leaderboard table.
 - ``spellbench deal-swap RUN_DIR --out OUT_DIR [--matchup BOT_A,BOT_B]
-  [--games i,j,...] [--workers N] [--same-seats]``: unrated diagnostic that
-  replays selected games of a published protocol v2 run from its revealed
-  secret with the two bots' seats swapped (or unchanged under ``--same-seats``
-  as a determinism self-check) into OUT_DIR outside ``benchmarks/``.
+  [--games i,j,...] [--workers N] [--same-seats] [--placement TEXT]``: unrated
+  diagnostic that replays selected games of a published protocol v2 run from
+  its revealed secret with the two bots' seats swapped (or unchanged under
+  ``--same-seats`` as a determinism self-check) into OUT_DIR outside
+  ``benchmarks/``.
 - ``spellbench bench commit BENCHMARK_DIR --placement TEXT [--date
   YYYY-MM-DD] [--review-branch BRANCH]``: check the rated run's local values, then commit and push
   the next run's ``COMMITMENT.json`` and only then keep its secret, outside
@@ -77,7 +78,7 @@ _USAGE = (
     "  spellbench validate TOURNAMENT_DIR\n"
     "  spellbench leaderboard TOURNAMENT_DIR\n"
     "  spellbench deal-swap RUN_DIR --out OUT_DIR [--matchup BOT_A,BOT_B] [--games i,j,...]"
-    " [--workers N] [--same-seats]\n"
+    " [--workers N] [--same-seats] [--placement TEXT]\n"
     "  spellbench bench commit BENCHMARK_DIR --placement TEXT [--date YYYY-MM-DD] [--review-branch BRANCH]\n"
     "  spellbench bench run BENCHMARK_DIR (--run NAME --proof REF | --unrated [--date YYYY-MM-DD]"
     " [--placement TEXT])\n"
@@ -91,7 +92,7 @@ _USAGE = (
 )
 _DEAL_SWAP_USAGE = (
     "usage: spellbench deal-swap RUN_DIR --out OUT_DIR [--matchup BOT_A,BOT_B] [--games i,j,...]"
-    " [--workers N] [--same-seats]"
+    " [--workers N] [--same-seats] [--placement TEXT]"
 )
 _BENCH_USAGE = (
     "usage:\n"
@@ -516,7 +517,7 @@ def _parse_deal_swap_options(argv: Sequence[str]) -> dict[str, Any] | None:
     run_dir = Path(argv[0])
     options = _bench_options(
         argv[1:],
-        values=("--out", "--matchup", "--games", "--workers"),
+        values=("--out", "--matchup", "--games", "--workers", "--placement"),
         flags=("--same-seats",),
     )
     if options is None or "--out" not in options or not options["--out"]:
@@ -548,6 +549,7 @@ def _parse_deal_swap_options(argv: Sequence[str]) -> dict[str, Any] | None:
         "games": games,
         "workers": workers,
         "same_seats": "--same-seats" in options,
+        "placement": options.get("--placement"),
     }
 
 
@@ -566,6 +568,7 @@ def _cmd_deal_swap(argv: Sequence[str]) -> int:
         games=parsed["games"],
         workers=parsed["workers"],
         same_seats=parsed["same_seats"],
+        placement=parsed["placement"],
     )
     totals = result.summary["totals"]
     mode = "same seats" if parsed["same_seats"] else "swapped seats"

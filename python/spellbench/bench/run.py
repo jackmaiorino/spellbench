@@ -44,7 +44,7 @@ from .. import __version__
 from ..arena import machine, runner, store
 from ..arena.config import TournamentConfig
 from ..arena.machine import DEFAULT_HOST_ALIAS, HOST_ALIAS_ENV, usable_cpus
-from ..arena.manifest import CommitmentProof, EngineFile, commitment_record, isolation_refusals
+from ..arena.manifest import CommitmentProof, EngineFile, commitment_record, isolation_refusals, revealed_secret
 from ..arena.schedule import RunSetup, preflight, schedule
 from ..arena.throughput import (
     Allocation, MachineFacts, Placement, PlayedGame, ThroughputError, check_reserve, plan_allocation, resource_bound,
@@ -738,24 +738,7 @@ def _placeholders(config: TournamentConfig) -> list[str]:
 def _revealed_secret(run_dir: Path, manifest: dict[str, Any]) -> RunSecret:
     """The run secret the manifest reveals; it must hash to the manifest's commitment and be the one committed in
     ``COMMITMENT.json``, for this run (spec 11.6)."""
-    secrets = manifest.get("secrets")
-    try:
-        secret = RunSecret.from_hex(secrets.get("run_secret") if isinstance(secrets, dict) else None)
-    except ValueError:
-        raise BenchmarkError(f"{store.MANIFEST_NAME} reveals no run secret (spec 11.6)") from None
-    if secret.commitment() != secrets.get("commitment"):
-        raise BenchmarkError(f"the run secret in {store.MANIFEST_NAME} does not hash to its commitment (spec 11.6)")
-    names = manifest.get("run") if isinstance(manifest.get("run"), dict) else {}
-    expected = commitment_record(run_secret=secret, benchmark_id=names.get("benchmark_id"),
-                                 run_label=names.get("label"))
-    try:
-        committed = store.read_json(run_dir / store.COMMITMENT_NAME)
-    except store.StoreError as exc:
-        raise BenchmarkError(f"no readable commitment for this run: {exc}") from None
-    if canonical_json_dumps(committed) != canonical_json_dumps(expected):
-        raise BenchmarkError(f"the run secret in {store.MANIFEST_NAME} is not the one committed in "
-                             f"{store.COMMITMENT_NAME} for this run (spec 11.6)")
-    return secret
+    return revealed_secret(run_dir, manifest, error_type=BenchmarkError)
 
 
 def _ledger_by_index(run_dir: Path) -> dict[int, dict[str, Any]]:

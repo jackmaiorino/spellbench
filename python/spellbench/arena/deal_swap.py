@@ -3,10 +3,16 @@
 A published protocol v2 run reveals its ``run_secret`` in ``manifest.json``
 (spec 11.6), so each scheduled game's secret and initial shuffle can be
 reproduced after the fact. This module replays selected games from a published
-run in fresh engine and bot processes using the arena runner, worker pool, and
-clock handling, keeping each game's original ``game_index``, ``game_id``,
-decks, rules, and time control while swapping the two seated bots (or keeping
-the original seats under ``--same-seats`` as a determinism self-check).
+run in fresh engine and bot processes using the arena runner, launch guard,
+worker pool, and clock handling, keeping each game's original ``game_index``,
+``game_id``, decks, rules, and time control while swapping the two seated bots
+(or keeping the original seats under ``--same-seats`` as a determinism
+self-check).
+
+Engine and bot identities are enforced against the published run's
+``manifest.json``, ``registry.json``, ``matches.jsonl``, and evaluation file
+identities when present, with pinned files verified before and after play.
+Runs with hosted-model (paid inference) entrants are refused outright.
 
 Agent seeds follow the seat (``agent_seed_policy = "seat_seed"``): each bot
 receives ``run_secret.agent_seed(game_index, seat)`` for the seat it occupies
@@ -22,20 +28,24 @@ from __future__ import annotations
 import dataclasses
 import os
 import re
+import shutil
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from .. import _schema
 from ..errors import ValidationError
+from ..file_pins import verify_files
 from ..messages import EngineIdentity
 from ..run_secret import RunSecret
-from ..wire import canonical_json_dumps
 from . import runner, store
-from .config import MAX_WORKERS, RulesSpec, TournamentConfig, TournamentError
+from .config import MAX_WORKERS, BotSpec, RulesSpec, TournamentConfig, TournamentError
 from .ledger import LedgerDeck, LedgerRow, parse_ledger
 from .machine import usable_cpus
-from .manifest import commitment_record, isolation_refusals
+from .manifest import isolation_refusals, revealed_secret
 from .qualification import resource_bound
+from .registry import RegistryEntry
 from .schedule import EnginePin, GameContext, preflight, schedule
 from .validate import REVEAL_NAME
 
@@ -59,6 +69,8 @@ class PublishedRun:
     run_dir: Path
     manifest: dict[str, Any]
     config: TournamentConfig
+    registry: dict[str, RegistryEntry]
+    expected_engine: EngineIdentity
     run_secret: RunSecret
     contexts: tuple[GameContext, ...]
     ledger: dict[int, LedgerRow]
@@ -89,11 +101,10 @@ class DealSwapResult:
 
 
 def _is_inside_benchmarks(path: Path) -> bool:
-    """True if ``path`` or its resolved target sits at or inside any ``benchmarks`` directory."""
-    candidates = (path, path.resolve())
-    for candidate in candidates:
+    """True if ``path`` or its resolved target sits at or inside any ``benchmarks`` directory (case-insensitive)."""
+    for candidate in (path, path.resolve()):
         for part in candidate.parts:
-            if os.path.normcase(part) == "benchmarks":
+            if part.casefold() == "benchmarks":
                 return True
     return False
 
@@ -101,7 +112,10 @@ def _is_inside_benchmarks(path: Path) -> bool:
 def _check_out_dir(out_dir: Path, run_dir: Path) -> None:
     """Refuse ``--out`` inside ``benchmarks/``, overlapping ``run_dir``, or overwriting existing files."""
     if _is_inside_benchmarks(out_dir):
-        raise TournamentError(f"--out must not be inside benchmarks/: {out_dir}")
+        raise TournamentError(
+            f"--out must not be inside benchmarks/ (unrated deal-swap output must stay separate from "
+            f"published benchmark trees): {out_dir}"
+        )
     out_resolved = out_dir.resolve()
     run_resolved = run_dir.resolve()
     if out_resolved == run_resolved or run_resolved in out_resolved.parents or out_resolved in run_resolved.parents:
@@ -113,36 +127,21 @@ def _check_out_dir(out_dir: Path, run_dir: Path) -> None:
             raise store.StoreError(f"output directory is not empty (refusing to overwrite): {out_dir}")
 
 
-def _revealed_secret(run_dir: Path, manifest: dict[str, Any]) -> RunSecret:
-    """Extract and verify the revealed ``run_secret`` from a published v2 manifest (spec 11.6)."""
-    secrets = manifest.get("secrets")
-    raw_secret = secrets.get("run_secret") if isinstance(secrets, dict) else None
-    try:
-        secret = RunSecret.from_hex(raw_secret)
-    except ValueError:
-        raise TournamentError(
-            f"run secret is not revealed in {run_dir / store.MANIFEST_NAME} (spec 11.6)"
-        ) from None
-    commitment = secrets.get("commitment") if isinstance(secrets, dict) else None
-    if secret.commitment() != commitment:
-        raise TournamentError(
-            f"the revealed run secret in {run_dir / store.MANIFEST_NAME} does not hash to its commitment (spec 11.6)"
-        )
-    commitment_path = run_dir / store.COMMITMENT_NAME
-    if commitment_path.is_file():
-        names = manifest.get("run") if isinstance(manifest.get("run"), dict) else {}
-        expected = commitment_record(
-            run_secret=secret,
-            benchmark_id=names.get("benchmark_id"),
-            run_label=names.get("label"),
-        )
-        committed = store.read_json(commitment_path)
-        if canonical_json_dumps(committed) != canonical_json_dumps(expected):
-            raise TournamentError(
-                f"the revealed run secret in {store.MANIFEST_NAME} does not match {store.COMMITMENT_NAME} "
-                "for this run (spec 11.6)"
-            )
-    return secret
+def _cleanup_out_dir(out_dir: Path, *, existed: bool) -> None:
+    """Remove partial artifacts from ``out_dir`` on abort or interrupt."""
+    if not out_dir.exists():
+        return
+    if not existed:
+        shutil.rmtree(out_dir, ignore_errors=True)
+        return
+    for child in list(out_dir.iterdir()):
+        if child.is_dir() and not child.is_symlink():
+            shutil.rmtree(child, ignore_errors=True)
+        else:
+            try:
+                child.unlink()
+            except OSError:
+                pass
 
 
 def _recorded_mulligan(manifest: dict[str, Any]) -> str | None:
@@ -155,6 +154,22 @@ def _recorded_mulligan(manifest: dict[str, Any]) -> str | None:
         return None
     mulligan = rules.get("mulligan")
     return mulligan if type(mulligan) is str and mulligan in _MULLIGAN_VALUES else None
+
+
+def _load_registry(run_dir: Path, config: TournamentConfig) -> dict[str, RegistryEntry]:
+    """Read and check ``registry.json`` against ``config.bots``."""
+    path = run_dir / store.REGISTRY_NAME
+    if not path.is_file():
+        raise TournamentError(f"{run_dir} is missing {store.REGISTRY_NAME}")
+    document = store.read_json(path, schema=store.REGISTRY_SCHEMA)
+    store.require_keys(document, ("schema", "bots"), "registry")
+    raw_bots = _schema.array(document["bots"], "registry.bots")
+    entries = [RegistryEntry.from_json(item, f"registry.bots[{idx}]") for idx, item in enumerate(raw_bots)]
+    by_name = {entry.name: entry for entry in entries}
+    expected_names = {spec.name for spec in config.bots}
+    if len(by_name) != len(entries) or set(by_name) != expected_names:
+        raise TournamentError(f"{path} does not hold exactly the bots of {store.CONFIG_NAME}")
+    return by_name
 
 
 def load_published_run(run_dir: Path) -> PublishedRun:
@@ -191,12 +206,24 @@ def load_published_run(run_dir: Path) -> PublishedRun:
             f"({store.TOURNAMENT_SCHEMA!r})"
         )
 
-    secret = _revealed_secret(run_dir, manifest)
+    secret = revealed_secret(run_dir, manifest, error_type=TournamentError)
+
+    digest_failures = store.verify_file_digests(run_dir, manifest)
+    if digest_failures:
+        raise TournamentError(
+            f"{run_dir} failed manifest file digest verification: {'; '.join(digest_failures)}"
+        )
+
+    try:
+        expected_engine = EngineIdentity.from_json(manifest.get("engine"), "manifest.engine")
+    except ValidationError as exc:
+        raise TournamentError(f"{manifest_path}: invalid engine identity: {exc}") from exc
 
     config_path = run_dir / store.CONFIG_NAME
     if not config_path.is_file():
         raise TournamentError(f"{run_dir} is missing {store.CONFIG_NAME}")
     config = TournamentConfig.from_json(store.read_json(config_path))
+    registry = _load_registry(run_dir, config)
 
     ledger_path = run_dir / store.LEDGER_NAME
     if not ledger_path.is_file():
@@ -206,6 +233,7 @@ def load_published_run(run_dir: Path) -> PublishedRun:
     if not rows:
         raise TournamentError(f"{ledger_path} has no recorded games to replay")
 
+    expected_provenance = expected_engine.provenance().to_json()
     contexts = tuple(schedule(config, secret))
     ledger: dict[int, LedgerRow] = {}
     for row in rows:
@@ -227,12 +255,25 @@ def load_published_run(run_dir: Path) -> PublishedRun:
             raise TournamentError(
                 f"{ledger_path} game {row.game_index} has seats {actual_seats}; expected {expected_seats}"
             )
+        for seat in row.seats:
+            published_entry = registry[seat.name]
+            if seat.bot_id != published_entry.bot_id:
+                raise TournamentError(
+                    f"{ledger_path} game {row.game_index} seat {seat.seat} ({seat.name}) has bot_id "
+                    f"{seat.bot_id}; {store.REGISTRY_NAME} records {published_entry.bot_id}"
+                )
+        if row.engine != expected_provenance:
+            raise TournamentError(
+                f"{ledger_path} game {row.game_index} engine provenance does not match {store.MANIFEST_NAME}"
+            )
         ledger[row.game_index] = row
 
     return PublishedRun(
         run_dir=run_dir,
         manifest=manifest,
         config=config,
+        registry=registry,
+        expected_engine=expected_engine,
         run_secret=secret,
         contexts=contexts,
         ledger=ledger,
@@ -296,6 +337,31 @@ def select_games(
     return sorted(published.ledger)
 
 
+def _is_hosted_bot(spec: BotSpec) -> bool:
+    """True if ``spec`` is a hosted-model (paid inference) entrant."""
+    if "hosted-llm" in spec.training_style_tags:
+        return True
+    for part in spec.command:
+        if (
+            Path(part).name == "llm_hosted_bot.py"
+            or part == "spellbench.llm.hosted"
+            or "SPELLBENCH_LLM_HOSTED" in part
+            or part == "--run-budget"
+            or part.startswith("--run-budget=")
+        ):
+            return True
+    return False
+
+
+def _refuse_hosted_entrants(bots: Sequence[BotSpec]) -> None:
+    hosted = [spec.name for spec in bots if _is_hosted_bot(spec)]
+    if hosted:
+        raise TournamentError(
+            f"deal-swap refuses hosted-model (paid inference) entrant(s): {', '.join(hosted)}; "
+            "unrated replays must not spend against hosted inference budgets"
+        )
+
+
 def _placeholders_in_config(config: TournamentConfig) -> list[str]:
     texts = [*config.engine_command, *config.evaluation_engine_inputs]
     for spec in config.bots:
@@ -322,19 +388,21 @@ def _resolve_active_config(
     return runner.executed_config(config, lambda text: definition.substitute(text, values))
 
 
+def _slot0_pair(ctx: GameContext) -> tuple[str, str]:
+    """The ordered (p0, p1) bot pair of ``ctx``'s pair_slot 0."""
+    first, second = ctx.seat_specs[0][1].name, ctx.seat_specs[1][1].name
+    return (first, second) if ctx.pair_slot == 0 else (second, first)
+
+
 def _active_subconfig(
     config: TournamentConfig,
     active_bots: set[str],
+    active_matchups: tuple[tuple[str, str], ...],
     *,
     resolved_mulligan: str | None,
 ) -> TournamentConfig:
-    """Trim ``config`` to the participating bots while preserving every deck so ``card_name_domain`` is unchanged."""
+    """Trim ``config`` to participating bots and matchups while keeping all decks so ``card_name_domain`` stays exact."""
     bots = tuple(spec for spec in config.bots if spec.name in active_bots)
-    matchups = (
-        None
-        if config.matchups is None
-        else tuple(pair for pair in config.matchups if set(pair) <= active_bots)
-    )
     rules = config.rules
     if rules.mulligan == "auto" and resolved_mulligan is not None:
         rules = RulesSpec(
@@ -343,7 +411,7 @@ def _active_subconfig(
             starting_player=rules.starting_player,
             starting_seat=rules.starting_seat,
         )
-    return dataclasses.replace(config, bots=bots, matchups=matchups, rules=rules)
+    return dataclasses.replace(config, bots=bots, matchups=active_matchups, rules=rules)
 
 
 # ---------------------------------------------------------------------------
@@ -372,6 +440,17 @@ def _side_classification(row: LedgerRow | None) -> str:
     return row.classification
 
 
+def _check_pair_bot_ids(original: LedgerRow, replay: LedgerRow) -> None:
+    """Precondition: every bot name carries the same ``bot_id`` in original and replay."""
+    orig_ids = {seat.name: seat.bot_id for seat in original.seats}
+    for seat in replay.seats:
+        expected = orig_ids.get(seat.name)
+        if expected is not None and seat.bot_id != expected:
+            raise ValueError(
+                f"bot {seat.name!r} identity mismatch between original ({expected}) and replay ({seat.bot_id})"
+            )
+
+
 def classify_pair(
     original: LedgerRow,
     replay: LedgerRow | None,
@@ -380,6 +459,9 @@ def classify_pair(
     replay_error: str | None = None,
 ) -> dict[str, Any]:
     """Compare one original ledger row against its replay row with plain, non-interpretive categories."""
+    if replay is not None:
+        _check_pair_bot_ids(original, replay)
+
     orig_winner_seat = original.winner
     orig_winner_bot = None if orig_winner_seat is None else _seat_name(original, orig_winner_seat)
     repl_winner_seat = None if replay is None else replay.winner
@@ -422,7 +504,7 @@ def classify_pair(
             if orig_winner_seat == repl_winner_seat:
                 category = "both_p0" if orig_winner_seat == "p0" else "both_p1"
                 both_won_by_seat = orig_winner_seat
-            elif original.winner_bot_id == replay.winner_bot_id:
+            elif orig_winner_bot == repl_winner_bot:
                 category = "both_bot"
                 both_won_by_bot = orig_winner_bot
             else:
@@ -764,7 +846,8 @@ def render_markdown(summary: dict[str, Any]) -> str:
         lines.append(
             f"- Digest check: {totals['digest_matches']}/{totals['games']} matched "
             f"({totals['digest_mismatches']} mismatched, {totals['failed_replays']} failed); "
-            "seats were not swapped, so seat and bot counts refer to the same decisive games"
+            "under --same-seats one decisive game counts in both a seat column and a bot column, "
+            "so those columns overlap and do not sum to the game count"
         )
     lines.append("")
 
@@ -798,6 +881,7 @@ def run_deal_swap(
     games: Sequence[int] | None = None,
     workers: int | None = None,
     same_seats: bool = False,
+    placement: str | None = None,
     environ: Mapping[str, str] | None = None,
 ) -> DealSwapResult:
     """Replay selected games from ``run_dir`` into ``out_dir`` with seats swapped (or unchanged under ``same_seats``)."""
@@ -816,31 +900,47 @@ def run_deal_swap(
         for index in chosen
         for _, spec in published.contexts[index].seat_specs
     }
+    active_matchups = tuple(dict.fromkeys(_slot0_pair(published.contexts[index]) for index in chosen))
     raw_active = _active_subconfig(
         published.config,
         active_bot_names,
+        active_matchups,
         resolved_mulligan=published.resolved_mulligan,
     )
+    _refuse_hosted_entrants(raw_active.bots)
+
     refusals = isolation_refusals(raw_active)
     if refusals:
         raise TournamentError("; ".join(refusals))
 
     env = os.environ if environ is None else environ
     active_config = _resolve_active_config(raw_active, published.run_dir, environ=env)
+    _refuse_hosted_entrants(active_config.bots)
 
-    requested_workers = published.config.workers if workers is None else workers
-    effective_workers = min(
-        requested_workers,
-        resource_bound(usable_cpus(), active_config.per_game_cores()),
-        max(1, len(chosen)),
-    )
-
-    pin = EnginePin()
-    setup = preflight(active_config, published.run_secret, pin=pin)
+    # Verify every active bot's current bot_id (including checkpoint sha256) matches the published run.
     entries_list = runner.registry_entries(raw_active, active_config)
     entries = {entry.name: entry for entry in entries_list}
-    active_by_name = {spec.name: spec for spec in active_config.bots}
+    for name, entry in entries.items():
+        expected_entry = published.registry[name]
+        if entry.bot_id != expected_entry.bot_id:
+            raise TournamentError(
+                f"bot {name!r} identity mismatch: current bot_id {entry.bot_id} does not match "
+                f"published bot_id {expected_entry.bot_id} in {store.REGISTRY_NAME}"
+            )
 
+    # Lazy import keeps arena modules independent of bench at module load time (R3-4).
+    from ..bench import run as bench_run
+
+    # Verify evaluation_engine_identity / bot evaluation_identity and pin all launch files.
+    _, launch_files = bench_run._launch_files(active_config)
+    verify_files(launch_files)
+
+    # Seed EnginePin with the published manifest's engine identity so any mismatch stops preflight up front.
+    pin = EnginePin()
+    pin.check(published.expected_engine)
+    setup = preflight(active_config, published.run_secret, pin=pin)
+
+    active_by_name = {spec.name: spec for spec in active_config.bots}
     replay_contexts: list[GameContext] = []
     for index in chosen:
         orig_ctx = published.contexts[index]
@@ -853,99 +953,148 @@ def run_deal_swap(
         )
         replay_contexts.append(dataclasses.replace(orig_ctx, seat_specs=seat_specs))
 
-    result = runner.play_games(
-        active_config,
-        setup,
-        replay_contexts,
-        run_secret=published.run_secret,
-        entries=entries,
-        workers=effective_workers,
-        stop_on_violation=False,
-        recording=None,
+    requested_workers = published.config.workers if workers is None else workers
+    plan_config = dataclasses.replace(active_config, workers=requested_workers)
+    active_positions = [
+        active_matchups.index(_slot0_pair(published.contexts[index])) * (2 * plan_config.pairs_per_matchup)
+        + 2 * published.contexts[index].pair_index
+        + published.contexts[index].pair_slot
+        for index in chosen
+    ]
+    note = (
+        bench_run._recorded_placement(published.run_dir, published.manifest, env)
+        if placement is None
+        else placement
     )
-    if isinstance(result.error, KeyboardInterrupt):
-        raise result.error
 
-    outcomes_by_index: dict[int, runner.GameOutcome] = {}
-    errors_by_index: dict[int, str] = {}
-    for outcome in result.outcomes:
-        identity = EngineIdentity.from_json(outcome.engine)
-        try:
-            pin.check(identity)
-        except TournamentError as exc:
-            errors_by_index[outcome.row.game_index] = str(exc)
-            continue
-        outcomes_by_index[outcome.row.game_index] = outcome
+    existed = out_path.exists()
+    out_path.mkdir(parents=True, exist_ok=True)
+    try:
+        with tempfile.TemporaryDirectory(prefix=".deal-swap-plan-", dir=out_path) as plan_dir:
+            plan_root = Path(plan_dir)
+            allocation = bench_run.plan_for(
+                plan_config,
+                placement=note,
+                evidence=plan_root / bench_run.EVIDENCE_NAME,
+                volumes={"run_dir": plan_root},
+                files=launch_files,
+                games=active_positions,
+                environ=env,
+            )
 
-    if result.error is not None:
-        detail = f"{type(result.error).__name__}: {result.error}"
+        verify_files(launch_files)
+        effective_workers = min(
+            allocation.workers,
+            resource_bound(usable_cpus(), active_config.per_game_cores()),
+            max(1, len(chosen)),
+        )
+
+        result = runner.play_games(
+            active_config,
+            setup,
+            replay_contexts,
+            run_secret=published.run_secret,
+            entries=entries,
+            workers=effective_workers,
+            stop_on_violation=False,
+            launch_files=launch_files,
+            recording=None,
+        )
+        verify_files(launch_files)
+        if isinstance(result.error, KeyboardInterrupt):
+            raise result.error
+
+        outcomes_by_index: dict[int, runner.GameOutcome] = {}
+        errors_by_index: dict[int, str] = {}
+        for outcome in result.outcomes:
+            index = outcome.row.game_index
+            identity = EngineIdentity.from_json(outcome.engine)
+            try:
+                pin.check(identity)
+            except TournamentError as exc:
+                errors_by_index[index] = str(exc)
+                continue
+            orig_row = published.ledger[index]
+            if outcome.row.engine != orig_row.engine:
+                errors_by_index[index] = (
+                    f"game {index} replay engine provenance {outcome.row.engine} differs from "
+                    f"original {orig_row.engine}"
+                )
+                continue
+            outcomes_by_index[index] = outcome
+
+        if result.error is not None:
+            detail = f"{type(result.error).__name__}: {result.error}"
+            for index in chosen:
+                if index not in outcomes_by_index and index not in errors_by_index:
+                    errors_by_index[index] = detail
+
+        pairs: list[PairedGame] = []
         for index in chosen:
-            if index not in outcomes_by_index and index not in errors_by_index:
-                errors_by_index[index] = detail
-
-    pairs: list[PairedGame] = []
-    for index in chosen:
-        orig_row = published.ledger[index]
-        outcome = outcomes_by_index.get(index)
-        if outcome is not None:
-            pairs.append(
-                PairedGame(
-                    original=orig_row,
-                    replay=outcome.row,
-                    diagnostics=outcome.diagnostics,
+            orig_row = published.ledger[index]
+            outcome = outcomes_by_index.get(index)
+            if outcome is not None:
+                pairs.append(
+                    PairedGame(
+                        original=orig_row,
+                        replay=outcome.row,
+                        diagnostics=outcome.diagnostics,
+                    )
                 )
-            )
-        else:
-            pairs.append(
-                PairedGame(
-                    original=orig_row,
-                    replay=None,
-                    replay_error=errors_by_index.get(index, "replay did not produce a result"),
+            else:
+                pairs.append(
+                    PairedGame(
+                        original=orig_row,
+                        replay=None,
+                        replay_error=errors_by_index.get(index, "replay did not produce a result"),
+                    )
                 )
-            )
 
-    bot_order = {spec.name: position for position, spec in enumerate(published.config.bots)}
-    run_meta = published.manifest.get("run") if isinstance(published.manifest.get("run"), dict) else {}
-    secrets_meta = published.manifest.get("secrets") if isinstance(published.manifest.get("secrets"), dict) else {}
-    source = {
-        "run_dir": str(published.run_dir),
-        "format": published.config.format,
-        "benchmark_id": run_meta.get("benchmark_id"),
-        "run_label": run_meta.get("label"),
-        "run_status": run_meta.get("status"),
-        "run_rated": run_meta.get("rated"),
-        "commitment": secrets_meta.get("commitment"),
-        "engine": published.manifest.get("engine"),
-    }
-    selection = {
-        "matchup": None if matchup is None else [matchup[0], matchup[1]],
-        "games_selected": len(chosen),
-        "game_indices": chosen,
-        "workers": effective_workers,
-    }
-    summary = summarize_pairs(
-        pairs,
-        same_seats=same_seats,
-        bot_order=bot_order,
-        source=source,
-        replay_engine=setup.engine.to_json(),
-        selection=selection,
-    )
-    markdown = render_markdown(summary)
+        bot_order = {spec.name: position for position, spec in enumerate(published.config.bots)}
+        run_meta = published.manifest.get("run") if isinstance(published.manifest.get("run"), dict) else {}
+        secrets_meta = published.manifest.get("secrets") if isinstance(published.manifest.get("secrets"), dict) else {}
+        source = {
+            "run_dir": str(published.run_dir),
+            "format": published.config.format,
+            "benchmark_id": run_meta.get("benchmark_id"),
+            "run_label": run_meta.get("label"),
+            "run_status": run_meta.get("status"),
+            "run_rated": run_meta.get("rated"),
+            "commitment": secrets_meta.get("commitment"),
+            "engine": published.manifest.get("engine"),
+        }
+        selection = {
+            "matchup": None if matchup is None else [matchup[0], matchup[1]],
+            "games_selected": len(chosen),
+            "game_indices": chosen,
+            "workers": effective_workers,
+        }
+        summary = summarize_pairs(
+            pairs,
+            same_seats=same_seats,
+            bot_order=bot_order,
+            source=source,
+            replay_engine=setup.engine.to_json(),
+            selection=selection,
+        )
+        markdown = render_markdown(summary)
 
-    # Create --out only after preflight and execution succeeded (never touch published files).
-    store.prepare_tournament_dir(out_path)
-    replays_path = out_path / REPLAYS_NAME
-    replays_path.write_bytes(b"")
-    for pair in pairs:
-        store.append_ledger_row(replays_path, build_replay_row(pair, same_seats=same_seats))
-        if pair.diagnostics:
-            store.append_diagnostics(out_path / store.DIAGNOSTICS_NAME, pair.original.game_id, pair.diagnostics)
+        replays_path = out_path / REPLAYS_NAME
+        replays_path.write_bytes(b"")
+        for pair in pairs:
+            store.append_ledger_row(replays_path, build_replay_row(pair, same_seats=same_seats))
+            if pair.diagnostics:
+                store.append_diagnostics(
+                    out_path / store.DIAGNOSTICS_NAME, pair.original.game_id, pair.diagnostics
+                )
 
-    summary_json_path = out_path / SUMMARY_JSON_NAME
-    summary_md_path = out_path / SUMMARY_MD_NAME
-    store.write_json_atomic(summary_json_path, summary)
-    store.write_bytes_atomic(summary_md_path, markdown.encode("utf-8"))
+        summary_json_path = out_path / SUMMARY_JSON_NAME
+        summary_md_path = out_path / SUMMARY_MD_NAME
+        store.write_json_atomic(summary_json_path, summary)
+        store.write_bytes_atomic(summary_md_path, markdown.encode("utf-8"))
+    except BaseException:
+        _cleanup_out_dir(out_path, existed=existed)
+        raise
 
     return DealSwapResult(
         out_dir=out_path,
