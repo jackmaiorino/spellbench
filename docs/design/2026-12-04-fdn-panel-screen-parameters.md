@@ -276,12 +276,17 @@ clock-paced `kit-mcts` where `pace_moves = 20`) can still interrupt a slow searc
 `"x_kit": {"tag": a.tag, "path": a.path}` and omits `a.detail`: when a runner search is interrupted yet still returns a
 usable combat plan (`ok: true`, `interrupted: true`), `Front.call` records `"cap": "deadline_interrupt"` in `detail`,
 while `Front.combat` still tags the wire response `"bot"` / `"combat_anchor"`. Therefore, wire `x_kit` alone cannot
-detect `deadline_interrupt`. Probe queries run under bounded concurrency (`W = 4` on idle `computehost`), enable
-`Front`'s per-game decision log for each isolated session (via `KIT_LOG_DIR` / `--log-dir`,
-`engines/xmage/kit/scripts/agent.sh:32`), **capture and parse that per-session Front decision JSONL log before cleaning
-up the session directory**, join its `"event": "decision"` rows to the target probe group `G` by `seat_step`, and
-count watchdog events (`a.detail.cap` values such as `deadline_interrupt`, `runner_killed`, etc.) **separately** from
-wire `x_kit` `wrapper` and `cap` answer tags.
+detect `deadline_interrupt`. Probe queries run under bounded concurrency (`W = 4` on idle `computehost`). Each isolated
+session gets a fresh, launcher-owned evidence root, one per `(candidate, probe_group)`: `KIT_LOG_DIR` with the kit
+launcher of #357, or `--runner-evidence-dir` (or `KIT_LOG_DIR`) with the hardened launcher of #359; the `--log-dir`
+front option is not used, because #359 rejects it. The Front decision log is then read from the launcher's layout:
+`<root>/<game_id>-<seat>.jsonl` with #357, and `<root>/<agent subdirectory>/front.jsonl` with #359, which survives the
+private work-directory cleanup. Match the session's `game_start` row, join the `"event": "decision"` rows to the target
+probe group `G` by `seat_step`, and read the top-level `cap` of each target decision row; count watchdog events
+(`deadline_interrupt`, `runner_killed` and the like) **separately** from wire `x_kit` `wrapper` and `cap` answer tags.
+Every measured kit substep must have a matching Front decision row: a missing log, game_start or decision row marks
+that candidate's watchdog evidence for the group as incomplete (reported as such, never counted as zero
+interrupts).
 
 **Feasibility caveat for neural frontends (not needed by this screen)**: In `python/tools/xmage_neural_agent.py`
 (lines 458-506), `NeuralAgent` dispatches `arrange_card`, `declare_attack`, `declare_block` and `mulligan` before its
@@ -578,7 +583,7 @@ Three subcommands reusing existing Spellbench primitives (`EngineProcess`, `Live
    fixed probe clock, validates every substep through `LiveValidator`, canonicalizes `A(x, G)` / `B(x, G)` from actual
    validated semantics, halts and invalidates the probe run on the first original-prefix or group-entry hash mismatch
    (however many candidates reproduce it) while recording per-candidate `SeatFailure`s only on verified prefixes,
-   captures `Front`'s per-session decision JSONL log (via `KIT_LOG_DIR`) before session cleanup and joins it to `G` by
+   captures `Front`'s per-session decision JSONL log (from the launcher-owned evidence root above) and joins it to `G` by
    `seat_step`, enforces process/work-dir cleanup, and writes `answers/<bot>.jsonl` with per-probe timings, wire
    `wrapper`/`cap` tag counts, Front-log watchdog counts (`deadline_interrupt`, `runner_killed`, etc.), and status.
 3. **`score`**: Verifies probe-manifest hashes across all candidate answer files and `heuristic`, refuses to score if
