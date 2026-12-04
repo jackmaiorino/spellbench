@@ -8,6 +8,7 @@ import gzip
 import json
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -26,7 +27,7 @@ import fdn_combat_probe as probe
 
 def combat(world, mode):
     """An attack group followed by either order-forced or genuinely distinct multiblocks."""
-    count = 3 if mode == "distinct" else 2
+    count = {"distinct": 3, "late_fork": 4}.get(mode, 2)
     attackers = [world.add("Grizzly Bears", owner="p0", zone="battlefield") for _ in range(count)]
     blocker = world.add("Grizzly Bears", owner="p1", zone="battlefield")
     if mode == "distinct":
@@ -50,13 +51,18 @@ def combat(world, mode):
 
     world.phase_step = "declare_blockers"
 
-    def offers(choices, slot):
+    def offers(choices, slot, count=2):
         return Posed("p1", [
             {"kind": "declare_block", "blocker": {"$obj": blocker},
              "attacker": {"$obj": a} if a is not None else None}
             for a in choices
-        ], substep=(slot, 2))
+        ], substep=(slot, count))
 
+    if mode == "late_fork":
+        yield offers(attackers[:1], 0, 3)
+        choice = yield offers(attackers[1:], 1, 3)
+        yield offers([attackers[2] if choice == 0 else attackers[1]], 2, 3)
+        return
     first = yield offers(attackers, 0)
     suffix = [attackers[1] if first == 0 else attackers[0]]
     # The alternate first pick exposes two preferred suffix choices. Declining
@@ -67,7 +73,7 @@ def combat(world, mode):
 
 
 def fake_main(mismatch=None):
-    modes = ("order", "distinct")
+    modes = ("order", "distinct", "late_fork")
     fake_v2_engine._scenarios = lambda: {
         f"Scenario:{mode}": Scenario(mode, fake_v2_engine.SCORING_DECKLIST, (),
                                      lambda world, mode=mode: combat(world, mode))
@@ -117,6 +123,11 @@ def test_schedule_pins_and_seat_swaps(tmp_path):
              for d, deck in enumerate(config.deck_pool) for p in range(12)]
     assert {g.game_index for pair in games for g in pair} == set(range(384))
     assert len({g.game_id for pair in games for g in pair}) == 384
+    for deck_index in range(16):
+        for pair in range(12):
+            expected = (deck_index * 8 + 2 * pair if pair < 4 else
+                        128 + (pair - 4) * 32 + deck_index * 2)
+            assert [game.game_index for game in games[deck_index * 12 + pair]] == [expected, expected + 1]
     for left, right in games:
         bots = ["heuristic", "heuristic" if left.pair_index == 3 else "uniform"]
         assert [bot.name for _, bot in left.seat_specs] == bots
@@ -127,6 +138,50 @@ def test_schedule_pins_and_seat_swaps(tmp_path):
     assert probe.UNIFORM.seed == 11
     with pytest.raises(ValueError, match="frozen panel build pins"):
         probe.record_config([sys.executable, "wrong.py"], tmp_path)
+
+
+@pytest.mark.parametrize("work", [[], [""], ["--stack-text"], ["--work=other"]])
+def test_record_requires_separate_work_operand(tmp_path, work):
+    command = list(panel_config(tmp_path).engine_command)
+    index = command.index("--work")
+    command[index + 1:index + 2] = work
+    with pytest.raises(ValueError, match="frozen panel build pins"):
+        probe.record_config(command, tmp_path)
+
+
+def kit_plan():
+    command = [sys.executable, str(probe.ROOT / "python/tools/xmage_kit_entry.py"),
+               "--work", "private", "--db-file", "cards.h2.mv.db", probe.CARD_DATABASE,
+               "--build-sha256", probe.OVERLAY_MANIFEST, "--engine-sha256", probe.ENGINE_MANIFEST]
+    return {"bots": {probe.MCTS: {"name": probe.MCTS, "version": probe.VERSIONS[probe.MCTS],
+                                 "type": "subprocess", "command": command}}}
+
+
+def test_candidate_spec_accepts_pinned_kit_and_builtin():
+    plan = kit_plan()
+    assert probe.candidate_spec(plan, probe.BASELINE) == probe.HEURISTIC
+    assert probe.candidate_spec(plan, probe.MCTS).command == tuple(plan["bots"][probe.MCTS]["command"])
+
+
+@pytest.mark.parametrize("override", [
+    ["--engine-sha256=other"], ["--build-sha256=other"], ["--work=other"], ["--db-file=other"],
+    ["--runner-evidence-dir=other"], ["--runner-log", "other"], ["--work-root", "other"],
+    ["--cleanup-work", "0"], ["--log-dir", "other"], ["--db-file", "other", probe.CARD_DATABASE],
+])
+def test_candidate_spec_rejects_pin_and_managed_path_overrides(override):
+    plan = kit_plan()
+    plan["bots"][probe.MCTS]["command"].extend(override)
+    with pytest.raises(ValueError, match="frozen panel build"):
+        probe.candidate_spec(plan, probe.MCTS)
+
+
+def test_candidate_spec_requires_work_operand_and_database_pin():
+    for option, offset, new_value in (("--work", 1, "--other"), ("--db-file", 2, "bad digest")):
+        plan = kit_plan()
+        command = plan["bots"][probe.MCTS]["command"]
+        command[command.index(option) + offset] = new_value
+        with pytest.raises(ValueError, match="frozen panel build"):
+            probe.candidate_spec(plan, probe.MCTS)
 
 
 @pytest.mark.parametrize(("mode", "attack_slot", "eligible"), [("order", None, False), ("distinct", -1, True)])
@@ -155,6 +210,43 @@ def test_original_hash_mismatch_stops_witness(source, tmp_path):
     transcript[1][3]["seat_decision"]["observation"]["players"][0]["life"] += 1
     with pytest.raises(probe.ReplayMismatch, match="step 0"):
         probe.explicit_witness(config, transcript, block, 0, tmp_path / "witness")
+
+
+def test_late_fork_excludes_order_only_completion_even_with_another_witness(source, tmp_path, monkeypatch):
+    config, transcript = source("late_fork")
+    _, block = probe.original_groups(transcript)
+    assert block.witness_slot() == 1
+    with probe.EngineProcess(config.engine_command, timeout_s=30) as engine:
+        replay = probe.PrefixReplay(engine, transcript, config.time_control)
+        fork_step = block.first_step + 1
+        for step in range(fork_step):
+            replay.take_recorded(step, replay.original(step))
+        fork = replay.original(fork_step)
+        alternative = probe.combat_pair(fork["candidates"][2]["semantic"])
+        assert alternative not in block.pairs
+        replay.take(fork, 2)
+        replay.take(replay.validator.check(replay.response), 0)
+        assert replay.response.result.classification == "natural"
+
+    picks = []
+    take = probe.PrefixReplay.take
+
+    def trace(replay, sd, candidate_id):
+        if probe.combat_kind(sd) == probe.BLOCK:
+            picks.append(candidate_id)
+        take(replay, sd, candidate_id)
+
+    monkeypatch.setattr(probe.PrefixReplay, "take", trace)
+    assert not probe.explicit_witness(config, transcript, block, 1, tmp_path / "witness")
+    assert picks == [0, 1, 0]
+
+
+def test_original_groups_skip_unanswered_tail_of_host_adjudicated_game(source):
+    _, transcript = source("order")
+    attack, block = probe.original_groups(transcript)
+    assert list(probe.original_groups(transcript[:-1])) == [attack]
+    assert list(probe.original_groups(transcript[:block.first_step + 2])) == [attack]
+    assert list(probe.original_groups(transcript[:2])) == []
 
 
 def test_projection_preserves_counters_and_ignores_ids(source):
@@ -197,6 +289,10 @@ def test_deck_selection_median_dedup_and_seat_fallback(source):
     assert take(0) == [0]
     assert take(0) == [3]
     assert take(0) == []
+    capped = probe.DeckSelection()
+    capped.counts[probe.ATTACK] = probe.QUOTA
+    own_block = varied(b, 11, 24, "p0")
+    assert [g for g, _ in capped.choose([a, own_block], "deck", 0, lambda _: True)] == [own_block]
 
 
 @pytest.mark.parametrize("component", ["benchmarks", "BENCHMARKS", "snapshots"])
@@ -269,9 +365,12 @@ def test_corpus_completion_or_frozen_overflow_stop(tmp_path, monkeypatch, forced
             assert probe.engine_records.sha(out / record["transcript"]) == record["sha256"]
 
 
-def fake_agent(mode):
+def fake_agent(mode, work):
     """A kit-like subprocess with singleton history and durable Front evidence."""
     root = Path(os.environ["KIT_LOG_DIR"])
+    if mode == "refuse_before_front" or (mode == "refuse_first" and root.parent.name == "0"):
+        print("XMage kit launch refused: setup before Front", file=sys.stderr, flush=True)
+        return 2
     detail = {}
     names = {}
     with (root / "requests.jsonl").open("x", encoding="utf-8") as requests:
@@ -300,6 +399,10 @@ def fake_agent(mode):
                     print("XMage kit launch refused: bad pinned setup", file=sys.stderr)
                 if mode == "runner_stderr":
                     (directory / "runner-stderr.log").write_text("XMage kit launch refused: bad pinned setup")
+                if mode in ("abrupt_exit", "leak_on_success"):
+                    private = work / "kit-agent-abandoned"
+                    private.mkdir(parents=True)
+                    (private / "db").write_text("private test copy")
             elif event == "choose":
                 sd = req["decision"]
                 for player in sd["observation"]["players"]:
@@ -318,6 +421,12 @@ def fake_agent(mode):
                         tag = "bot"
                     if mode == "seat_failure" and substep == 1:
                         index = 99
+                    if mode == "abrupt_exit" and substep == 1:
+                        if os.name == "nt":
+                            subprocess.Popen([sys._base_executable, "-c", "from time import sleep; sleep(30)"],
+                                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                             stderr=subprocess.DEVNULL)
+                        os._exit(3)
                 if log.exists() and (mode != "missing_row" or cap != "runner_killed"):
                     with log.open("a", encoding="utf-8") as stream:
                         stream.write(json.dumps({"event": "decision", **detail, "seat_step": sd["seat_step"],
@@ -348,7 +457,7 @@ PINS = {"probe_sha256": "corpus pin", "query_plan_sha256": "plan pin"}
 
 def invoke_query(config, corpus, mode, directory):
     bot = BotSpec(probe.MCTS, probe.VERSIONS[probe.MCTS], "subprocess",
-                  command=(sys.executable, str(Path(__file__).resolve()), "--probe-agent", mode))
+                  command=(sys.executable, str(Path(__file__).resolve()), "--probe-agent", mode, "--work", "private"))
     out = directory / "run"
     return probe.query(config, bot, corpus, directory / "PROBE-SET.json", out, pins=PINS)
 
@@ -375,7 +484,8 @@ def test_query_replays_renamed_history_and_steps_coupled_choices(query_case, tmp
 
 
 @pytest.mark.parametrize("mode", [
-    "marker", "unreadable", "stderr", "runner_stderr", "prefix_hash", "entry_hash", "seat_then_entry_hash",
+    "marker", "unreadable", "stderr", "runner_stderr", "refuse_before_front", "prefix_hash", "entry_hash",
+    "seat_then_entry_hash",
 ])
 def test_query_integrity_fault_invalidates_run_and_score(query_case, tmp_path, mode):
     config, corpus, _ = query_case
@@ -389,8 +499,65 @@ def test_query_integrity_fault_invalidates_run_and_score(query_case, tmp_path, m
     out = tmp_path / "run"
     invalid = probe.read_json(out / "INVALID.json")
     assert error.__name__ in invalid["error"] and invalid["group_index"] == 0
+    if mode == "refuse_before_front":
+        assert not list((out / "sessions" / probe.MCTS / "0" / "evidence").rglob("*.jsonl"))
     with pytest.raises(ValueError, match="probe run is invalid"):
         probe.score(corpus, out, pins=PINS, stage1={}, stage1_sha256="test", gate="host_hour")
+
+
+def test_failed_seat_cleanup_removes_only_owned_work(query_case, tmp_path):
+    config, corpus, _ = query_case
+    assert invoke_query(config, corpus, "abrupt_exit", tmp_path) == 0
+    out = tmp_path / "run"
+    answer = probe.read_json(out / "answers" / f"{probe.MCTS}.jsonl")
+    assert (answer["status"], answer["failure"], answer["pairs"]) == ("seat_failure", "transport_error", None)
+    session = out / "sessions" / probe.MCTS / "0"
+    assert not (session / "agent-work").exists()
+    assert (session / "evidence" / "agent-private" / "front.jsonl").is_file()
+    assert not (out / "INVALID.json").exists()
+
+
+def test_successful_seat_with_leaked_work_still_invalidates_run(query_case, tmp_path):
+    config, corpus, _ = query_case
+    with pytest.raises(ValueError, match="working database remains"):
+        invoke_query(config, corpus, "leak_on_success", tmp_path)
+    assert (tmp_path / "run" / "INVALID.json").is_file()
+
+
+def test_heuristic_builtin_queries_original_combat_groups(query_case, tmp_path):
+    config, corpus, block = query_case
+    out = tmp_path / "run"
+    assert probe.query(config, probe.HEURISTIC, corpus, tmp_path / "PROBE-SET.json", out, pins=PINS) == 0
+    row = probe.read_json(out / "answers" / "heuristic.jsonl")
+    assert row["status"] == "ok"
+    assert {tuple(pair) for pair in row["pairs"]} == block.pairs
+    assert row["wire_tags"] == {} and row["watchdog"] is None
+
+
+@pytest.mark.parametrize("mode, error", [("entry_hash", probe.ReplayMismatch), ("refuse_first", probe.RunnerRefusal)])
+def test_concurrent_query_cancels_later_groups_on_first_integrity_fault(query_case, tmp_path, monkeypatch, mode, error):
+    config, corpus, _ = query_case
+    (group,) = corpus["groups"]
+    corpus["groups"] = [dict(group) for _ in range(2 * probe.WORKERS)]
+    if mode == "entry_hash":
+        corpus["groups"][0]["group_entry_sha256"] = "bad"
+    query_session = probe.query_session
+
+    def hold_other_sessions(config, bot, group, record, corpus_dir, session, cancelled):
+        result = query_session(config, bot, group, record, corpus_dir, session, cancelled)
+        # Model in-flight sessions whose results cannot race ahead of the fault.
+        if session.name != "0":
+            assert cancelled.wait(20)
+        return result
+
+    monkeypatch.setattr(probe, "query_session", hold_other_sessions)
+    with pytest.raises(error):
+        invoke_query(config, corpus, mode, tmp_path)
+    out = tmp_path / "run"
+    assert probe.read_json(out / "INVALID.json")["group_index"] == 0
+    assert not list((out / "answers").glob("*.jsonl"))
+    started = {int(path.name) for path in (out / "sessions" / probe.MCTS).iterdir()}
+    assert 0 in started and started <= set(range(probe.WORKERS))
 
 
 @pytest.mark.parametrize("mode", ["missing", "missing_row", "unmatched", "seat_failure"])
@@ -491,7 +658,30 @@ def test_threshold_and_score_blind_tie_breaks():
     assert finalists("gnn_relative") == [third, mad]
 
 
+@pytest.mark.parametrize("wall_ms,natural,violations,expected", [
+    (7_200_000, 32, 0, True), (7_200_001, 32, 0, False), (7_200_000, 31, 0, False),
+    (7_200_000, 32, 1, False),
+])
+def test_stage1_cost_and_reliability_boundaries(wall_ms, natural, violations, expected):
+    bot = "kit-mad-k"
+    stage1 = {bot: {"wall_ms": wall_ms, "natural": natural, "violations": violations}}
+    finalists, checks = probe.select_finalists({bot: {probe.BASELINE: {"m": 39}}}, stage1, "host_hour")
+    assert finalists == ([bot] if expected else [])
+    assert checks[bot]["throughput"] is (wall_ms == 7_200_000)
+    assert checks[bot]["reliability"] is (natural == 32 and violations == 0)
+
+
+def test_pair_tie_break_prefers_larger_minimum_even_against_larger_maximum():
+    a, b, c, d = ("kit-mad-k", "xmage-mad7-fair-s4", "xmage-mad7-fair-s5", "xmage-mad7-fair-s6")
+    stage1 = {bot: {"wall_ms": 100, "natural": 32, "violations": 0} for bot in (a, b, c, d)}
+    distances = {bot: {other: {"m": 38} for other in stage1} for bot in stage1}
+    for bot, m in zip(stage1, (51, 47, 100, 46), strict=True):
+        distances[bot][probe.BASELINE] = {"m": m}
+    distances[a][b] = distances[b][a] = distances[c][d] = distances[d][c] = {"m": 40}
+    assert probe.select_finalists(distances, stage1, "host_hour")[0] == [a, b]
+
+
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--probe-agent"]:
-        raise SystemExit(fake_agent(sys.argv[2]))
+        raise SystemExit(fake_agent(sys.argv[2], Path(sys.argv[4])))
     raise SystemExit(fake_main(int(sys.argv[1]) if len(sys.argv) > 1 else None))

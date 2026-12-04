@@ -10,7 +10,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter, defaultdict
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass, replace
 from functools import partial
 import gzip
@@ -20,10 +20,11 @@ from itertools import combinations
 import json
 import os
 import shutil
+import signal
 import sys
 from pathlib import Path
 from threading import Event
-from time import monotonic_ns
+from time import monotonic_ns, sleep
 
 from spellbench import wire
 from spellbench.agent_messages import AgentTerminal, Clock, choose_payload, game_over_payload
@@ -44,6 +45,7 @@ from spellbench.host.validator import LiveValidator
 from spellbench.messages import Decision, ResetRequest, Selection, Terminal
 from spellbench.run_secret import RunSecret
 from xmage_neural_game_check import CapturePeer
+from xmage_release_assets import is_link
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -103,16 +105,24 @@ def artifact_directory(path):
     return path
 
 
+def option_values(command, option, count=1):
+    """Read exactly one option followed by the required non-option operands."""
+    if command.count(option) != 1:
+        return ()
+    start = command.index(option) + 1
+    values = tuple(command[start:start + count])
+    return values if len(values) == count and all(v and not v.startswith("-") for v in values) else ()
+
+
 def record_config(command, out):
     """Use the panel's declared mirrors and clock with the reviewed verified-entry pins."""
     if (not isinstance(command, list) or len(command) < 2 or not all(isinstance(v, str) for v in command)
             or Path(command[1]).resolve() != ROOT / "python/tools/xmage_verified_entry.py"
             or any(v.startswith("--") and v not in ENGINE_OPTIONS for v in command[2:])
             or "--stack-text" not in command
-            or command.count("--work") != 1
-            or command.count("--db-file") != 1
-            or command[command.index("--db-file") + 2:][:1] != [CARD_DATABASE]
-            or any(command.count(flag) != 1 or command[command.index(flag) + 1:][:1] != [pin]
+            or not option_values(command, "--work")
+            or option_values(command, "--db-file", 2)[1:] != (CARD_DATABASE,)
+            or any(option_values(command, flag) != (pin,)
                    for flag, pin in (("--manifest-sha256", ENGINE_MANIFEST),
                                      ("--overlay-build-sha256", OVERLAY_MANIFEST)))):
         raise ValueError("record requires the verified XMage entry and the frozen panel build pins")
@@ -221,12 +231,14 @@ class CombatGroup:
 def original_groups(exchanges):
     """Yield the natural game's complete combat groups in engine step order."""
     step = 0
-    while (response := exchanges[1 + step][3])["response_type"] == "decision":
+    while step + 2 < len(exchanges) and (response := exchanges[1 + step][3])["response_type"] == "decision":
         sd = response["seat_decision"]
         if combat_kind(sd) not in KINDS:
             step += 1
             continue
         count = sd["group"]["substep_count"]
+        if step + count + 1 >= len(exchanges):
+            break
         yield CombatGroup(
             step,
             tuple(exchanges[1 + i][3] for i in range(step, step + count)),
@@ -320,6 +332,18 @@ def ensure_engine_cleanup(work):
         if any(work.iterdir()):
             raise ValueError(f"private engine working database remains at {work}")
         work.rmdir()
+
+
+def remove_failed_agent_work(work, session):
+    work = engine_records.plain_path(work)
+    if not work.exists():
+        return
+    if work.resolve() != session.resolve() / "agent-work":
+        raise ValueError("failed candidate work is outside its owned session")
+    for directory, dirs, files in os.walk(work, followlinks=False):
+        if any(is_link(Path(directory) / name) for name in dirs + files):
+            raise ValueError("failed candidate work contains a link")
+    shutil.rmtree(work)
 
 
 class DeckSelection:
@@ -515,6 +539,72 @@ class ProbeAgent(AgentProcess):
         return request_id, response
 
 
+def start_probe_agent(command, timeout_s, env):
+    if os.name != "nt":
+        return ProbeAgent(command, startup_timeout_s=timeout_s, env=env), None
+
+    import host_slots_v1 as win
+
+    job = win._CreateJobObjectW(None, None)
+    if not job:
+        raise win.ctypes.WinError(win.ctypes.get_last_error())
+    try:
+        info = win.JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+        info.BasicLimitInformation.LimitFlags = win.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if not win._SetInformationJobObject(job, win.JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+                                            win.ctypes.byref(info), win.ctypes.sizeof(info)):
+            raise win.ctypes.WinError(win.ctypes.get_last_error())
+        # Start a gate using the base interpreter. No launcher descendants can
+        # start before the gate is assigned to the per-session job.
+        gate = "import os, subprocess, sys; sys.exit(subprocess.call(sys.argv[1:]) if os.read(0, 1) else 2)"
+        argv = [sys._base_executable, "-E", "-s", "-c", gate, *command]
+        peer = wire.SubprocessPeer(argv, timeout_s=timeout_s, env=env)
+        try:
+            if not win._AssignProcessToJobObject(job, int(peer._proc._handle)):
+                raise win.ctypes.WinError(win.ctypes.get_last_error())
+            peer._proc.stdin.write(b" ")
+            peer._proc.stdin.flush()
+        except BaseException:
+            peer.close()
+            raise
+    except BaseException:
+        win._CloseHandle(job)
+        raise
+    return ProbeAgent(peer=peer, startup_timeout_s=timeout_s), job
+
+
+def confirm_agent_tree_exit(peer, job):
+    confirm_exit(peer)
+    if job is not None:
+        import host_slots_v1 as win
+
+        def members():
+            return bool(win._job_members(job))
+
+        if members() and not win._TerminateJobObject(job, 1):
+            raise win.ctypes.WinError(win.ctypes.get_last_error())
+    else:
+        def members():
+            try:
+                os.killpg(peer._proc.pid, 0)
+            except ProcessLookupError:
+                return False
+            return True
+
+        if members():
+            with suppress(ProcessLookupError):
+                os.killpg(peer._proc.pid, signal.SIGKILL)
+    deadline = monotonic_ns() + 5_000_000_000
+    while members():
+        if monotonic_ns() >= deadline:
+            raise ValueError("probe candidate process tree did not exit after cleanup")
+        sleep(0.05)
+    for reader in (peer._stdout_thread, peer._stderr_thread):
+        reader.join(timeout=1)
+        if reader.is_alive():
+            raise ValueError("probe candidate process pipes did not close after cleanup")
+
+
 def confirm_exit(peer):
     if peer._proc.poll() is None:
         raise ValueError("probe session process did not exit after cleanup")
@@ -522,6 +612,8 @@ def confirm_exit(peer):
 
 def front_evidence(root, game_id, seat, seat_steps, process_stderr):
     """Return watchdog evidence from the one Front session matching this game and seat."""
+    if REFUSAL in process_stderr:
+        raise RunnerRefusal(f"kit runtime setup refused for {game_id} {seat}")
     matched = []
     legacy = root / f"{game_id}-{seat}.jsonl"
     for path in [legacy, *sorted(root.glob("*/front.jsonl"))]:
@@ -557,8 +649,7 @@ def front_evidence(root, game_id, seat, seat_steps, process_stderr):
     if len(matched) != 1:
         return None
     path, rows, malformed = matched[0]
-    if (REFUSAL in process_stderr
-            or any(signal.parent == path.parent for signal in markers | stderr_signals)):
+    if any(path.parent == signal_path.parent for signal_path in markers | stderr_signals):
         # The marker's existence is the refusal signal, including partial/unreadable JSON.
         raise RunnerRefusal(f"kit runtime setup refused for {game_id} {seat}")
     if malformed or markers or stderr_signals or unreadable:
@@ -593,30 +684,40 @@ def query_session(config, bot, group, record, corpus_dir, session, cancelled):
     game_id = start["game_id"]
     tc = config.time_control
     capture = None
+    job = None
     searched_at = []
     tags, pairs, timings = Counter(), set(), []
     begun = monotonic_ns()
 
     def agent_factory():
-        nonlocal capture
+        nonlocal capture, job
         command = engine_records.work_command(bot.command, work)
-        capture = ProbeAgent(command, startup_timeout_s=tc.startup_ms / 1000,
-                             env={**bot_environment(), "KIT_LOG_DIR": str(evidence)})
+        capture, job = start_probe_agent(command, tc.startup_ms / 1000,
+                                         {**bot_environment(), "KIT_LOG_DIR": str(evidence)})
         return capture
 
     driver = (BuiltinDriver(bot) if bot.type == "builtin" else
               SubprocessDriver(bot, startup_ms=tc.startup_ms, agent_factory=agent_factory))
     command = engine_records.work_command(config.engine_command, session / "engine-work")
     failure = None
+    closed = False
     with ExitStack() as stack:
         def close_agent():
-            driver.close()
-            if capture is not None:
-                confirm_exit(capture._peer)
+            nonlocal closed
+            if closed:
+                return
+            closed = True
+            try:
+                driver.close()
+                if capture is not None:
+                    confirm_agent_tree_exit(capture._peer, job)
+            finally:
+                if job is not None:
+                    import host_slots_v1 as win
+                    win._CloseHandle(job)
 
         stack.callback(ensure_engine_cleanup, session / "engine-work")
         if bot.type == "subprocess":
-            stack.callback(ensure_engine_cleanup, work)
             evidence.mkdir()
         stack.callback(close_agent)
         with ThreadPoolExecutor(max_workers=1) as starter:
@@ -703,6 +804,11 @@ def query_session(config, bot, group, record, corpus_dir, session, cancelled):
         close_agent()
         watchdog = None if bot.type == "builtin" else front_evidence(
             evidence, game_id, group["seat"], searched_at, "" if capture is None else capture.stderr_text())
+        if bot.type == "subprocess":
+            if failure is None:
+                ensure_engine_cleanup(work)
+            elif capture is not None:
+                remove_failed_agent_work(work, session)
     status = "seat_failure" if failure else "ok"
     if bot.type == "subprocess" and watchdog is None:
         status = "incomplete_evidence"
@@ -936,9 +1042,12 @@ def candidate_spec(plan, name):
     command = bot.command
     if (bot.type != "subprocess" or bot.name != name or bot.version != VERSIONS[name]
             or len(command) < 2 or Path(command[1]).resolve() != ROOT / "python/tools/xmage_kit_entry.py"
-            or command.count("--work") != 1
-            or any(arg.startswith(("--log", "--runner-evidence")) for arg in command[2:])
-            or any(command.count(flag) != 1 or command[command.index(flag) + 1:][:1] != (pin,)
+            or not option_values(command, "--work")
+            or option_values(command, "--db-file", 2)[1:] != (CARD_DATABASE,)
+            or any(arg == "--" or arg.startswith(("--log", "--runner-evidence"))
+                   or arg in ("--runner-log", "--work-root", "--cleanup-work")
+                   or (arg.startswith("--") and "=" in arg) for arg in command[2:])
+            or any(option_values(command, flag) != (pin,)
                    for flag, pin in (("--build-sha256", OVERLAY_MANIFEST),
                                      ("--engine-sha256", ENGINE_MANIFEST)))):
         raise ValueError(f"{name} must use the verified kit launcher and frozen panel build")
