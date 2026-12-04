@@ -28,6 +28,7 @@ from __future__ import annotations
 import dataclasses
 import os
 import re
+import stat
 import sys
 import tempfile
 from dataclasses import dataclass
@@ -109,8 +110,32 @@ def _is_inside_benchmarks(path: Path) -> bool:
     return False
 
 
-def _check_out_dir(out_dir: Path, run_dir: Path) -> None:
-    """Refuse ``--out`` inside ``benchmarks/``, overlapping ``run_dir``, or overwriting existing files."""
+def _is_link_or_reparse(path: Path) -> bool:
+    """True if ``path`` is a symbolic link, Windows directory junction, or any Windows reparse point.
+
+    Reuses the ``is_symlink`` / ``is_junction`` checks from ``engine_records.plain_path`` and
+    ``xmage_release_assets.is_link``, plus ``FILE_ATTRIBUTE_REPARSE_POINT`` via ``os.lstat`` for
+    older Python builds and other Windows reparse points.
+    """
+    if path.is_symlink() or getattr(path, "is_junction", lambda: False)():
+        return True
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    if stat.S_ISLNK(info.st_mode):
+        return True
+    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    return bool(reparse_flag and (getattr(info, "st_file_attributes", 0) & reparse_flag))
+
+
+def _check_out_dir(out_dir: Path, run_dir: Path) -> bool:
+    """Refuse ``--out`` inside ``benchmarks/``, symlink/junction target, overlapping ``run_dir``, or non-empty dir.
+
+    Returns whether ``out_dir`` already existed (as an empty directory) at check time.
+    """
+    if _is_link_or_reparse(out_dir):
+        raise TournamentError(f"--out must not be a symbolic link or junction: {out_dir}")
     if _is_inside_benchmarks(out_dir):
         raise TournamentError(
             f"--out must not be inside benchmarks/ (unrated deal-swap output must stay separate from "
@@ -125,42 +150,140 @@ def _check_out_dir(out_dir: Path, run_dir: Path) -> None:
             raise store.StoreError(f"output path is not a directory: {out_dir}")
         if any(out_dir.iterdir()):
             raise store.StoreError(f"output directory is not empty (refusing to overwrite): {out_dir}")
+        return True
+    return False
 
 
-def _check_evidence_path(evidence: Path, run_dir: Path) -> None:
-    """Refuse an ``--evidence`` path inside ``benchmarks/``, overlapping ``run_dir``, or naming a directory."""
-    if _is_inside_benchmarks(evidence):
-        raise TournamentError(
-            f"--evidence must not be inside benchmarks/ (unrated deal-swap output must stay separate from "
-            f"published benchmark trees): {evidence}"
-        )
-    ev_resolved = evidence.resolve()
-    run_resolved = run_dir.resolve()
-    if ev_resolved == run_resolved or run_resolved in ev_resolved.parents:
-        raise TournamentError(f"--evidence must not be inside the published run directory: {evidence}")
-    if evidence.exists() and evidence.is_dir():
-        raise store.StoreError(f"--evidence path is a directory: {evidence}")
-
-
-def _remove_tree(path: Path, errors: list[str]) -> None:
-    """Remove ``path`` (file, symlink, or directory tree), recording any ``OSError`` in ``errors``."""
+def _remove_link_entry(path: Path, errors: list[str]) -> None:
+    """Remove a symlink, junction, or reparse-point entry itself without descending into its target."""
     try:
-        if path.is_dir() and not path.is_symlink():
-            for child in list(path.iterdir()):
-                _remove_tree(child, errors)
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        errors.append(f"{path}: {exc}")
+        return
+    is_dir_link = getattr(path, "is_junction", lambda: False)() or (
+        os.name == "nt" and stat.S_ISDIR(info.st_mode)
+    )
+    try:
+        if is_dir_link:
             path.rmdir()
         else:
             path.unlink()
     except FileNotFoundError:
-        pass
+        return
     except OSError as exc:
         errors.append(f"{path}: {exc}")
 
 
-def _create_out_dir(out_dir: Path) -> list[Path]:
-    """Create ``out_dir`` and any missing parent directories; return created directories oldest-first."""
+def _remove_tree(path: Path, errors: list[str]) -> None:
+    """Remove ``path`` without ever descending into a symbolic link, junction, or reparse point.
+
+    Records every ``OSError`` in ``errors`` instead of ignoring cleanup failures.
+    """
+    if _is_link_or_reparse(path):
+        _remove_link_entry(path, errors)
+        return
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        errors.append(f"{path}: {exc}")
+        return
+    if stat.S_ISDIR(info.st_mode):
+        try:
+            engine_records.plain_path(path)
+        except ValueError:
+            _remove_link_entry(path, errors)
+            return
+        try:
+            children = list(path.iterdir())
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            errors.append(f"{path}: {exc}")
+            return
+        for child in children:
+            _remove_tree(child, errors)
+        try:
+            path.rmdir()
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            errors.append(f"{path}: {exc}")
+        return
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        errors.append(f"{path}: {exc}")
+
+
+def _report_cleanup_errors(errors: Sequence[str], *, cause: BaseException | None = None) -> None:
+    if not errors:
+        return
+    detail = f"deal-swap cleanup failed: {'; '.join(errors)}"
+    print(f"warning: {detail}", file=sys.stderr)
+    if cause is not None:
+        cause.add_note(detail)
+
+
+def _rollback_owned(
+    *,
+    owned_files: Sequence[Path],
+    owned_dirs: Sequence[Path],
+    created_dirs: Sequence[Path],
+    cause: BaseException | None = None,
+) -> list[str]:
+    """Roll back only files and directories created by this invocation, reporting any cleanup errors."""
+    errors: list[str] = []
+    for file_path in reversed(owned_files):
+        if _is_link_or_reparse(file_path):
+            _remove_link_entry(file_path, errors)
+        else:
+            try:
+                file_path.unlink()
+            except FileNotFoundError:
+                pass
+            except OSError as exc:
+                errors.append(f"{file_path}: {exc}")
+    for dir_path in reversed(owned_dirs):
+        _remove_tree(dir_path, errors)
+    for directory in reversed(created_dirs):
+        try:
+            directory.rmdir()
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            errors.append(f"{directory}: {exc}")
+    _report_cleanup_errors(errors, cause=cause)
+    return errors
+
+
+def _create_out_dir(out_dir: Path, *, existed_before: bool) -> tuple[Path, list[Path]]:
+    """Create ``out_dir`` and any missing parent directories; return ``(resolved_out, created_dirs)``.
+
+    Only directories actually created by this call are returned (oldest-first). If a racing
+    invocation creates ``out_dir`` or an intermediate directory concurrently, only directories
+    this invocation itself created are rolled back with non-recursive ``rmdir()`` in reverse
+    order, leaving the other invocation's files untouched.
+    """
+    if _is_link_or_reparse(out_dir):
+        raise TournamentError(f"--out must not be a symbolic link or junction: {out_dir}")
+    resolved = out_dir.resolve()
+    if resolved.exists():
+        if not existed_before:
+            raise store.StoreError(f"output directory already exists (concurrent invocation): {out_dir}")
+        if not resolved.is_dir():
+            raise store.StoreError(f"output path is not a directory: {out_dir}")
+        if any(resolved.iterdir()):
+            raise store.StoreError(f"output directory is not empty (refusing to overwrite): {out_dir}")
+        return resolved, []
     missing: list[Path] = []
-    current = out_dir.resolve()
+    current = resolved
     while not current.exists():
         missing.append(current)
         parent = current.parent
@@ -171,55 +294,17 @@ def _create_out_dir(out_dir: Path) -> list[Path]:
     created: list[Path] = []
     try:
         for directory in missing:
-            directory.mkdir()
+            try:
+                directory.mkdir()
+            except FileExistsError as exc:
+                raise store.StoreError(
+                    f"output directory already exists (concurrent invocation): {directory}"
+                ) from exc
             created.append(directory)
     except BaseException as exc:
-        _cleanup_out_dir(out_dir, created=created, cause=exc)
+        _rollback_owned(owned_files=(), owned_dirs=(), created_dirs=created, cause=exc)
         raise
-    return created
-
-
-def _cleanup_out_dir(
-    out_dir: Path,
-    *,
-    created: Sequence[Path],
-    cause: BaseException | None = None,
-) -> list[str]:
-    """Remove partial artifacts from ``out_dir`` and any ancestor directories created for it, reporting errors."""
-    errors: list[str] = []
-    resolved_out = out_dir.resolve()
-    if created and created[-1] == resolved_out:
-        if resolved_out.exists():
-            _remove_tree(resolved_out, errors)
-        for ancestor in reversed(created[:-1]):
-            try:
-                ancestor.rmdir()
-            except FileNotFoundError:
-                pass
-            except OSError as exc:
-                errors.append(f"{ancestor}: {exc}")
-    else:
-        if resolved_out.exists():
-            try:
-                children = list(resolved_out.iterdir())
-            except OSError as exc:
-                errors.append(f"{resolved_out}: {exc}")
-                children = []
-            for child in children:
-                _remove_tree(child, errors)
-        for ancestor in reversed(created):
-            try:
-                ancestor.rmdir()
-            except FileNotFoundError:
-                pass
-            except OSError as exc:
-                errors.append(f"{ancestor}: {exc}")
-    if errors:
-        detail = f"deal-swap cleanup failed: {'; '.join(errors)}"
-        print(f"warning: {detail}", file=sys.stderr)
-        if cause is not None:
-            cause.add_note(detail)
-    return errors
+    return resolved, created
 
 
 def _recorded_mulligan(manifest: dict[str, Any]) -> str | None:
@@ -984,16 +1069,12 @@ def run_deal_swap(
     workers: int | None = None,
     same_seats: bool = False,
     placement: str | None = None,
-    evidence: Path | None = None,
     environ: Mapping[str, str] | None = None,
 ) -> DealSwapResult:
     """Replay selected games from ``run_dir`` into ``out_dir`` with seats swapped (or unchanged under ``same_seats``)."""
     run_path = Path(run_dir)
     out_path = Path(out_dir)
-    _check_out_dir(out_path, run_path)
-    evidence_path = None if evidence is None else Path(evidence)
-    if evidence_path is not None:
-        _check_evidence_path(evidence_path, run_path)
+    out_existed_before = _check_out_dir(out_path, run_path)
 
     published = load_published_run(run_path)
     chosen = select_games(published, matchup=matchup, games=games)
@@ -1080,13 +1161,16 @@ def run_deal_swap(
         if key not in (engine_records.CONFIG_ENV, engine_records.HASH_ENV)
     }
 
-    created_dirs = _create_out_dir(out_path)
+    resolved_out, created_dirs = _create_out_dir(out_path, existed_before=out_existed_before)
+    owned_dirs: list[Path] = []
+    owned_files: list[Path] = []
     try:
-        plan_root = Path(tempfile.mkdtemp(prefix=".deal-swap-plan-", dir=out_path))
+        plan_root = Path(tempfile.mkdtemp(prefix=".deal-swap-plan-", dir=resolved_out))
+        owned_dirs.append(plan_root)
         allocation = bench_run.plan_for(
             plan_config,
             placement=note,
-            evidence=plan_root / bench_run.EVIDENCE_NAME if evidence_path is None else evidence_path,
+            evidence=plan_root / bench_run.EVIDENCE_NAME,
             volumes={"run_dir": plan_root},
             files=launch_files,
             games=active_positions,
@@ -1098,6 +1182,7 @@ def run_deal_swap(
             raise store.StoreError(
                 f"failed to remove temporary planning directory {plan_root}: {'; '.join(plan_cleanup_errors)}"
             )
+        owned_dirs.remove(plan_root)
 
         verify_files(launch_files)
         effective_workers = min(
@@ -1196,28 +1281,56 @@ def run_deal_swap(
         )
         markdown = render_markdown(summary)
 
-        replays_path = out_path / REPLAYS_NAME
-        replays_path.write_bytes(b"")
+        replays_path = resolved_out / REPLAYS_NAME
+        try:
+            with replays_path.open("xb"):
+                pass
+        except FileExistsError as exc:
+            raise store.StoreError(
+                f"output file already exists (concurrent invocation): {replays_path}"
+            ) from exc
+        owned_files.append(replays_path)
+
+        diagnostics_path = resolved_out / store.DIAGNOSTICS_NAME
+        diagnostics_owned = False
         for pair in pairs:
             store.append_ledger_row(replays_path, build_replay_row(pair, same_seats=same_seats))
             if pair.diagnostics:
-                store.append_diagnostics(
-                    out_path / store.DIAGNOSTICS_NAME, pair.original.game_id, pair.diagnostics
-                )
+                if not diagnostics_owned:
+                    try:
+                        with diagnostics_path.open("x", encoding="ascii", newline="\n"):
+                            pass
+                    except FileExistsError as exc:
+                        raise store.StoreError(
+                            f"output file already exists (concurrent invocation): {diagnostics_path}"
+                        ) from exc
+                    owned_files.append(diagnostics_path)
+                    diagnostics_owned = True
+                store.append_diagnostics(diagnostics_path, pair.original.game_id, pair.diagnostics)
 
-        summary_json_path = out_path / SUMMARY_JSON_NAME
-        summary_md_path = out_path / SUMMARY_MD_NAME
+        summary_json_path = resolved_out / SUMMARY_JSON_NAME
+        summary_md_path = resolved_out / SUMMARY_MD_NAME
+        for target in (summary_json_path, summary_md_path):
+            if target.exists() or _is_link_or_reparse(target):
+                raise store.StoreError(f"output file already exists (concurrent invocation): {target}")
+            owned_files.append(target.with_name(target.name + ".tmp"))
+            owned_files.append(target)
         store.write_json_atomic(summary_json_path, summary)
         store.write_bytes_atomic(summary_md_path, markdown.encode("utf-8"))
     except BaseException as exc:
-        _cleanup_out_dir(out_path, created=created_dirs, cause=exc)
+        _rollback_owned(
+            owned_files=owned_files,
+            owned_dirs=owned_dirs,
+            created_dirs=created_dirs,
+            cause=exc,
+        )
         raise
 
     return DealSwapResult(
         out_dir=out_path,
-        replays_path=replays_path,
-        summary_json_path=summary_json_path,
-        summary_md_path=summary_md_path,
+        replays_path=out_path / REPLAYS_NAME,
+        summary_json_path=out_path / SUMMARY_JSON_NAME,
+        summary_md_path=out_path / SUMMARY_MD_NAME,
         summary=summary,
         markdown=markdown,
         failed_replays=summary["totals"]["failed_replays"],

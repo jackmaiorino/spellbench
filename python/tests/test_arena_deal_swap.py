@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -543,7 +545,34 @@ def test_refuses_hosted_model_entrants_outright(
     assert not out_dir.exists()
 
 
-def test_evidence_reuse_and_recording_env_isolation(
+def test_planning_strips_recording_env_variables(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    run(
+        make_config(
+            run_dir,
+            [builtin("heuristic"), builtin("first")],
+            decks=("Echo", "Echo"),
+            pairs=1,
+            include_self_play=False,
+        )
+    )
+    # Planning strips SPELLBENCH_ENGINE_RECORDING(_SHA256) so operator recording is never touched.
+    bogus_recording_env = {
+        engine_records.CONFIG_ENV: str(tmp_path / "nonexistent-recording.json"),
+        engine_records.HASH_ENV: "0" * 64,
+    }
+    out_dir = tmp_path / "out-no-recording"
+    result = deal_swap.run_deal_swap(
+        run_dir,
+        out_dir=out_dir,
+        environ=bogus_recording_env,
+    )
+    assert result.failed_replays == 0
+    names = sorted(path.name for path in out_dir.iterdir())
+    assert names == [deal_swap.SUMMARY_MD_NAME, deal_swap.REPLAYS_NAME, deal_swap.SUMMARY_JSON_NAME]
+
+
+def test_racing_out_dir_creation_preserves_other_invocations_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     run_dir = tmp_path / "run"
@@ -556,48 +585,128 @@ def test_evidence_reuse_and_recording_env_isolation(
             include_self_play=False,
         )
     )
-    # 1. --evidence inside benchmarks/ is refused.
-    with pytest.raises(TournamentError, match="benchmarks/"):
-        deal_swap.run_deal_swap(
-            run_dir,
-            out_dir=tmp_path / "out-bad-ev",
-            evidence=tmp_path / "Benchmarks" / "ev.jsonl",
-        )
 
-    # 2. Planning strips SPELLBENCH_ENGINE_RECORDING(_SHA256) so operator recording is never touched.
-    bogus_recording_env = {
-        engine_records.CONFIG_ENV: str(tmp_path / "nonexistent-recording.json"),
-        engine_records.HASH_ENV: "0" * 64,
-    }
-    evidence_file = tmp_path / "deal-swap-evidence.jsonl"
-    result1 = deal_swap.run_deal_swap(
-        run_dir,
-        out_dir=tmp_path / "out-1",
-        evidence=evidence_file,
-        environ=bogus_recording_env,
-    )
-    assert result1.failed_replays == 0
-    assert evidence_file.is_file() and evidence_file.stat().st_size > 0
+    # 1. Race between _check_out_dir and _create_out_dir: winner creates --out and writes a file during preflight.
+    out_race1 = tmp_path / "race-parent-1" / "out"
+    winner_file1 = out_race1 / "winner.txt"
+    real_preflight = deal_swap.preflight
 
-    # 3. Second run with the same --evidence reuses qualification without running timed probe games.
-    timed_calls = 0
+    def preflight_with_race(*args, **kwargs):
+        setup = real_preflight(*args, **kwargs)
+        out_race1.mkdir(parents=True)
+        winner_file1.write_text("winner-1", encoding="utf-8")
+        return setup
+
+    monkeypatch.setattr(deal_swap, "preflight", preflight_with_race)
+    with pytest.raises(store.StoreError, match="concurrent invocation"):
+        deal_swap.run_deal_swap(run_dir, out_dir=out_race1)
+    assert winner_file1.is_file() and winner_file1.read_text(encoding="utf-8") == "winner-1"
+
+    # 2. Race directly on mkdir() after intermediate parent is created: loser rolls back only what it created.
+    monkeypatch.setattr(deal_swap, "preflight", real_preflight)
+    out_race2 = tmp_path / "race-parent-2" / "out"
+    winner_file2 = out_race2 / "winner.txt"
+    real_mkdir = Path.mkdir
+
+    def mkdir_with_race(self: Path, *args, **kwargs) -> None:
+        if self == out_race2.resolve():
+            real_mkdir(self, *args, **kwargs)
+            winner_file2.write_text("winner-2", encoding="utf-8")
+            raise FileExistsError(str(self))
+        real_mkdir(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", mkdir_with_race)
+    with pytest.raises(store.StoreError, match="concurrent invocation"):
+        deal_swap.run_deal_swap(run_dir, out_dir=out_race2)
+    assert winner_file2.is_file() and winner_file2.read_text(encoding="utf-8") == "winner-2"
+
+    # 3. Pre-existing empty --out: unrelated files that appear later survive rollback of our owned files/dirs.
+    monkeypatch.setattr(Path, "mkdir", real_mkdir)
+    preexisting_out = tmp_path / "preexisting-empty"
+    preexisting_out.mkdir()
+    stranger_file = preexisting_out / "stranger.txt"
     real_play_games = runner.play_games
 
-    def spy_play_games(*args, **kwargs):
-        nonlocal timed_calls
+    def interrupt_after_stranger(config, setup, contexts, **kwargs):
         if kwargs.get("timed"):
-            timed_calls += 1
-        return real_play_games(*args, **kwargs)
+            return real_play_games(config, setup, contexts, **kwargs)
+        stranger_file.write_text("do-not-delete", encoding="utf-8")
+        return ExecutionResult(outcomes=(), stopped="aborted", error=KeyboardInterrupt(), warnings=())
 
-    monkeypatch.setattr(runner, "play_games", spy_play_games)
-    result2 = deal_swap.run_deal_swap(
-        run_dir,
-        out_dir=tmp_path / "out-2",
-        evidence=evidence_file,
-        environ=bogus_recording_env,
+    monkeypatch.setattr(runner, "play_games", interrupt_after_stranger)
+    with pytest.raises(KeyboardInterrupt):
+        deal_swap.run_deal_swap(run_dir, out_dir=preexisting_out)
+    assert stranger_file.is_file() and stranger_file.read_text(encoding="utf-8") == "do-not-delete"
+    assert [path.name for path in preexisting_out.iterdir()] == ["stranger.txt"]
+
+
+def _make_dir_junction_or_symlink(link_path: Path, target_dir: Path) -> None:
+    """Create a directory junction on Windows or symlink on POSIX; skip if the host disallows both."""
+    if os.name == "nt":
+        proc = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(link_path), str(target_dir)],
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode == 0:
+            return
+    try:
+        os.symlink(target_dir, link_path, target_is_directory=True)
+    except OSError as exc:
+        pytest.skip(f"host cannot create directory junction or symlink: {exc}")
+
+
+def test_cleanup_does_not_descend_into_junction_or_symlink(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    external_target = tmp_path / "external-target"
+    external_target.mkdir()
+    precious = external_target / "precious.txt"
+    precious.write_text("must survive cleanup", encoding="utf-8")
+
+    # 1. Direct _remove_tree check: removes the link/junction entry itself without touching target contents.
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    link_direct = stage / "linked-dir"
+    _make_dir_junction_or_symlink(link_direct, external_target)
+    assert deal_swap._is_link_or_reparse(link_direct)
+
+    errors: list[str] = []
+    deal_swap._remove_tree(stage, errors)
+    assert errors == []
+    assert not stage.exists()
+    assert precious.is_file() and precious.read_text(encoding="utf-8") == "must survive cleanup"
+
+    # 2. End-to-end rollback check: a junction/symlink placed inside the planning dir before KeyboardInterrupt.
+    run_dir = tmp_path / "run"
+    run(
+        make_config(
+            run_dir,
+            [builtin("heuristic"), builtin("first")],
+            decks=("Echo", "Echo"),
+            pairs=1,
+            include_self_play=False,
+        )
     )
-    assert result2.failed_replays == 0
-    assert timed_calls == 0
+    out_dir = tmp_path / "junction-rollback-out"
+    from spellbench.bench import run as bench_run
+
+    real_plan_for = bench_run.plan_for
+
+    def plan_with_junction_and_interrupt(*args, **kwargs):
+        plan_root = Path(kwargs["volumes"]["run_dir"])
+        _make_dir_junction_or_symlink(plan_root / "escape-link", external_target)
+        raise KeyboardInterrupt()
+
+    monkeypatch.setattr(bench_run, "plan_for", plan_with_junction_and_interrupt)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            deal_swap.run_deal_swap(run_dir, out_dir=out_dir)
+    finally:
+        monkeypatch.setattr(bench_run, "plan_for", real_plan_for)
+
+    assert not out_dir.exists()
+    assert precious.is_file() and precious.read_text(encoding="utf-8") == "must survive cleanup"
 
 
 def test_launch_guard_disk_reserve_and_file_pin_verification(
@@ -1033,7 +1142,7 @@ def test_cli_deal_swap_usage_errors(tmp_path: Path, capsys: pytest.CaptureFixtur
         ["deal-swap", run_dir, "--out", out_dir, "--workers", "0"],
         ["deal-swap", run_dir, "--out", out_dir, "--workers", "abc"],
         ["deal-swap", run_dir, "--out", out_dir, "--placement"],
-        ["deal-swap", run_dir, "--out", out_dir, "--evidence"],
+        ["deal-swap", run_dir, "--out", out_dir, "--evidence", str(tmp_path / "ev.jsonl")],
         ["deal-swap", run_dir, "--out", out_dir, "--unknown"],
     ):
         assert cli.main(argv) == 2, argv
