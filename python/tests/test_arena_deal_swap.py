@@ -149,9 +149,13 @@ def test_swapped_replays_receive_original_game_secrets_and_leave_published_run_u
     assert _snapshot_hashes(run_dir) == before_hashes
     assert validate_tournament_dir(run_dir) == []
 
-    # Output files exist only under --out, with no manifest, ratings, or leftover temp directories.
+    # Output files exist only under --out, with plan/ retained and no manifest, ratings, or INCOMPLETE.json.
     names = sorted(path.name for path in out_dir.iterdir())
-    assert names == [deal_swap.SUMMARY_MD_NAME, deal_swap.REPLAYS_NAME, deal_swap.SUMMARY_JSON_NAME]
+    assert names == sorted(
+        [deal_swap.SUMMARY_MD_NAME, deal_swap.PLAN_DIR_NAME, deal_swap.REPLAYS_NAME, deal_swap.SUMMARY_JSON_NAME]
+    )
+    assert (out_dir / deal_swap.PLAN_DIR_NAME).is_dir()
+    assert not (out_dir / deal_swap.INCOMPLETE_NAME).exists()
 
     replays = [json.loads(line) for line in (out_dir / deal_swap.REPLAYS_NAME).read_text(encoding="utf-8").splitlines()]
     assert len(replays) == len(originals) == 4
@@ -569,10 +573,12 @@ def test_planning_strips_recording_env_variables(tmp_path: Path) -> None:
     )
     assert result.failed_replays == 0
     names = sorted(path.name for path in out_dir.iterdir())
-    assert names == [deal_swap.SUMMARY_MD_NAME, deal_swap.REPLAYS_NAME, deal_swap.SUMMARY_JSON_NAME]
+    assert names == sorted(
+        [deal_swap.SUMMARY_MD_NAME, deal_swap.PLAN_DIR_NAME, deal_swap.REPLAYS_NAME, deal_swap.SUMMARY_JSON_NAME]
+    )
 
 
-def test_racing_out_dir_creation_preserves_other_invocations_files(
+def test_racing_mkdir_refuses_and_leaves_other_directory_untouched(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     run_dir = tmp_path / "run"
@@ -587,57 +593,41 @@ def test_racing_out_dir_creation_preserves_other_invocations_files(
     )
 
     # 1. Race between _check_out_dir and _create_out_dir: winner creates --out and writes a file during preflight.
-    out_race1 = tmp_path / "race-parent-1" / "out"
+    out_race1 = tmp_path / "race-out-1"
     winner_file1 = out_race1 / "winner.txt"
     real_preflight = deal_swap.preflight
 
     def preflight_with_race(*args, **kwargs):
         setup = real_preflight(*args, **kwargs)
-        out_race1.mkdir(parents=True)
+        out_race1.mkdir()
         winner_file1.write_text("winner-1", encoding="utf-8")
         return setup
 
     monkeypatch.setattr(deal_swap, "preflight", preflight_with_race)
-    with pytest.raises(store.StoreError, match="concurrent invocation"):
+    with pytest.raises(store.StoreError, match="already exists"):
         deal_swap.run_deal_swap(run_dir, out_dir=out_race1)
-    assert winner_file1.is_file() and winner_file1.read_text(encoding="utf-8") == "winner-1"
+    assert [path.name for path in out_race1.iterdir()] == ["winner.txt"]
+    assert winner_file1.read_text(encoding="utf-8") == "winner-1"
 
-    # 2. Race directly on mkdir() after intermediate parent is created: loser rolls back only what it created.
+    # 2. Race directly on os.mkdir: loser refuses without touching winner's directory or writing INCOMPLETE.json.
     monkeypatch.setattr(deal_swap, "preflight", real_preflight)
-    out_race2 = tmp_path / "race-parent-2" / "out"
+    out_race2 = tmp_path / "race-out-2"
     winner_file2 = out_race2 / "winner.txt"
-    real_mkdir = Path.mkdir
+    target_abs = Path(os.path.abspath(out_race2))
+    real_os_mkdir = os.mkdir
 
-    def mkdir_with_race(self: Path, *args, **kwargs) -> None:
-        if self == out_race2.resolve():
-            real_mkdir(self, *args, **kwargs)
+    def mkdir_with_race(path, *args, **kwargs) -> None:
+        if Path(os.path.abspath(path)) == target_abs:
+            real_os_mkdir(path, *args, **kwargs)
             winner_file2.write_text("winner-2", encoding="utf-8")
-            raise FileExistsError(str(self))
-        real_mkdir(self, *args, **kwargs)
+            raise FileExistsError(str(path))
+        real_os_mkdir(path, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "mkdir", mkdir_with_race)
-    with pytest.raises(store.StoreError, match="concurrent invocation"):
+    monkeypatch.setattr(os, "mkdir", mkdir_with_race)
+    with pytest.raises(store.StoreError, match="already exists"):
         deal_swap.run_deal_swap(run_dir, out_dir=out_race2)
-    assert winner_file2.is_file() and winner_file2.read_text(encoding="utf-8") == "winner-2"
-
-    # 3. Pre-existing empty --out: unrelated files that appear later survive rollback of our owned files/dirs.
-    monkeypatch.setattr(Path, "mkdir", real_mkdir)
-    preexisting_out = tmp_path / "preexisting-empty"
-    preexisting_out.mkdir()
-    stranger_file = preexisting_out / "stranger.txt"
-    real_play_games = runner.play_games
-
-    def interrupt_after_stranger(config, setup, contexts, **kwargs):
-        if kwargs.get("timed"):
-            return real_play_games(config, setup, contexts, **kwargs)
-        stranger_file.write_text("do-not-delete", encoding="utf-8")
-        return ExecutionResult(outcomes=(), stopped="aborted", error=KeyboardInterrupt(), warnings=())
-
-    monkeypatch.setattr(runner, "play_games", interrupt_after_stranger)
-    with pytest.raises(KeyboardInterrupt):
-        deal_swap.run_deal_swap(run_dir, out_dir=preexisting_out)
-    assert stranger_file.is_file() and stranger_file.read_text(encoding="utf-8") == "do-not-delete"
-    assert [path.name for path in preexisting_out.iterdir()] == ["stranger.txt"]
+    assert [path.name for path in out_race2.iterdir()] == ["winner.txt"]
+    assert winner_file2.read_text(encoding="utf-8") == "winner-2"
 
 
 def _make_dir_junction_or_symlink(link_path: Path, target_dir: Path) -> None:
@@ -656,28 +646,9 @@ def _make_dir_junction_or_symlink(link_path: Path, target_dir: Path) -> None:
         pytest.skip(f"host cannot create directory junction or symlink: {exc}")
 
 
-def test_cleanup_does_not_descend_into_junction_or_symlink(
+def test_refuses_linked_parent_and_python311_link_check(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    external_target = tmp_path / "external-target"
-    external_target.mkdir()
-    precious = external_target / "precious.txt"
-    precious.write_text("must survive cleanup", encoding="utf-8")
-
-    # 1. Direct _remove_tree check: removes the link/junction entry itself without touching target contents.
-    stage = tmp_path / "stage"
-    stage.mkdir()
-    link_direct = stage / "linked-dir"
-    _make_dir_junction_or_symlink(link_direct, external_target)
-    assert deal_swap._is_link_or_reparse(link_direct)
-
-    errors: list[str] = []
-    deal_swap._remove_tree(stage, errors)
-    assert errors == []
-    assert not stage.exists()
-    assert precious.is_file() and precious.read_text(encoding="utf-8") == "must survive cleanup"
-
-    # 2. End-to-end rollback check: a junction/symlink placed inside the planning dir before KeyboardInterrupt.
     run_dir = tmp_path / "run"
     run(
         make_config(
@@ -688,25 +659,96 @@ def test_cleanup_does_not_descend_into_junction_or_symlink(
             include_self_play=False,
         )
     )
-    out_dir = tmp_path / "junction-rollback-out"
+    real_parent = tmp_path / "real-parent"
+    real_parent.mkdir()
+    nested = real_parent / "nested"
+    nested.mkdir()
+    linked_parent = tmp_path / "linked-parent"
+    _make_dir_junction_or_symlink(linked_parent, real_parent)
+
+    # 1. Direct linked parent is refused and target remains untouched.
+    with pytest.raises(TournamentError, match="symbolic link or junction"):
+        deal_swap.run_deal_swap(run_dir, out_dir=linked_parent / "out")
+    assert [path.name for path in real_parent.iterdir()] == ["nested"]
+
+    # 2. Linked ancestor above an existing child directory is also refused.
+    with pytest.raises(TournamentError, match="symbolic link or junction"):
+        deal_swap.run_deal_swap(run_dir, out_dir=linked_parent / "nested" / "out")
+    assert list(nested.iterdir()) == []
+
+    # 3. Python 3.11 compatibility: with Path.is_junction and os.path.isjunction removed, link check still works.
+    for cls in type(linked_parent).__mro__:
+        if "is_junction" in cls.__dict__:
+            monkeypatch.delattr(cls, "is_junction")
+    monkeypatch.delattr(os.path, "isjunction", raising=False)
+    assert not hasattr(linked_parent, "is_junction")
+    assert not hasattr(Path, "is_junction")
+    assert not hasattr(os.path, "isjunction")
+    assert deal_swap._is_link_or_junction(real_parent) is False
+    assert deal_swap._is_link_or_junction(linked_parent) is True
+    with pytest.raises(TournamentError, match="symbolic link or junction"):
+        deal_swap.run_deal_swap(run_dir, out_dir=linked_parent / "out-py311")
+    assert [path.name for path in real_parent.iterdir()] == ["nested"]
+
+
+def test_exclusive_creation_never_overwrites_preexisting_output_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_dir = tmp_path / "run"
+    run(
+        make_config(
+            run_dir,
+            [builtin("heuristic"), builtin("first")],
+            decks=("Echo", "Echo"),
+            pairs=1,
+            include_self_play=False,
+        )
+    )
     from spellbench.bench import run as bench_run
 
+    # 1. Pre-existing replays.jsonl injected right before exclusive open is never overwritten or truncated.
+    out_replays = tmp_path / "race-replays-out"
+    sentinel_replays = b"preexisting-replays-do-not-overwrite\n"
     real_plan_for = bench_run.plan_for
 
-    def plan_with_junction_and_interrupt(*args, **kwargs):
-        plan_root = Path(kwargs["volumes"]["run_dir"])
-        _make_dir_junction_or_symlink(plan_root / "escape-link", external_target)
-        raise KeyboardInterrupt()
+    def plan_then_inject_replays(*args, **kwargs):
+        allocation = real_plan_for(*args, **kwargs)
+        (out_replays / deal_swap.REPLAYS_NAME).write_bytes(sentinel_replays)
+        return allocation
 
-    monkeypatch.setattr(bench_run, "plan_for", plan_with_junction_and_interrupt)
-    try:
-        with pytest.raises(KeyboardInterrupt):
-            deal_swap.run_deal_swap(run_dir, out_dir=out_dir)
-    finally:
-        monkeypatch.setattr(bench_run, "plan_for", real_plan_for)
+    monkeypatch.setattr(bench_run, "plan_for", plan_then_inject_replays)
+    with pytest.raises(store.StoreError, match="already exists"):
+        deal_swap.run_deal_swap(run_dir, out_dir=out_replays)
+    assert (out_replays / deal_swap.REPLAYS_NAME).read_bytes() == sentinel_replays
+    assert (out_replays / deal_swap.PLAN_DIR_NAME).is_dir()
+    marker = json.loads((out_replays / deal_swap.INCOMPLETE_NAME).read_text(encoding="utf-8"))
+    assert marker["schema"] == deal_swap.INCOMPLETE_SCHEMA
+    assert marker["rated"] is False
+    assert marker["status"] == "incomplete"
+    assert marker["error_type"] == "StoreError"
 
-    assert not out_dir.exists()
-    assert precious.is_file() and precious.read_text(encoding="utf-8") == "must survive cleanup"
+    # 2. Pre-existing summary.json injected right before exclusive write is never overwritten.
+    monkeypatch.setattr(bench_run, "plan_for", real_plan_for)
+    out_summary = tmp_path / "race-summary-out"
+    sentinel_summary = b"preexisting-summary-do-not-overwrite\n"
+    real_play_games = runner.play_games
+
+    def play_then_inject_summary(config, setup, contexts, **kwargs):
+        res = real_play_games(config, setup, contexts, **kwargs)
+        if not kwargs.get("timed"):
+            (out_summary / deal_swap.SUMMARY_JSON_NAME).write_bytes(sentinel_summary)
+        return res
+
+    monkeypatch.setattr(runner, "play_games", play_then_inject_summary)
+    with pytest.raises(store.StoreError, match="already exists"):
+        deal_swap.run_deal_swap(run_dir, out_dir=out_summary)
+    assert (out_summary / deal_swap.SUMMARY_JSON_NAME).read_bytes() == sentinel_summary
+    assert (out_summary / deal_swap.REPLAYS_NAME).is_file()
+    assert (out_summary / deal_swap.PLAN_DIR_NAME).is_dir()
+    marker2 = json.loads((out_summary / deal_swap.INCOMPLETE_NAME).read_text(encoding="utf-8"))
+    assert marker2["schema"] == deal_swap.INCOMPLETE_SCHEMA
+    assert marker2["status"] == "incomplete"
+    assert marker2["error_type"] == "StoreError"
 
 
 def test_launch_guard_disk_reserve_and_file_pin_verification(
@@ -716,12 +758,16 @@ def test_launch_guard_disk_reserve_and_file_pin_verification(
     run(make_config(run_dir, [builtin("heuristic"), builtin("first")], decks=("Echo", "Echo"), pairs=1,
                     include_self_play=False))
 
-    # 1. Breaching the 60 GiB disk reserve refuses the replay and leaves no output directory.
+    # 1. Breaching the 60 GiB disk reserve refuses the replay, leaves plan/ in place, and writes INCOMPLETE.json.
     roomy_machine(monkeypatch, free=lambda _path: 1024)
     low_disk_out = tmp_path / "low-disk-out"
     with pytest.raises(ThroughputError, match="60 GiB"):
         deal_swap.run_deal_swap(run_dir, out_dir=low_disk_out)
-    assert not low_disk_out.exists()
+    assert (low_disk_out / deal_swap.PLAN_DIR_NAME).is_dir()
+    low_marker = json.loads((low_disk_out / deal_swap.INCOMPLETE_NAME).read_text(encoding="utf-8"))
+    assert low_marker["schema"] == deal_swap.INCOMPLETE_SCHEMA
+    assert low_marker["status"] == "incomplete"
+    assert low_marker["error_type"] == "ThroughputError"
 
     # 2. Pinning: launch_files are passed to play_games and verified after play.
     roomy_machine(monkeypatch)
@@ -737,7 +783,7 @@ def test_launch_guard_disk_reserve_and_file_pin_verification(
     assert result.failed_replays == 0
     assert seen_launch_files and all(len(files) > 0 for files in seen_launch_files)
 
-    # 3. A pinned engine file modified mid-run is caught by verify_files (PinningError).
+    # 3. A pinned engine file modified mid-run is caught by verify_files (PinningError) and writes INCOMPLETE.json.
     mutable_engine = _wrapper_engine(tmp_path / "mutable_engine.py", [])
     mut_run = tmp_path / "mut-run"
     run(make_config(mut_run, [builtin("heuristic"), builtin("first")], engine=mutable_engine,
@@ -752,10 +798,14 @@ def test_launch_guard_disk_reserve_and_file_pin_verification(
     tamper_out = tmp_path / "tamper-out"
     with pytest.raises(PinningError):
         deal_swap.run_deal_swap(mut_run, out_dir=tamper_out)
-    assert not tamper_out.exists()
+    assert (tamper_out / deal_swap.PLAN_DIR_NAME).is_dir()
+    tamper_marker = json.loads((tamper_out / deal_swap.INCOMPLETE_NAME).read_text(encoding="utf-8"))
+    assert tamper_marker["schema"] == deal_swap.INCOMPLETE_SCHEMA
+    assert tamper_marker["status"] == "incomplete"
+    assert tamper_marker["error_type"] == "PinningError"
 
 
-def test_failed_replay_end_to_end_and_interrupted_replay_cleanup(
+def test_failed_replay_end_to_end_and_interrupted_replay_marker(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     run_dir = tmp_path / "run"
@@ -785,6 +835,7 @@ def test_failed_replay_end_to_end_and_interrupted_replay_cleanup(
     code = cli.main(["deal-swap", str(run_dir), "--out", str(failed_out)])
     assert code == 1
     assert call_count >= 2
+    assert not (failed_out / deal_swap.INCOMPLETE_NAME).exists()
 
     summary = json.loads((failed_out / deal_swap.SUMMARY_JSON_NAME).read_text(encoding="utf-8"))
     assert summary["totals"]["games"] == 2
@@ -796,37 +847,32 @@ def test_failed_replay_end_to_end_and_interrupted_replay_cleanup(
     assert replays[1]["comparison"]["category"] == "failed_replay"
     assert "simulated worker crash" in replays[1]["comparison"]["replay_error"]
 
-    # 2. KeyboardInterrupt during play leaves NO partial output, including newly created parent directories.
+    # 2. KeyboardInterrupt during play writes INCOMPLETE.json and deletes nothing.
     def interrupt_replay(config, setup, contexts, **kwargs):
         if kwargs.get("timed"):
             return real_play_games(config, setup, contexts, **kwargs)
         return ExecutionResult(outcomes=(), stopped="aborted", error=KeyboardInterrupt(), warnings=())
 
     monkeypatch.setattr(runner, "play_games", interrupt_replay)
-    nested_root = tmp_path / "nested-parent"
-    new_out = nested_root / "child" / "interrupted-new"
+    interrupted_out = tmp_path / "interrupted-out"
     with pytest.raises(KeyboardInterrupt):
-        deal_swap.run_deal_swap(run_dir, out_dir=new_out)
-    assert not new_out.exists()
-    assert not nested_root.exists()
-
-    empty_out = tmp_path / "interrupted-existing-empty"
-    empty_out.mkdir()
-    with pytest.raises(KeyboardInterrupt):
-        deal_swap.run_deal_swap(run_dir, out_dir=empty_out)
-    assert empty_out.is_dir() and list(empty_out.iterdir()) == []
-
-    # 3. Failed removal of .deal-swap-plan-* is reported (StoreError + cleanup note), never silently ignored.
-    def fail_remove(path: Path, errors: list[str]) -> None:
-        errors.append(f"{path}: simulated permission denied")
-
-    monkeypatch.setattr(deal_swap, "_remove_tree", fail_remove)
-    with pytest.raises(store.StoreError, match="failed to remove temporary planning directory") as caught:
-        deal_swap.run_deal_swap(run_dir, out_dir=tmp_path / "cleanup-fail-out")
-    assert any("deal-swap cleanup failed" in note for note in getattr(caught.value, "__notes__", ()))
+        deal_swap.run_deal_swap(run_dir, out_dir=interrupted_out)
+    assert interrupted_out.is_dir()
+    assert (interrupted_out / deal_swap.PLAN_DIR_NAME).is_dir()
+    assert (interrupted_out / deal_swap.REPLAYS_NAME).is_file()
+    assert not (interrupted_out / deal_swap.SUMMARY_JSON_NAME).exists()
+    marker = json.loads((interrupted_out / deal_swap.INCOMPLETE_NAME).read_text(encoding="utf-8"))
+    assert marker == {
+        "schema": deal_swap.INCOMPLETE_SCHEMA,
+        "diagnostic": deal_swap.DIAGNOSTIC_NAME,
+        "rated": False,
+        "status": "incomplete",
+        "error_type": "KeyboardInterrupt",
+        "reason": "interrupted",
+    }
 
 
-def test_refuses_out_inside_benchmarks_case_insensitively_or_overlapping_run_or_nonempty(tmp_path: Path) -> None:
+def test_refuses_out_inside_benchmarks_overlapping_existing_or_missing_parent(tmp_path: Path) -> None:
     run_dir = tmp_path / "run"
     run(make_config(run_dir, [builtin("heuristic"), builtin("first")], pairs=1, include_self_play=False))
 
@@ -839,16 +885,45 @@ def test_refuses_out_inside_benchmarks_case_insensitively_or_overlapping_run_or_
             deal_swap.run_deal_swap(run_dir, out_dir=bad_bench_out)
         assert not bad_bench_out.exists()
 
+    # Missing parent directory is refused and not created.
+    missing_parent = tmp_path / "missing-parent"
+    with pytest.raises(store.StoreError, match="parent directory does not exist"):
+        deal_swap.run_deal_swap(run_dir, out_dir=missing_parent / "out")
+    assert not missing_parent.exists()
+
+    # Non-directory parent path is refused.
+    file_parent = tmp_path / "parent-is-file"
+    file_parent.write_text("not a dir\n", encoding="utf-8")
+    with pytest.raises(store.StoreError, match="not a directory"):
+        deal_swap.run_deal_swap(run_dir, out_dir=file_parent / "out")
+
     # Overlapping source run_dir is refused.
     with pytest.raises(TournamentError, match="overlap"):
         deal_swap.run_deal_swap(run_dir, out_dir=run_dir / "nested")
 
-    # Existing non-empty --out is refused.
+    # Existing empty --out is refused untouched (no INCOMPLETE.json, no plan/).
+    existing_empty = tmp_path / "existing-empty"
+    existing_empty.mkdir()
+    with pytest.raises(store.StoreError, match="already exists"):
+        deal_swap.run_deal_swap(run_dir, out_dir=existing_empty)
+    assert list(existing_empty.iterdir()) == []
+
+    # Existing non-empty --out is refused untouched.
     existing = tmp_path / "nonempty"
     existing.mkdir()
-    (existing / "keep.txt").write_text("do not overwrite\n", encoding="utf-8")
-    with pytest.raises(store.StoreError, match="not empty"):
+    keep = existing / "keep.txt"
+    keep.write_text("do not overwrite\n", encoding="utf-8")
+    with pytest.raises(store.StoreError, match="already exists"):
         deal_swap.run_deal_swap(run_dir, out_dir=existing)
+    assert list(existing.iterdir()) == [keep]
+    assert keep.read_text(encoding="utf-8") == "do not overwrite\n"
+
+    # Existing regular file at --out is refused untouched.
+    existing_file = tmp_path / "existing-file"
+    existing_file.write_text("file-sentinel\n", encoding="utf-8")
+    with pytest.raises(store.StoreError, match="already exists"):
+        deal_swap.run_deal_swap(run_dir, out_dir=existing_file)
+    assert existing_file.read_text(encoding="utf-8") == "file-sentinel\n"
 
 
 def test_summary_counts_per_deck_and_apart_categories_end_to_end(tmp_path: Path) -> None:

@@ -15,7 +15,7 @@ For each selected original game (by default, every game in the ledger, or every 
 1. Verifies that `<published-run-dir>` is a published protocol v2 run with a readable `COMMITMENT.json`, matching manifest file digests (`store.verify_file_digests`), and a revealed `run_secret` that hashes to its commitment. Runs whose secret is unrevealed, withheld, or mismatched, or whose published files fail digest verification, are refused.
 2. Refuses runs whose selected games include hosted-model (paid inference) entrants outright, so an unrated replay never spends against hosted inference budgets. Detection checks bot tags containing `llm`, `spellbench.llm*` modules or `spellbench/llm` path segments, `llm_*.py` scripts, `SPELLBENCH_LLM_*` placeholders, and hosted flags (`--run-budget`, `--base-url`, `--api-key-env`, `--provider`, `--credentials`, `--broker-stdio`). An opaque wrapper script that carries none of those markers cannot be detected automatically.
 3. Enforces original engine and bot identities before play: the engine's `hello` identity is checked against `manifest.json` (and each replayed row's engine provenance against the original row's), every participating bot's current `bot_id` (including checkpoint SHA-256) is checked against `registry.json` and `matches.jsonl`, and configured `evaluation_engine_identity` and bot `evaluation_identity` file hashes are verified. All launch files are pinned and verified before and after play.
-4. Plans the launch through the arena launch guard (`plan_for`: disk reserve check, qualification, and `--placement` for substantial runs) inside a temporary directory under `--out`, with operator engine-recording environment variables stripped, so planning never writes outside `--out`. Each run plays throwaway qualification probe games before the replay (for example, `--games 0` plays one qualification game plus the replay) and removes the temporary planning directory before writing the replay outputs. Then starts fresh engine and bot processes per game, reusing the arena runner, worker pool, validation, and clock handling with the run's recorded decks, rules, limits, and `time_control`.
+4. Plans the launch through the arena launch guard (`plan_for`: disk reserve check, qualification, and `--placement` for substantial runs) inside an exclusively created `plan/` subdirectory under `--out`, with operator engine-recording environment variables stripped, so planning never writes outside `--out`. Each run plays throwaway qualification probe games before the replay (for example, `--games 0` plays one qualification game plus the replay) and leaves `plan/` in place (nothing is ever deleted). Then starts fresh engine and bot processes per game, reusing the arena runner, worker pool, validation, and clock handling with the run's recorded decks, rules, limits, and `time_control`.
 5. Replays each selected game with its original `game_index` and `game_id` (and therefore the same derived `game_secret`, initial shuffles, and seat decks), swapping the two bots between `p0` and `p1`. Under `host_assigned`, the starting seat comes from `rules.starting_seat` rather than from the game secret; under `toss_winner_chooses`, the starting-player toss is derived from the game secret.
 6. With `--same-seats`, replays without swapping seats as a determinism self-check and reports how many replays reproduced the original `game_digest`.
 
@@ -25,14 +25,22 @@ Agent seeds follow the seat (`agent_seed_policy: "seat_seed"`): each bot receive
 
 ## Outputs and counts
 
-All output is written strictly under `--out`, which must not be inside `benchmarks/` (matched case-insensitively, so unrated output stays separate from published benchmark trees) and must not overlap the source run directory. Published files are never modified, no ratings are computed or written, and an aborted or interrupted replay leaves no partial output in `--out`.
+Output handling guarantees:
+
+- `--out` must not already exist, must not be inside `benchmarks/` (matched case-insensitively, so unrated output stays separate from published benchmark trees), and must not overlap the source run directory. Its parent must already exist as a plain directory with no symbolic link or junction anywhere in its ancestry; missing parent directories are not created.
+- `spellbench deal-swap` creates `--out` with a single `os.mkdir` call and writes only inside that directory. If `--out` already exists (including from a concurrent invocation), the command refuses without touching anything.
+- Every output file is created exclusively (`"x"`/`"xb"`). Streaming writers (`replays.jsonl` and optional `diagnostics.jsonl`) keep their handles open for the run and never reopen an output by name; summary files (`summary.json`, `SUMMARY.md`) are written directly under their final names with exclusive creation (no temporary file and no `os.replace`).
+- Nothing is ever deleted, on success, failure, or interrupt. Published files are never modified, and no ratings are computed or written. If a run fails or is interrupted after `--out` has been created, `spellbench deal-swap` writes `INCOMPLETE.json` (exclusive creation) recording the reason and leaves all files in place for the operator.
+- Threat model: concurrent invocations targeting the same `--out` and pre-existing symbolic links or junctions in the output path or its parent ancestry are handled; an active local process that swaps paths during the run is out of scope.
 
 `--out` receives:
 
+- `plan/`: launch-guard planning and qualification artifacts created inside `--out` and retained after the run.
 - `replays.jsonl`: one canonical JSON row per selected game, marked as an unrated diagnostic (`schema: "spellbench-deal-swap-row/v1"`, `rated: false`), carrying the original ledger row, the replay ledger row, and their comparison.
 - `summary.json`: plain counts overall, per comparison, and per deck (`schema: "spellbench-deal-swap-summary/v1"`, `rated: false`).
 - `SUMMARY.md`: a short Markdown table of those counts (totals and per deck).
 - `diagnostics.jsonl`: written only if a replayed game emits diagnostics.
+- `INCOMPLETE.json`: written only when a run fails or is interrupted after `--out` is created (`schema: "spellbench-deal-swap-incomplete/v1"`, `rated: false`, `status: "incomplete"`, `reason`).
 
 For each comparison (named by its two bots), the summary reports plain counts across all selected original games:
 
