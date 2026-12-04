@@ -51,6 +51,10 @@ by its own record (:func:`excluded_runs`), with no hand-typed entry.
 ``deck_slices: false`` publishes no per-deck ratings (the leaderboard's
 ``slices.deck``); the default publishes them.
 
+``bootstrap_unit: "deck"`` (a rotating_pool board only) makes the
+leaderboard's rating and matchup score intervals resample pool decks, each
+with all its pairs, instead of seat-swapped pairs (the default, "pair").
+
 ``deferred_entrants`` lists ladder entrants that stay in the roster while
 ``bench prepare`` schedules none of their blocks: the board shows each as
 pending until a later definition takes it off the list. The file that
@@ -145,6 +149,7 @@ _OPTIONAL_FIELDS = (
     "opponent_decklist",
     "validity",
     "deck_slices",
+    "bootstrap_unit",
     "deferred_entrants",
     "export_blocks",
     "extensions",
@@ -238,6 +243,7 @@ class Benchmark:
     opponent_decklist: str = "visible"  # "hidden" only with all_pairs (spec 12.2): game_start.opponent_deck is null
     validity: ValidityUnit | None = None  # the board's validity unit (arena/validity.py); None names none
     deck_slices: bool = True  # False publishes no per-deck ratings
+    bootstrap_unit: str = "pair"  # "deck": the leaderboard intervals resample pool decks (rotating_pool only)
     deferred_entrants: tuple[str, ...] = ()  # ladder entrants bench prepare does not schedule yet
     export_blocks: ExportBlocks | None = None  # the second set of conditions, for the blocks of the bots it lists
 
@@ -289,6 +295,8 @@ class Benchmark:
             document["validity"] = self.validity.to_json()
         if not self.deck_slices:
             document["deck_slices"] = False
+        if self.bootstrap_unit != "pair":
+            document["bootstrap_unit"] = self.bootstrap_unit
         if self.opponent_panel:
             targets = {bot.name for bot in self.bots} if self.evaluation_targets is None else set(self.evaluation_targets)
             active = set(self.opponent_panel) | targets | {ANCHOR_BOT}
@@ -737,6 +745,12 @@ def parse_benchmark(value: Any) -> Benchmark:
             raise BenchmarkError(str(exc)) from exc
     if type(document.get("deck_slices", True)) is not bool:
         raise BenchmarkError("benchmark.deck_slices: must be true or false")
+    bootstrap_unit = document.get("bootstrap_unit", "pair")
+    if bootstrap_unit not in ("pair", "deck"):
+        raise BenchmarkError('benchmark.bootstrap_unit: must be "pair" or "deck"')
+    if bootstrap_unit == "deck" and document.get("pairing", _ROTATING_POOL) != _ROTATING_POOL:
+        raise BenchmarkError(f'benchmark.bootstrap_unit: "deck" resamples the pool decks of a {_ROTATING_POOL} '
+                             f'board; this board pairs {document.get("pairing")}')
     deferred = document.get("deferred_entrants", [])
     if "deferred_entrants" in document and (
         ladder is None or not isinstance(deferred, list) or not deferred
@@ -794,9 +808,12 @@ def parse_benchmark(value: Any) -> Benchmark:
         opponent_decklist=_opponent_decklist(document, context),
         validity=unit,
         deck_slices=document.get("deck_slices", True),
+        bootstrap_unit=bootstrap_unit,
         deferred_entrants=tuple(deferred),
         export_blocks=export,
     )
+    if bootstrap_unit == "deck" and len(benchmark.deck_pool) < 2:
+        raise BenchmarkError('benchmark.bootstrap_unit: "deck" requires at least two pool decks')
     if benchmark.pairing == _ALL_PAIRS and benchmark.pairs_per_deck % len(benchmark.deck_pool):
         raise BenchmarkError(
             f"{context}.pairs_per_deck: all_pairs plays every one of the {len(benchmark.deck_pool) ** 2} ordered deck "

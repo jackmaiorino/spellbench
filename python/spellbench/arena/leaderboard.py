@@ -24,7 +24,12 @@ Conventions (declared in the artifact's ``notes``):
   complete seat-swapped pairs (both games rated), the CRN unit. W/D/L
   columns count every rated game.
 - The paired bootstrap resamples those pairs within each matchup; the sign
-  test runs over per-pair half-point totals.
+  test runs over per-pair half-point totals. With ``bootstrap_unit`` "deck"
+  (opt-in, rotating-pool mirror ledgers) the overall rating and matchup
+  score intervals instead resample the pool's decks: each replicate draws
+  as many decks as the ledger holds, with replacement, from the
+  ``rating_bootstrap_seed`` stream, and every matchup takes all its
+  complete pairs on each drawn deck. Deck slices keep the paired bootstrap.
 - Subratings per training-style tag are a filtered recomputation over the
   same ledger: only rated games where BOTH seats carry the tag.
 - Deck slices (when the ledger holds two or more deck pairings) rebuild the
@@ -119,6 +124,17 @@ NO_DECK_SLICES_NOTE = (
     "rate a deck's games on their own; scores by deck are in the deck grid"
 )
 
+BOOTSTRAP_UNITS = ("pair", "deck")  # the unit the rating and score intervals resample; "pair" is the default
+
+# With ``bootstrap_unit`` "deck", replaces the paired-bootstrap note, and the deck-slices note gains a clause.
+DECK_BOOTSTRAP_NOTE = (
+    "intervals are deck-resampled: each replicate draws as many decks as the pool holds, with replacement, one "
+    "draw shared by all matchups, and takes every complete pair played on each drawn deck (a deck drawn twice "
+    "counts twice; the prior's virtual draw is added once per matchup); they measure sensitivity to the deck "
+    "mix, not play beyond the pool"
+)
+DECK_SLICES_PAIR_CLAUSE = "; a slice's intervals resample its seat-swapped pairs (the paired bootstrap)"
+
 _MAX_JSON_INT = (1 << 53) - 1  # artifact integers stay inside the protocol range
 
 
@@ -184,6 +200,19 @@ class _Matchup:
             totals.append(total)
         return tuple(totals)
 
+    def complete_pair_decks(self) -> tuple[bytes, ...]:
+        """The pool deck of each complete pair, in ``complete_pair_totals`` order (mirror deck pairings only)."""
+        keys: list[bytes] = []
+        for pair_index in sorted(self.pairs):
+            games = self.pairs[pair_index]
+            if set(games) != {0, 1}:
+                continue
+            first, second = (_mirror_deck_key(games[game_index]) for game_index in (0, 1))
+            if first != second:
+                raise ValueError(f"pair {pair_index} of {self.a_id} vs {self.b_id} spans two decks")
+            keys.append(first)
+        return tuple(keys)
+
     def incomplete_pairs(self) -> int:
         return sum(1 for games in self.pairs.values() if set(games) != {0, 1})
 
@@ -201,6 +230,14 @@ class _Matchup:
                 else:
                     b_wins += 1
         return a_wins, b_wins, draws
+
+
+def _mirror_deck_key(row: _Row) -> bytes:
+    """The canonical bytes of the one deck both seats of ``row`` played (the deck-block unit)."""
+    decks = deck_grid.row_decks(row)
+    if decks[0] != decks[1]:
+        raise ValueError("the deck-block bootstrap needs mirror deck pairings (a rotating_pool board)")
+    return store.canonical_bytes(decks[0])
 
 
 def _accumulate(
@@ -354,6 +391,7 @@ def build_leaderboard(
     schema: str,
     withheld: str | None = None,
     deck_slices: bool = True,
+    bootstrap_unit: str = "pair",
 ) -> tuple[dict[str, Any], str]:
     """Build the leaderboard JSON document and the markdown rendering.
 
@@ -372,13 +410,21 @@ def build_leaderboard(
     empty, and the notes say so): a board that plays one pair per deck
     pairing and matchup has too few games per deck to rate them alone. The
     deck grid, which reports scores by deck, is unchanged.
+
+    ``bootstrap_unit`` "deck" (a rotating-pool mirror ledger only) makes the
+    overall rating and matchup score intervals resample whole decks
+    (``ratings.deck_block_*``) and records the unit in ``bt.bootstrap_unit``;
+    deck slices keep the paired bootstrap. The default "pair" leaves every
+    byte as before.
     """
     if schema not in (LEADERBOARD_SCHEMA_V1, LEADERBOARD_SCHEMA_V2):
         raise ValueError(f"unknown leaderboard schema: {schema!r}")
+    if bootstrap_unit not in BOOTSTRAP_UNITS:
+        raise ValueError(f"unknown bootstrap unit: {bootstrap_unit!r}")
     if withheld is not None:
         document = _withheld_document(rows, entries, anchor_bot_id=anchor_bot_id, base_seed=base_seed,
                                       bootstrap_replicates=bootstrap_replicates, format=format, schema=schema,
-                                      reason=withheld)
+                                      reason=withheld, bootstrap_unit=bootstrap_unit)
         return document, render_markdown(document)
     document = _build_document(
         rows,
@@ -388,6 +434,7 @@ def build_leaderboard(
         bootstrap_replicates=bootstrap_replicates,
         format=format,
         schema=schema,
+        bootstrap_unit=bootstrap_unit,
     )
     grid = deck_grid.build_deck_grid(
         rows, document["rows"], base_seed=base_seed, bootstrap_replicates=bootstrap_replicates)
@@ -421,6 +468,7 @@ def _build_document(
     bootstrap_replicates: int,
     format: str,
     schema: str,
+    bootstrap_unit: str = "pair",
 ) -> dict[str, Any]:
     """The leaderboard document for ``rows``, without deck slices."""
     by_id = {entry.bot_id: entry for entry in entries}
@@ -436,6 +484,17 @@ def _build_document(
     wdl, forfeit_losses, matchups = _accumulate(rows)
     attribution = _attribute(rows) if schema == LEADERBOARD_SCHEMA_V2 else {}
     ordered_matchups = [matchups[key] for key in sorted(matchups)]
+
+    # ---------------- deck-block draws (bootstrap_unit "deck" only) ----------------
+    deck_blocks = bootstrap_unit == "deck"
+    deck_index: dict[bytes, int] = {}
+    deck_draws: tuple[tuple[int, ...], ...] = ()
+    if deck_blocks:
+        # Every row counts toward the pool, rated or not, so a deck whose games all failed still draws as empty.
+        deck_index = {key: index for index, key in enumerate(sorted({_mirror_deck_key(row) for row in rows}))}
+        if deck_index:
+            deck_draws = ratings.deck_block_draws(len(deck_index), rating_bootstrap_seed(base_seed),
+                                                  bootstrap_replicates)
 
     # ---------------- matchup panel (paired stats) ----------------
     matchup_entries: list[dict[str, Any]] = []
@@ -464,14 +523,28 @@ def _build_document(
             "sign_test": None,
         }
         if totals and not matchup.mirror:
-            seed = matchup_stat_seed(base_seed, ordinal)
-            summary = ratings.bootstrap_pair_half_points(totals, seed, bootstrap_replicates)
-            entry["a_score_ci95"] = {
-                "lower": _rational(summary.lower_sum, summary.denominator),
-                "upper": _rational(summary.upper_sum, summary.denominator),
-                "seed": summary.bootstrap_seed,
-                "replicates": summary.bootstrap_replicates,
-            }
+            blocks = tuple(deck_index[key] for key in matchup.complete_pair_decks()) if deck_blocks else ()
+            pairs = ratings.MatchupPairs(a_id=matchup.a_id, b_id=matchup.b_id, pair_totals=totals,
+                                         pair_blocks=blocks)
+            if deck_blocks:
+                interval = ratings.deck_block_score_interval(pairs, deck_draws, len(deck_index))
+                if interval.lower is not None and interval.upper is not None:
+                    entry["a_score_ci95"] = {
+                        "lower": _rational(interval.lower.numerator, interval.lower.denominator),
+                        "upper": _rational(interval.upper.numerator, interval.upper.denominator),
+                        "seed": rating_bootstrap_seed(base_seed),
+                        "replicates": interval.replicates,
+                        "empty_replicates": interval.empty_replicates,
+                    }
+            else:
+                seed = matchup_stat_seed(base_seed, ordinal)
+                summary = ratings.bootstrap_pair_half_points(totals, seed, bootstrap_replicates)
+                entry["a_score_ci95"] = {
+                    "lower": _rational(summary.lower_sum, summary.denominator),
+                    "upper": _rational(summary.upper_sum, summary.denominator),
+                    "seed": summary.bootstrap_seed,
+                    "replicates": summary.bootstrap_replicates,
+                }
             sign = ratings.exact_two_sided_sign_test(totals)
             entry["sign_test"] = {
                 "wins": sign.wins,
@@ -479,9 +552,7 @@ def _build_document(
                 "ties": sign.ties,
                 "p_value": _exact_probability(sign.p_value_numerator, sign.p_value_denominator),
             }
-            matchup_pairs_for_bootstrap.append(
-                ratings.MatchupPairs(a_id=matchup.a_id, b_id=matchup.b_id, pair_totals=totals)
-            )
+            matchup_pairs_for_bootstrap.append(pairs)
         matchup_entries.append(entry)
 
     # ---------------- anchored BT fit over the whole panel ----------------
@@ -502,13 +573,22 @@ def _build_document(
     else:
         seed = rating_bootstrap_seed(base_seed)
         try:
-            boot = ratings.paired_rating_bootstrap(
-                matchup_pairs_for_bootstrap,
-                anchor_bot_id,
-                bootstrap_seed=seed,
-                bootstrap_replicates=bootstrap_replicates,
-                virtual_draws=VIRTUAL_DRAWS_PER_MATCHUP,
-            )
+            if deck_blocks:
+                boot = ratings.deck_block_rating_bootstrap(
+                    matchup_pairs_for_bootstrap,
+                    anchor_bot_id,
+                    draws=deck_draws,
+                    deck_count=len(deck_index),
+                    virtual_draws=VIRTUAL_DRAWS_PER_MATCHUP,
+                )
+            else:
+                boot = ratings.paired_rating_bootstrap(
+                    matchup_pairs_for_bootstrap,
+                    anchor_bot_id,
+                    bootstrap_seed=seed,
+                    bootstrap_replicates=bootstrap_replicates,
+                    virtual_draws=VIRTUAL_DRAWS_PER_MATCHUP,
+                )
         except ratings.BtRatingError:
             bootstrap_doc = {"status": "bootstrap_failed", "replicates": bootstrap_replicates, "failed_replicates": bootstrap_replicates, "seed": seed}
         else:
@@ -599,6 +679,14 @@ def _build_document(
         "subratings": subratings,
         "notes": NOTES_V2 if schema == LEADERBOARD_SCHEMA_V2 else NOTES_V1,
     }
+    if deck_blocks:  # written only for the deck unit, so pair-unit documents keep their bytes
+        document["bt"]["bootstrap_unit"] = "deck"
+        document["notes"] = [
+            DECK_BOOTSTRAP_NOTE if note.startswith("the paired bootstrap resamples")
+            else note + DECK_SLICES_PAIR_CLAUSE if note.startswith("deck slices ")
+            else note
+            for note in document["notes"]
+        ]
     return document
 
 
@@ -612,10 +700,12 @@ def _withheld_document(
     format: str,
     schema: str,
     reason: str,
+    bootstrap_unit: str = "pair",
 ) -> dict[str, Any]:
     """The document of a run that publishes no rating: what was played, and nothing fitted from it."""
     document = _build_document(rows, entries, anchor_bot_id=anchor_bot_id, base_seed=base_seed,
-                               bootstrap_replicates=bootstrap_replicates, format=format, schema=schema)
+                               bootstrap_replicates=bootstrap_replicates, format=format, schema=schema,
+                               bootstrap_unit=bootstrap_unit)
     document["status"] = "withheld"
     document["fit_error"] = None
     document["bt"]["iterations"] = None
@@ -820,8 +910,9 @@ def render_markdown(document: dict[str, Any]) -> str:
            if "withheld" in document else ""),
         f"- Rating: anchored Bradley-Terry MM, draws count half, "
         f"{document['bt']['virtual_draws_per_matchup']} virtual draw(s) per matchup; "
-        f"CI95: paired bootstrap over seat-swapped pairs "
-        f"({boot['replicates']} replicates, {boot['failed_replicates']} failed, status {boot['status']})",
+        + ("CI95: deck-resampled bootstrap (pool decks drawn with replacement, one draw shared by all matchups) "
+           if document["bt"].get("bootstrap_unit") == "deck" else "CI95: paired bootstrap over seat-swapped pairs ")
+        + f"({boot['replicates']} replicates, {boot['failed_replicates']} failed, status {boot['status']})",
         "",
         _TABLE_HEADER,
         _TABLE_RULE,
