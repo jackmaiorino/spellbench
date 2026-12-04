@@ -42,10 +42,16 @@ def is_link(path: Path) -> bool:
     if os.name != "nt":
         return False
     try:
-        attributes = os.lstat(path).st_file_attributes
-    except (FileNotFoundError, NotADirectoryError):
+        info = os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError, ValueError):
         return False
-    return bool(attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+    except OSError as exc:
+        # Match pathlib's ignored Windows lookup errors.
+        if getattr(exc, "winerror", None) in (21, 123, 1921):
+            return False
+        raise
+    return (bool(info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+            and info.st_reparse_tag == stat.IO_REPARSE_TAG_MOUNT_POINT)
 
 
 def below_normal() -> None:

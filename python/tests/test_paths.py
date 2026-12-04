@@ -3,7 +3,9 @@
 import os
 from pathlib import Path
 import runpy
+import stat
 import subprocess
+from types import SimpleNamespace
 
 import pytest
 
@@ -43,6 +45,58 @@ def test_plain_path_without_junction_apis(tmp_path, without_junction_apis):
     assert plain_path(tmp_path) == tmp_path
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows reparse tags require Windows")
+@pytest.mark.parametrize(("tag", "reparse", "expected"), [
+    pytest.param(0x8000001B, True, False, id="app-exec-link"),
+    pytest.param(0x9000001A, True, False, id="cloud"),
+    pytest.param(0x80000013, True, False, id="dedup"),
+    pytest.param(0x80000017, True, False, id="wof"),
+    pytest.param(0xA0000003, True, True, id="mount-point"),
+    pytest.param(0xA0000003, False, False, id="without-reparse-flag"),
+])
+def test_windows_reparse_tag(tmp_path, check_link, monkeypatch, tag, reparse, expected):
+    info = SimpleNamespace(
+        st_mode=stat.S_IFDIR,
+        st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT if reparse else 0,
+        st_reparse_tag=tag,
+    )
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "lstat", lambda path: info)
+        actual = check_link(tmp_path)
+    assert actual is expected
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows lookup errors require Windows")
+@pytest.mark.parametrize("winerror", [21, 123, 1921])
+def test_ignored_windows_lookup_errors(tmp_path, check_link, monkeypatch, winerror):
+    def fail(path):
+        raise OSError(0, "lookup failed", str(path), winerror)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "lstat", fail)
+        actual = check_link(tmp_path)
+    assert actual is False
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows lstat fallback requires Windows")
+def test_windows_fallback_handles_nul(tmp_path, check_link):
+    assert check_link(tmp_path / "invalid\0name") is False
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows lstat fallback requires Windows")
+def test_windows_fallback_propagates_permission_error(tmp_path, check_link, monkeypatch):
+    failure = PermissionError("access denied")
+
+    def fail(path):
+        raise failure
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "lstat", fail)
+        with pytest.raises(PermissionError) as exc:
+            check_link(tmp_path)
+    assert exc.value is failure
+
+
 def test_symlink(tmp_path, check_link):
     target = tmp_path / "target"
     target.mkdir()
@@ -72,6 +126,9 @@ def test_junction(tmp_path, check_link):
         pytest.skip(f"Cannot create junction: {result.stderr.strip() or result.stdout.strip()}")
     try:
         assert not junction.is_symlink()
+        assert check_link(junction)
+        target.rmdir()
+        assert not junction.exists()
         assert check_link(junction)
     finally:
         junction.rmdir()
