@@ -297,7 +297,7 @@ def test_the_models_page_shows_each_bots_rating_on_each_benchmark(tree: Path, tm
                 assert f"{link}: {value} (interval not estimable)</li>" in section, row["name"]
             else:
                 low, high = (render.format_margin((end - 1_000_000) / 1000) for end in row["ci95_elo_milli"])
-                assert f"{link}: {value} (95% interval {low} to {high})</li>" in section, row["name"]
+                assert f"{link}: {value} (95% pair-resampled interval {low} to {high})</li>" in section, row["name"]
     assert "(protocol" not in models
 
 
@@ -598,7 +598,7 @@ def test_the_top_table_shows_only_the_headline_benchmark(copy_tree: Path, tmp_pa
         assert f'<span class="value">{value}</span>' in item, row["name"]  # the board's own margin, not a mean
         if bound is None:
             low, high = ((end - 1_000_000) / 1000 for end in row["ci95_elo_milli"])
-            assert f"95% interval {render.format_margin(low)} to {render.format_margin(high)}" in _aria_label(item)
+            assert f"95% pair-resampled interval {render.format_margin(low)} to {render.format_margin(high)}" in _aria_label(item)
     assert '<a href="b/alpha/index.html">Bench alpha</a>, the current rated board' in hero
     assert "This table shows alpha only." in hero and "has its own page and its own scale" in hero
     assert "approximate" not in hero and "in the chart" not in hero and "not comparable" not in hero
@@ -746,7 +746,7 @@ def _assert_overall_rows(page: str, board: dict[str, Any]) -> None:
             assert f"at most {elo} Elo, winless: the rating is limited by the prior" in cells, row["name"]
         elif not is_anchor:
             low, high = (render.format_elo(bound) for bound in row["ci95_elo_milli"])
-            assert f"95% interval {low} to {high}" in cells, row["name"]
+            assert f"95% pair-resampled interval {low} to {high}" in cells, row["name"]
         assert f'<td class="num">{row["games"]}</td>\n<td class="num">{row["forfeit_losses"]}</td>' in cells
 
 
@@ -827,7 +827,7 @@ def test_a_bot_with_a_draw_is_not_a_bound(tree: Path, tmp_path: Path) -> None:
     elo = render.format_elo(first["elo_milli"])
     low, high = (render.format_elo(end) for end in first["ci95_elo_milli"])
     assert f'<td class="num elo">{elo}</td>' in row and "winless" not in row and 'class="arrow"' not in row
-    assert f'aria-label="Elo {elo}, 95% interval {low} to {high}"' in row
+    assert f'aria-label="Elo {elo}, 95% pair-resampled interval {low} to {high}"' in row
     hero = _html((out / "index.html").read_text(encoding="utf-8"), "li", "data-bot", "first")
     assert LE not in hero and 'class="arrow"' not in hero and 'class="whisker"' in hero
 
@@ -1012,7 +1012,7 @@ def _check_table(section: str, rows: list[dict[str, Any]], board: dict[str, Any]
             kind, label = "not estimable", None
         else:
             low, high = (render.format_elo(end) for end in interval)
-            kind, label = "interval", f"Elo {elo}, 95% interval {low} to {high}"
+            kind, label = "interval", f"Elo {elo}, 95% pair-resampled interval {low} to {high}"
         if label is None:
             assert ci_cell == '<span class="ci-text">interval not estimable</span>', row["name"]
         else:
@@ -1087,7 +1087,7 @@ def test_every_number_on_the_site_matches_the_leaderboard(checked: tuple[Path, d
         assert f'<span class="chip">gamma {value}</span>' in item, row["name"]  # a v2 run: no protocol v1 label
         if bound is None:
             low, high = ((end - 1_000_000) / 1000 for end in row["ci95_elo_milli"])
-            detail = f"95% interval {render.format_margin(low)} to {render.format_margin(high)}"
+            detail = f"95% pair-resampled interval {render.format_margin(low)} to {render.format_margin(high)}"
         else:
             detail = f"{'unbeaten' if bound == 'lower' else 'winless'} in gamma: the rating is limited by the prior"
         assert _aria_label(item) == f"{_in_words(margin, bound)}, {detail}", row["name"]
@@ -1585,6 +1585,30 @@ def test_every_published_board_reconciles_its_ledger_forfeits() -> None:
         for row in views["overall"]:
             assert row["finished"]["games"] == row["games"] - row["forfeits"] - row["forfeits_won"], path
     assert seen_grid
+
+
+def test_snapshot_ignores_forfeits_in_unchosen_source_blocks(tmp_path: Path) -> None:
+    benchmark = REPO / "benchmarks/pauper-kernel-v2"
+    original = benchmark / "snapshots/2026-10-20"
+    directory = tmp_path / "snapshots" / original.name
+    shutil.copytree(original, directory)
+    for receipt in _manifest(original)["sources"]:
+        name = receipt["run"]
+        shutil.copytree(benchmark / "runs" / name, tmp_path / "runs" / name)
+
+    # Inject a valid ledger row into the copied source to exercise the snapshot reader in isolation.
+    # This block is absent from the snapshot's receipt even though other blocks from this run are used.
+    ledger = tmp_path / "runs/2026-10-18/matches.jsonl"
+    rows = [json.loads(line) for line in ledger.read_bytes().splitlines()]
+    row = next(row for row in rows if {seat["name"] for seat in row["seats"]} == {"a48", "kit-mcts"}
+               and row["classification"] == "natural" and row["winner"] is not None)
+    loser = "p1" if row["winner"] == "p0" else "p0"
+    row.update(classification="forfeit", reason="forfeit:stalling",
+               adjudication={"kind": "forfeit", "cause": "stalling", "loser_seat": loser, "detail": "test forfeit"})
+    ledger.write_bytes(b"\n".join(store.canonical_bytes(row) for row in rows) + b"\n")
+
+    view = build._read_snapshot(directory, ())
+    assert view.forfeits == build._read_snapshot(original, ()).forfeits
 
 
 def test_a_ledger_that_disagrees_with_the_leaderboard_is_refused() -> None:

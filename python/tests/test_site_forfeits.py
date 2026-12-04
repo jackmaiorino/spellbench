@@ -2,7 +2,27 @@
 
 from __future__ import annotations
 
+import pytest
+
+from spellbench.arena.ledger import parse_ledger
 from spellbench.site import build, forfeits
+
+from test_ledger import A, B, DECK, VALID
+
+
+@pytest.mark.parametrize("loser, winner, loser_id", [("p0", "p1", A), ("p1", "p0", B)])
+def test_collect_selects_only_forfeits_from_mixed_results(loser: str, winner: str, loser_id: str) -> None:
+    decks = [DECK, {**DECK, "name": "Elves", "catalog_id": "Elves", "deck_id": "sha256:" + "2" * 64}]
+    forfeit = {**VALID["forfeit"], "decks": decks, "outcome": f"{winner}_win", "winner": winner,
+               "winner_bot_id": B if loser_id == A else A,
+               "adjudication": {**VALID["forfeit"]["adjudication"], "loser_seat": loser}}
+    rows = parse_ledger([VALID["natural"], VALID["mandatory loop"], forfeit, VALID["validator halt"], VALID["truncated"]])
+
+    (event,) = forfeits.collect(rows).events
+    assert event.bots == (A, B)
+    assert event.pairing == forfeits.pairing_key(decks)
+    assert event.labels == ("Burn", "Elves")
+    assert event.bots[event.loser] == loser_id
 
 
 def _event(p0: str, p1: str, decks: tuple[str, str], loser: int) -> forfeits.Forfeit:

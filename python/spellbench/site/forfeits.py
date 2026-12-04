@@ -18,10 +18,6 @@ from typing import Any, Iterable, Mapping, Sequence
 from ..arena import deck_grid, store
 
 
-class ForfeitError(ValueError):
-    """The ledger's forfeit rows do not agree with the leaderboard they were rated into."""
-
-
 @dataclass(frozen=True)
 class Forfeit:
     """One forfeited game: the bots and decks at (p0, p1), and which seat forfeited."""

@@ -429,7 +429,7 @@ def test_a_models_rating_from_a_v1_run_says_so_after_the_benchmark() -> None:
     models["models"][1]["benchmarks"][0].update(margin=864.0, lower=817.0, upper=920.0, bound="lower")
     page = render.render_models(models)
     link = f'<a href="b/pauper-kernel/index.html">pauper-kernel</a> {V1}'
-    assert f"<li>{link}: +388 (95% interval +322 to +464)</li>" in _html(page, "section", "id", "model-g115")
+    assert f"<li>{link}: +388 (95% pair-resampled interval +322 to +464)</li>" in _html(page, "section", "id", "model-g115")
     assert f"<li>{link}: {GE}{NBSP}+864</li>" in _html(page, "section", "id", "model-heuristic")
     assert f"<li>{link}: reference</li>" in _html(page, "section", "id", "model-uniform")
     assert "(protocol" not in render.render_models(MODELS)
@@ -528,7 +528,7 @@ def test_an_unrated_deck_gives_a_reason_for_readers_and_keeps_the_fit_error_on_h
 def test_the_hero_subtitle_names_the_whiskers() -> None:
     hero = _pages()["home"]
     hero = hero[hero.index('id="hero"'):hero.index("</section>")]
-    assert "Whiskers show 95% intervals." in hero and "Bars show" not in hero
+    assert "Whiskers show 95% intervals, approximated from pair-resampled intervals when combining benchmarks." in hero
 
 
 def test_the_method_page_says_which_matchups_get_the_virtual_draw() -> None:
@@ -591,7 +591,7 @@ def test_render_models_shows_each_bots_identity_rating_and_anchor() -> None:
     assert "engine mtg-kernel" in _element(page, "section", "id", "model-g115")
     assert '<a href="https://example.com/g115">https://example.com/g115</a>' in g115
     assert (
-        '<li><a href="b/pauper-kernel/index.html">pauper-kernel</a>: +388 (95% interval +322 to +464)</li>' in g115
+        '<li><a href="b/pauper-kernel/index.html">pauper-kernel</a>: +388 (95% pair-resampled interval +322 to +464)</li>' in g115
     )
     uniform = _html(page, "section", "id", "model-uniform")
     assert '<li><a href="b/pauper-kernel/index.html">pauper-kernel</a>: reference</li>' in uniform
@@ -610,7 +610,7 @@ def test_a_models_rating_marks_bounds_and_not_estimable_intervals_like_the_bench
     models["models"][1]["benchmarks"][0].update(margin=102.0, lower=102.0, upper=102.0)
     page = render.render_models(models)
     g115 = _html(page, "section", "id", "model-g115")
-    assert f"pauper-kernel</a>: {GE}{NBSP}+864</li>" in g115 and "95% interval" not in g115
+    assert f"pauper-kernel</a>: {GE}{NBSP}+864</li>" in g115 and "95% pair-resampled interval" not in g115
     heuristic = _html(page, "section", "id", "model-heuristic")
     assert "pauper-kernel</a>: +102 (interval not estimable)</li>" in heuristic
 
@@ -895,7 +895,8 @@ def _fuzz_views() -> list[tuple[str, Callable[[Any], str], dict[str, Any]]]:
     home = copy.deepcopy(HOME)
     home["hero"]["rows"][0].update(bound="lower", chips=[{"benchmark_id": "pauper-kernel", "margin": 101.4, "bound": "lower", "legacy": True}])
     home["hero"]["rows"][2]["approximate"] = home["hero"]["approximate"] = True
-    bench = copy.deepcopy(BENCH)
+    bench = _with_forfeits()
+    bench["deck_grid"] = _deck_grid_with_forfeits()
     bench["overall"][0].update(bound="lower", wins=16, draws=0, losses=0)
     bench["overall"][2].update(url="https://example.com/first", ci_elo_milli=[985_000, 985_000])  # not estimable
     bench["overall"].append(_leader("ghost", "ghost", None, None, None, wins=0, draws=0, losses=0, games=0))
@@ -973,7 +974,7 @@ def test_the_hero_has_an_elo_axis_and_gridlines_and_hover_text() -> None:
     assert re.search(r'<text x="[0-9.]+%" y="12" text-anchor="middle">0</text>', axis)
     row = _html(home, "li", "data-bot", "heuristic")
     assert 'class="gridline"' in row
-    assert "<title>heuristic: 101 Elo above random, 95% interval +52 to +150</title>" in row
+    assert "<title>heuristic: 101 Elo above random, 95% pair-resampled interval +52 to +150</title>" in row
 
 
 def test_a_leaderboard_has_an_elo_axis_an_anchor_line_and_hover_text() -> None:
@@ -983,7 +984,7 @@ def test_a_leaderboard_has_an_elo_axis_an_anchor_line_and_hover_text() -> None:
     assert '<svg class="ticks"' in head and ">1000</text>" in head
     row = _html(overall, "tr", "data-bot", "heuristic")
     assert '<line class="zero"' in row  # the random bot's 1000
-    assert "<title>heuristic: Elo 1101, 95% interval 1052 to 1150</title>" in row
+    assert "<title>heuristic: Elo 1101, 95% pair-resampled interval 1052 to 1150</title>" in row
 
 
 def test_the_benchmark_page_opens_with_tiles_then_the_leaderboards_then_the_run() -> None:
@@ -1091,10 +1092,18 @@ def _with_forfeits() -> dict[str, Any]:
     bench = copy.deepcopy(BENCH)
     bench["overall"][0] = {**bench["overall"][0], **FDN_ROW}
     # against uniform: 91 wins, 37 losses of 128 rated games; the 12 forfeits come out of the 37
-    bench["grid"]["cells"][0][1] = {
+    rated = {"wins": 91, "draws": 0, "losses": 37, "games": 128}
+    finished = {"wins": 91, "draws": 0, "losses": 25, "games": 116, "score": 91 / 116, "forfeits": 12,
+                "opponent_forfeits": 0, "rated": rated}
+    cell = {
         "score": 0.711, "games": 128, "complete_pairs": 64,
-        "finished": {"wins": 91, "draws": 0, "losses": 25, "games": 116, "score": 91 / 116, "forfeits": 12,
-                     "opponent_forfeits": 0, "rated": {"wins": 91, "draws": 0, "losses": 37, "games": 128}}}
+        "finished": finished,
+    }
+    bench["grid"]["cells"][0][1] = cell
+    bench["grid"]["cells"][1][0] = {
+        **cell, "score": 0.289, "finished": {**finished, "wins": 25, "losses": 91, "score": 25 / 116, "forfeits": 0,
+                                             "opponent_forfeits": 12, "rated": {**rated, "wins": 37, "losses": 91}},
+    }
     return bench
 
 
@@ -1132,6 +1141,17 @@ def test_a_won_by_forfeit_game_comes_out_of_the_opponents_finished_record() -> N
     overall = _html(render.render_benchmark(bench), "div", "id", "panel-overall")
     assert "88-0-37 of 125" in _html(overall, "tr", "data-bot", "uniform")
     assert "0 forfeits by this bot (rated as losses) and 3 games won because an opponent forfeited" in overall
+    assert '<span class="sr-only">. 3 games won because an opponent forfeited.</span>' in overall
+
+
+def test_the_by_deck_panel_explains_its_finished_column() -> None:
+    bench = copy.deepcopy(BENCH)
+    bench["deck_tables"][0]["rows"] = [{**bench["overall"][0], **FDN_ROW}]
+    deck = _html(render.render_benchmark(bench), "div", "id", "panel-deck")
+    assert "Finished W-D-L" in deck
+    assert "The Finished W-D-L column leaves forfeits out" in deck
+    clean_deck = _html(render.render_benchmark(BENCH), "div", "id", "panel-deck")
+    assert "The Finished W-D-L column leaves forfeits out" not in clean_deck
 
 
 def test_a_matchup_cell_keeps_the_rated_share_and_adds_the_finished_one() -> None:
@@ -1142,28 +1162,74 @@ def test_a_matchup_cell_keeps_the_rated_share_and_adds_the_finished_one() -> Non
         "heuristic vs random: 71% of the points, over 64 complete pairs (128 games); "
         "rated 91-0-37 of 128; finished 91-0-25 of 116 (78% of the points); "
         "12 forfeits (12 by heuristic, 0 by random)")
-    assert cell.group(2) == '71%<span class="fin"><span class="sr-only">finished games </span>78%</span>'
-    assert "the smaller figure under it is the share over finished games only" in page
+    assert cell.group(2) == (
+        '71%<span class="fin"><span class="sr-only">. Finished share </span>78%'
+        '<span class="sr-only"> over 116 finished games with 12 forfeits excluded.</span></span>'
+    )
+    assert "The smaller figure is the share over finished games." in page
     other = re.search(r'<td data-row="uniform" data-col="first" title="([^"]*)"[^>]*>(.*?)</td>', page, re.S)
     assert other and other.group(2) == "55%" and "finished" not in other.group(1)
 
 
-def test_a_deck_matchup_cell_shows_its_finished_share_too() -> None:
-    bench = copy.deepcopy(BENCH)
+def test_the_bot_grid_lists_only_affected_matchups_and_summarizes_each_once() -> None:
+    page = render.render_benchmark(_with_forfeits())
+    table = _html(page, "table", "class", "attribution matchup-forfeits")
+    assert table.count('<th scope="row">') == 1
+    assert '<th scope="row">heuristic vs random</th>' in table
+    assert '91-0-37 of 128 (71%)' in table
+    assert '91-0-25 of 116 (78%)' in table
+    assert '12 total (12 by heuristic, 0 by random)' in table
+
+    panel = render._grid(_with_forfeits()["grid"], ["heuristic"])
+    table = _html(panel, "table", "class", "attribution matchup-forfeits")
+    assert '<th scope="row">random vs heuristic</th>' in table
+    assert '25-0-91 of 116 (22%)' in table
+    assert '12 total (0 by random, 12 by heuristic)' in table
+
+
+def _deck_grid_with_forfeits() -> dict[str, Any]:
     first = {"wins": 3, "draws": 0, "losses": 1, "games": 4, "score": 0.75, "forfeits": 1, "opponent_forfeits": 0,
              "rated": {"wins": 3, "draws": 0, "losses": 2, "games": 5}}
     second = {**first, "wins": 1, "losses": 3, "score": 0.25, "forfeits": 0, "opponent_forfeits": 1,
               "rated": {"wins": 2, "draws": 0, "losses": 3, "games": 5}}
-    base = {"games": 5, "complete_pairs": 2, "low": None, "high": None}
-    bench["deck_grid"] = {"decks": ["Burn", "Elves"], "robustness": [], "reports": [{
-        "pilots": "all", "ratings": [], "residual": None,
+    base = {"games": 5, "complete_pairs": 2, "low": 0.1, "high": 0.9}
+    return {"decks": ["Burn", "Elves"], "robustness": [], "reports": [{
+        "pilots": "all", "ratings": [{"deck": "Burn", "elo_milli": 1_540_000, "ci95_elo_milli": [1_400_000, 1_650_000]}],
+        "residual": None,
         "cells": [[None, {**base, "score": 0.6, "finished": first}], [{**base, "score": 0.4, "finished": second}, None]]}]}
+
+
+def test_a_deck_matchup_cell_shows_its_finished_share_too() -> None:
+    bench = copy.deepcopy(BENCH)
+    bench["deck_grid"] = _deck_grid_with_forfeits()
     page = render.render_benchmark(bench)
     cell = re.search(r'<td data-row="Burn" data-col="Elves" title="([^"]*)"[^>]*>(.*?)</td>', page, re.S)
     assert cell and "finished 3-0-1 of 4 (75% of the points); 1 forfeit (1 by Burn, 0 by Elves)" in cell.group(1)
-    assert cell.group(2).startswith("60%") and cell.group(2).endswith("75%</span>")
+    assert cell.group(2).startswith("60%") and "75%" in cell.group(2)
+    assert '<span class="sr-only"> over 4 finished games with 1 forfeit excluded.</span>' in cell.group(2)
     assert "Forfeits count as losses in that share." in page
-    assert "Cell intervals are 95% pair-resampled intervals" in page
+    assert "Cell and Deck Elo intervals are 95% pair-resampled intervals" in page
+    assert "95% pair-resampled interval 10% to 90%" in cell.group(1)
+    elo = _html(page, "table", "class", "deck-elo")
+    assert '<th scope="col" class="num">95% pair-resampled interval</th>' in elo
+
+    table = _html(page, "table", "class", "attribution matchup-forfeits")
+    assert table.count('<th scope="row">') == 1
+    assert '<th scope="row">Burn vs Elves</th>' in table
+    assert '3-0-2 of 5 (60%)' in table
+    assert '3-0-1 of 4 (75%)' in table
+    assert '1 total (1 by Burn, 0 by Elves)' in table
+
+
+def test_grids_with_no_forfeits_have_no_summary_table() -> None:
+    bench = copy.deepcopy(BENCH)
+    deck_grid = _deck_grid_with_forfeits()
+    deck_grid["reports"][0]["cells"][0][1].pop("finished")
+    deck_grid["reports"][0]["cells"][1][0].pop("finished")
+    bench["deck_grid"] = deck_grid
+    page = render.render_benchmark(bench)
+    assert 'class="grid"' in page and 'class="deck-elo"' in page
+    assert 'matchup-forfeits' not in page
 
 
 def test_the_page_labels_its_intervals_by_what_they_resample() -> None:

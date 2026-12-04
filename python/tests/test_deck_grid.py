@@ -231,7 +231,8 @@ def test_the_page_shows_deck_matchups_only_for_a_grid_board() -> None:
     view = {**copy.deepcopy(BENCH), "deck_grid": _grid_view(), "deck_pairing": "all_pairs"}
     page = render.render_benchmark(view)
     assert "<h2>Deck matchups</h2>" in page and "every deck pairing" in page
-    assert 'title="Burn vs Elves: 75% of the points, over 2 complete pairs (4 games), 95% interval 50% to 100%"' in page
+    assert ('title="Burn vs Elves: 75% of the points, over 2 complete pairs (4 games), '
+            '95% pair-resampled interval 50% to 100%"') in page
     assert "Deck Elo (the average deck is 1500)" in page and "1550 to 1640" in page
     assert "differ from what the deck Elo predicts by 1.2 points" in page
 
