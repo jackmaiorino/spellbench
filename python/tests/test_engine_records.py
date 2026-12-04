@@ -8,6 +8,7 @@ import importlib.util
 import json
 from pathlib import Path
 import shutil
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -296,16 +297,19 @@ def test_supervisor_refusal_preserves_trace_even_with_ready_ack(recording, has_a
 
 
 @pytest.mark.parametrize("remaining", ["engine-db", "seat-A-db", "seat-B-db", "no-container-cleanup", "live-container", "wrong-container", "absent-container"])
-def test_seal_rejects_remaining_database_or_unconfirmed_container(recording, remaining):
+def test_seal_rejects_remaining_database_or_unconfirmed_container(recording, remaining, tmp_path):
     record, terminal, _ = recording
+    work_parent = tmp_path / "agent-scratch"
+    seat = None
     if remaining == "engine-db":
         target = record.directory / "engine-work" / "private" / "db"
     elif remaining.endswith("-db"):
         seat = remaining.split("-")[1]
-        target = record.directory / f"agent-work-{seat}" / "private" / "db"
+        target = record.agent_work(seat, work_parent) / "private" / "db"
     else:
-        target = record.directory / "agent-work-A"
-    target.mkdir(parents=True)
+        seat = "A"
+        target = record.agent_work(seat, work_parent)
+    target.mkdir(parents=True, exist_ok=True)
     if remaining.endswith("db"):
         (target / "cards.h2.mv.db").write_bytes(b"working database")
     else:
@@ -321,6 +325,78 @@ def test_seal_rejects_remaining_database_or_unconfirmed_container(recording, rem
         record.seal(terminal)
     assert record.path.exists()
     assert not (record.directory / "READY.json").exists()
+    if seat is not None:
+        assert not target.exists()
+        assert not any(work_parent.iterdir())
+        assert any((record.directory / f"agent-work-{seat}").iterdir())
+
+
+def test_unsealed_close_removes_empty_work_and_preserves_remnants(recording, tmp_path):
+    record, _, _ = recording
+    parent = tmp_path / "agent-scratch"
+    empty = record.agent_work("p0", parent)
+    nonempty = record.agent_work("p1", parent)
+    (nonempty / "failure.log").write_bytes(b"seat failure")
+    record.close()
+    record.close()
+    assert not empty.exists() and not nonempty.exists()
+    assert not (record.directory / "agent-work-p0").exists()
+    assert (record.directory / "agent-work-p1" / "failure.log").read_bytes() == b"seat failure"
+    assert not (record.directory / "READY.json").exists()
+
+
+def test_recorded_seat_work_rejects_record_root_and_linked_parents(recording, tmp_path, monkeypatch):
+    record, _, data = recording
+    with pytest.raises(ValueError, match="outside the operator recording root"):
+        record.agent_work("p0", Path(data["root"]) / "inside")
+
+    linked = tmp_path / "linked"
+    is_junction = Path.is_junction
+    monkeypatch.setattr(Path, "is_junction", lambda path: path == linked or is_junction(path))
+    with pytest.raises(ValueError, match="redirects through a link"):
+        record.agent_work("p0", linked / "agent-scratch")
+
+
+def test_recorded_game_launches_each_seat_with_an_opaque_work_path(tmp_path, monkeypatch):
+    from spellbench.arena import runner
+    from spellbench.arena.config import TournamentConfig
+    from spellbench.arena.schedule import preflight, schedule
+    from arena_helpers import MINIMAL_BOT, TEST_RUN_SECRET, make_config, subprocess_bot
+
+    probe = (
+        "import json, os, runpy, sys; from pathlib import Path; "
+        "work = Path(sys.argv[sys.argv.index('--work') + 1]); "
+        "(work / 'launched.json').write_text(json.dumps({'argv': sys.argv, "
+        "'record_env': [k for k in os.environ if k.startswith('SPELLBENCH_ENGINE_RECORD')]})); "
+        "runpy.run_path(sys.argv[1])"
+    )
+    command = [sys.executable, "-c", probe, str(MINIMAL_BOT), "--work", str(tmp_path / "unrecorded")]
+    (tmp_path / "unrecorded").mkdir()
+    config = TournamentConfig.from_json(make_config(
+        tmp_path / "run", [subprocess_bot("minimal", command)], pairs=4, deck_pool=("Burn", "Elves"),
+        deck_pairing="all_pairs", rules={"opponent_decklist": "hidden"}))
+    data = {"root": str(tmp_path / "hot"), "cold_source": str(tmp_path / "cold"), "recovery": str(tmp_path / "recovery"),
+            "per_game_cap_bytes": 2**20}
+    resolved = preflight(config, TEST_RUN_SECRET)
+    monkeypatch.setenv(engine_records.CONFIG_ENV, str(tmp_path / "operator-recording.json"))
+    context = next(game for game in schedule(config, TEST_RUN_SECRET) if game.decks[0] != game.decks[1])
+    entries = {entry.name: entry for entry in runner.registry_entries(config, config)}
+    outcome = runner.play_one(config, resolved, context, TEST_RUN_SECRET.hex(), entries, recording=data)
+    transcript = Path(outcome.record_directory)
+    assert transcript.name.startswith(f"game-{context.game_index}-{context.game_id}-")
+    paths = []
+    for seat in ("p0", "p1"):
+        captured = json.loads((transcript / f"agent-work-{seat}" / "launched.json").read_text())
+        argv = captured["argv"]
+        private_work = Path(argv[argv.index("--work") + 1])
+        assert private_work.parent == (tmp_path / "unrecorded").resolve()
+        assert not private_work.is_relative_to(Path(data["root"]))
+        assert context.game_id not in str(private_work) and f"game-{context.game_index}-" not in str(private_work)
+        assert private_work.name.startswith("spellbench-agent-")
+        assert not private_work.exists()
+        assert captured["record_env"] == []
+        paths.append(private_work)
+    assert paths[0] != paths[1]
 
 
 @pytest.mark.parametrize("ack_state", ["bad", "missing"])

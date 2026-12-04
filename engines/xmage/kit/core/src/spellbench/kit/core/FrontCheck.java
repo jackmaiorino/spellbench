@@ -35,7 +35,6 @@ import java.util.Map;
 public final class FrontCheck {
 
     private static final List<Map<String, Object>> results = new ArrayList<>();
-    private static String cp;
 
     private FrontCheck() {
     }
@@ -64,6 +63,8 @@ public final class FrontCheck {
             try (Writer w = new OutputStreamWriter(new FileOutputStream("requests.log", true), StandardCharsets.UTF_8)) {
                 w.write(Json.canonical(Json.map("op", op, "path", path, "deadline_ms", req.get("deadline_ms"),
                         "earlier", req.get("earlier") == null ? null : (long) Json.arr(req, "earlier").size(),
+                        Sampler.DECK_CANDIDATES_KEY, req.get("decision") == null ? null
+                                : Json.obj(req, "decision").get(Sampler.DECK_CANDIDATES_KEY),
                         "seat_step", req.get("decision") == null ? null : Json.obj(req, "decision").get("seat_step"))));
                 w.write('\n');
             }
@@ -201,6 +202,7 @@ public final class FrontCheck {
             for (int i = 0; i + 1 < extra.length; i += 2) {
                 opts.put(extra[i], extra[i + 1]);
             }
+            String cp = new File(FrontCheck.class.getProtectionDomain().getCodeSource().getLocation().toURI()).getPath();
             front = new Front(opts, Arrays.asList("java", "-cp", cp, "spellbench.kit.core.FrontCheck", "fake"));
             front.handle(Json.canonical(Json.map("protocol", Front.PROTOCOL, "request_type", "game_start", "request_id", "gs",
                     "game_id", "g-check", "seat", "p0", "agent_seed", 7L, "engine_profile", Json.map())));
@@ -259,10 +261,6 @@ public final class FrontCheck {
         }
         File root = new File(args.length > 0 ? args[0] : ".");
         root.mkdirs();
-        cp = FrontCheck.class.getProtectionDomain().getCodeSource().getLocation().getPath();
-        if (cp.matches("^/[A-Za-z]:/.*")) {
-            cp = cp.substring(1);
-        }
         continuationPlan(root);
         laterDialogAndFinish(root);
         clockMaxDecision(root);

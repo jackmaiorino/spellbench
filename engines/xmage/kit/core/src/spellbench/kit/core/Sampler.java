@@ -2,10 +2,12 @@ package spellbench.kit.core;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 import java.util.TreeMap;
 
 /**
@@ -25,8 +27,24 @@ import java.util.TreeMap;
  * Physical total of a seat = U + pinned + public. The pool for U is the decklist minus public cards minus pins; a
  * pool smaller than U is a deficit (filled from the name domain, flagged), a larger one a surplus (a uniform subset,
  * flagged). Both are reported per decision and expected to be zero on admitted pools.
+ * <p>
+ * Hidden lists ({@code opponent_decklist: hidden}, spec 12.2): the other seat's list is not an input. When the agent
+ * was given the benchmark's public deck pool (kit-private key {@link #DECK_POOL_KEY} in its copy of
+ * {@code game_start}, never on the wire), each world first draws that seat's list uniformly from the pool decks that
+ * match the observed deck size and can hold every card the viewer has seen of that seat (public cards and
+ * {@code known} pins), then fills its hidden
+ * slots from the drawn list as for a visible one. Without a pool, or when no pool deck fits, names are uniform over
+ * the card-name domain (flagged).
  */
 public final class Sampler {
+
+    /**
+     * Kit-private {@code game_start} key: the benchmark's public deck pool ({@code [{name, decklist}, ...]}), added by
+     * the agent's front from its {@code --deck-pool} file when the opponent's list is hidden. The host never sends it.
+     */
+    public static final String DECK_POOL_KEY = "kit_deck_pool";
+    /** Pool indexes remaining after conditioning on the seat's actual observations, sent only inside the kit. */
+    public static final String DECK_CANDIDATES_KEY = "kit_deck_candidates";
 
     /** One hidden slot: the card name chosen for it and, for a looked-at or searched card, its object id. */
     public static final class Slot {
@@ -60,6 +78,9 @@ public final class Sampler {
         public int poolSize;
         public int deficit;
         public int surplus;
+        /** For a hidden list drawn from the deck pool: the drawn deck's name, and how many pool decks fit. */
+        public String sampledList;
+        public int listCandidates;
 
         public SeatSample(String seat) {
             this.seat = seat;
@@ -74,9 +95,14 @@ public final class Sampler {
             for (Slot s : hand) {
                 hd.add(s.json());
             }
-            return Json.map("seat", seat, "library", lib, "hand", hd, "face_down", new LinkedHashMap<>(faceDown),
+            Map<String, Object> m = Json.map("seat", seat, "library", lib, "hand", hd, "face_down", new LinkedHashMap<>(faceDown),
                     "unknown_slots", unknownSlots, "pinned", pinned, "public_cards", publicCards,
                     "pool_size", poolSize, "deficit", deficit, "surplus", surplus);
+            if (sampledList != null) {
+                m.put("sampled_list", sampledList);
+                m.put("list_candidates", listCandidates);
+            }
+            return m;
         }
     }
 
@@ -134,11 +160,156 @@ public final class Sampler {
         return name;
     }
 
+    /** The canonical row of a seen face, including observations that omit full_name (looks and spells). */
+    private static String poolName(Map<String, Object> record, Map<String, Integer> list) {
+        String name = Json.str(record, "card_name");
+        String row = listName(name, Json.str(record, "full_name"), list);
+        if (!list.containsKey(row)) {
+            for (String candidate : list.keySet()) {
+                if (candidate.contains(" // ")) {
+                    for (String face : candidate.split(" // ")) {
+                        if (face.equals(name)) {
+                            return candidate;
+                        }
+                    }
+                }
+            }
+        }
+        return row;
+    }
+
+    private static List<Object> deckPool(Map<String, Object> gameStart) {
+        Map<String, Object> rules = Json.obj(gameStart, "rules");
+        return gameStart.get("opponent_deck") == null && !"visible".equals(rules == null ? null : Json.str(rules, "opponent_decklist"))
+                ? Json.arr(gameStart, DECK_POOL_KEY) : Collections.emptyList();
+    }
+
+    private static boolean ownedCard(Map<String, Object> rec, String seat) {
+        return seat.equals(Json.str(rec, "owner_seat")) && !Json.bool(rec, "token") && !Json.bool(rec, "copy");
+    }
+
+    /** The hidden opponent's evidence in one game's seat view. Create it afresh at game start. */
+    public static final class Evidence {
+        private final List<TreeMap<String, Integer>> lists = new ArrayList<>();
+        private final List<Map<String, Integer>> lowerBounds = new ArrayList<>();
+        private Integer deckSize;
+
+        private Evidence(List<Object> pool) {
+            for (Object deck : pool) {
+                lists.add(counts(Json.obj(deck)));
+                lowerBounds.add(new TreeMap<String, Integer>());
+            }
+        }
+
+        public static Evidence forGame(Map<String, Object> start) {
+            List<Object> pool = deckPool(start);
+            return pool.isEmpty() ? null : new Evidence(pool);
+        }
+
+        public void observe(Map<String, Object> observation) {
+            observe(observation, Collections.emptyMap());
+        }
+
+        public void observe(Map<String, Object> observation, Map<String, String> cardOrigins) {
+            observe(observation, publicRecords(observation), cardOrigins);
+        }
+
+        private void observe(Map<String, Object> observation, List<Map<String, Object>> visible,
+                             Map<String, String> cardOrigins) {
+            String seat = other(Json.str(observation, "viewer"));
+            List<Map<String, Object>> named = new ArrayList<>();
+            int publicSize = 0;
+            Set<String> objects = new HashSet<>();
+            for (Map<String, Object> rec : visible) {
+                if (ownedCard(rec, seat) && freshObject(rec, objects)) {
+                    publicSize++;
+                    String name = Json.str(rec, "card_name");
+                    if (name != null) {
+                        String origin = cardOrigins.get(Json.str(rec, "object_id"));
+                        if (origin != null && !origin.equals(name)) {
+                            Map<String, Object> original = new LinkedHashMap<>(rec);
+                            original.put("card_name", origin);
+                            named.add(original);
+                        } else {
+                            named.add(rec);
+                        }
+                    }
+                }
+            }
+            if (deckSize == null) {
+                for (Object player : Json.arr(observation, "players")) {
+                    Map<String, Object> pm = Json.obj(player);
+                    if (seat.equals(Json.str(pm, "seat"))) {
+                        deckSize = (int) (Json.num(pm, "hand_count", 0) + Json.num(pm, "library_count", 0)) + publicSize;
+                    }
+                }
+            }
+            for (Object pin : Json.arr(observation, "known")) {
+                Map<String, Object> rec = Json.obj(pin);
+                if (ownedCard(rec, seat) && Json.str(rec, "card_name") != null && freshObject(rec, objects)) {
+                    named.add(rec);
+                }
+            }
+            for (int i = 0; i < lists.size(); i++) {
+                Map<String, Integer> simultaneous = new TreeMap<>();
+                for (Map<String, Object> rec : named) {
+                    simultaneous.merge(poolName(rec, lists.get(i)), 1, Integer::sum);
+                }
+                // A zone change can mint a fresh id for the same card. Only simultaneous objects add up.
+                Map<String, Integer> bounds = lowerBounds.get(i);
+                simultaneous.forEach((name, count) -> bounds.merge(name, count, Math::max));
+            }
+        }
+
+        private static boolean freshObject(Map<String, Object> rec, Set<String> seen) {
+            String id = Json.str(rec, "object_id");
+            return id == null || seen.add(id);
+        }
+
+        public List<Object> candidates() {
+            List<Object> indexes = new ArrayList<>();
+            for (int i = 0; i < lists.size(); i++) {
+                Map<String, Integer> list = lists.get(i);
+                int size = list.values().stream().mapToInt(Integer::intValue).sum();
+                if ((deckSize == null || deckSize == size) && lowerBounds.get(i).entrySet().stream()
+                        .allMatch(bound -> list.getOrDefault(bound.getKey(), 0) >= bound.getValue())) {
+                    indexes.add((long) i);
+                }
+            }
+            return indexes;
+        }
+    }
+
+    private static List<Map<String, Object>> publicRecords(Map<String, Object> observation) {
+        List<Map<String, Object>> visible = new ArrayList<>();
+        for (Object p : Json.arr(observation, "players")) {
+            Map<String, Object> pm = Json.obj(p);
+            // XMage command objects in the supported formats are generated (emblems, dungeons).
+            for (String zone : new String[]{"hand", "battlefield", "graveyard", "exile"}) {
+                for (Object o : Json.arr(pm, zone)) {
+                    visible.add(Json.obj(o));
+                }
+            }
+        }
+        for (Object o : Json.arr(observation, "stack")) {
+            Map<String, Object> e = Json.obj(o);
+            if ("spell".equals(Json.str(e, "stack_kind"))) {
+                visible.add(e);
+            }
+        }
+        return visible;
+    }
+
     /**
      * Samples one world. {@code gameStart} is the {@code game_start} request, {@code observation} the current
      * decision's observation; {@code rng} the world's sampler stream.
      */
     public static Sample sample(Map<String, Object> gameStart, Map<String, Object> observation, Random rng) {
+        return sample(gameStart, observation, rng, null);
+    }
+
+    public static Sample sample(Map<String, Object> gameStart, Map<String, Object> observation, Random rng,
+                                List<Object> candidates) {
         String viewer = Json.str(observation, "viewer");
         String opp = other(viewer);
         Sample out = new Sample();
@@ -165,21 +336,23 @@ public final class Sampler {
             publicCards.put(s, new TreeMap<String, Integer>());
             hiddenObjects.put(s, new ArrayList<String>());
         }
-        List<Map<String, Object>> visible = new ArrayList<>();
-        for (Map<String, Object> pm : players.values()) {
-            // command-zone objects (emblems, dungeons) are not cards of a list: never counted as public cards
-            for (String zone : new String[]{"hand", "battlefield", "graveyard", "exile"}) {
-                for (Object o : Json.arr(pm, zone)) {
-                    visible.add(Json.obj(o));
-                }
-            }
+        List<Map<String, Object>> visible = publicRecords(observation);
+        // a hidden list: draw it from the pool decks that fit what the viewer has seen (only rng use before the fill)
+        Map<String, Object> drawnList = null;
+        List<Object> poolDecks = deckPool(gameStart);
+        if (!poolDecks.isEmpty() && candidates == null) {
+            Evidence evidence = new Evidence(poolDecks);
+            evidence.observe(observation, visible, Collections.emptyMap());
+            candidates = evidence.candidates();
         }
-        for (Object o : Json.arr(observation, "stack")) {
-            Map<String, Object> e = Json.obj(o);
-            if ("spell".equals(Json.str(e, "stack_kind"))) {
-                visible.add(e);
-            }
+        if (!poolDecks.isEmpty() && !candidates.isEmpty()) {
+            int index = ((Number) candidates.get(rng.nextInt(candidates.size()))).intValue();
+            drawnList = Json.obj(poolDecks.get(index));
+            out.flags.add("approximate:hidden_list_pool:" + opp + ":" + candidates.size() + "/" + poolDecks.size());
+        } else if (!poolDecks.isEmpty()) {
+            out.flags.add("approximate:hidden_list_pool_none_fit:" + opp);
         }
+        Map<String, Integer> drawnCounts = counts(drawnList);
         boolean copies = false;
         for (Map<String, Object> rec : visible) {
             if (Json.bool(rec, "token")) {
@@ -194,9 +367,11 @@ public final class Sampler {
             if (name == null) {
                 hiddenObjects.get(owner).add(Json.str(rec, "object_id"));
             } else {
-                Map<String, Object> deck = Json.obj(gameStart, owner.equals(viewer) ? "own_deck" : "opponent_deck");
-                publicCards.get(owner).merge(listName(name, Json.str(rec, "full_name"), counts(deck)), 1,
-                        Integer::sum);
+                Map<String, Object> deck = owner.equals(viewer) ? Json.obj(gameStart, "own_deck")
+                        : drawnList != null ? drawnList : Json.obj(gameStart, "opponent_deck");
+                String row = owner.equals(opp) && drawnList != null ? poolName(rec, drawnCounts)
+                        : listName(name, Json.str(rec, "full_name"), counts(deck));
+                publicCards.get(owner).merge(row, 1, Integer::sum);
             }
         }
         if (copies) {
@@ -245,18 +420,23 @@ public final class Sampler {
             ss.publicCards = pub;
 
             // the pool: decklist minus public cards minus pins
-            boolean listHidden = !isViewer && oppHidden;
-            TreeMap<String, Integer> pool = listHidden ? new TreeMap<String, Integer>()
-                    : counts(Json.obj(gameStart, isViewer ? "own_deck" : "opponent_deck"));
+            boolean listHidden = !isViewer && oppHidden && drawnList == null;
+            Map<String, Object> list = isViewer ? Json.obj(gameStart, "own_deck")
+                    : drawnList != null ? drawnList : Json.obj(gameStart, "opponent_deck");
+            if (!isViewer && drawnList != null) {
+                ss.sampledList = Json.str(drawnList, "name");
+                ss.listCandidates = candidates.size();
+            }
+            TreeMap<String, Integer> pool = listHidden ? new TreeMap<String, Integer>() : counts(list);
             if (!listHidden) {
                 for (Map.Entry<String, Integer> e : publicCards.get(seat).entrySet()) {
                     pool.merge(e.getKey(), -e.getValue(), Integer::sum);
                 }
-                for (Map<String, Object> k : kh) {
-                    pool.merge(Json.str(k, "card_name"), -1, Integer::sum);
-                }
-                for (Map<String, Object> k : kl) {
-                    pool.merge(Json.str(k, "card_name"), -1, Integer::sum);
+                for (List<Map<String, Object>> pins : java.util.Arrays.asList(kh, kl)) {
+                    for (Map<String, Object> k : pins) {
+                        String row = !isViewer && drawnList != null ? poolName(k, drawnCounts) : Json.str(k, "card_name");
+                        pool.merge(row, -1, Integer::sum);
+                    }
                 }
             }
             List<String> poolNames = new ArrayList<>();

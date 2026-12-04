@@ -616,7 +616,9 @@ public final class Continuation {
         KitRandom.installBoot();
         List<String> nameFlags = WorldBuilder.restoreVisibleNames(aobs, Json.obj(anchorDecision, "x_history"));
         KitRandom random = KitRandom.install(seed, idSeed);
-        Sampler.Sample sample = Sampler.sample(gameStart, aobs, random.stream("sampler"));
+        List<Object> candidates = decision.containsKey(Sampler.DECK_CANDIDATES_KEY)
+                ? Json.arr(decision, Sampler.DECK_CANDIDATES_KEY) : null;
+        Sampler.Sample sample = Sampler.sample(gameStart, aobs, random.stream("sampler"), candidates);
         WorldBuilder.Spec spec = new WorldBuilder.Spec();
         spec.gameStart = gameStart;
         spec.observation = aobs;

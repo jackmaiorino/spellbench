@@ -321,9 +321,10 @@ def play_one(
             return _unstarted(config, setup, context, entries, game, exc)
         seats = {}
         for seat, spec in context.seat_specs:
-            if capture is not None and spec.command:
+            if capture is not None and "--work" in spec.command:
+                parent = spec.command[spec.command.index("--work") + 1]
                 spec = dataclasses.replace(spec, command=tuple(engine_records.work_command(
-                    spec.command, capture.directory / f"agent-work-{seat}")))
+                    spec.command, capture.agent_work(seat, parent))))
             driver = make_driver(spec, config.time_control, launch_files=launch_files)
             stack.callback(driver.close)
             seats[seat] = driver

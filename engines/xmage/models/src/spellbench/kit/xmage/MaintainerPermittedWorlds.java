@@ -41,6 +41,8 @@ public final class MaintainerPermittedWorlds implements AutoCloseable {
     private final Class<?> playerClass,sessionClass,admissionClass;
     private final Method sessionOf,bind,close,remaining;
     private final IdentityHashMap<Game,Entry> entries=new IdentityHashMap<>();
+    private Map<String,Object> evidenceStart;
+    private Sampler.Evidence deckEvidence;
     private boolean closed;
 
     public MaintainerPermittedWorlds(Object session) {
@@ -78,7 +80,29 @@ public final class MaintainerPermittedWorlds implements AutoCloseable {
             Map<String,Object> sampling=record==null?obs:MaintainerReplayKnowledge.samplingObservation(copy,record);
             List<String> repairs=WorldBuilder.restoreVisibleNames(obs,spec.history);
             if(sampling!=obs)WorldBuilder.restoreVisibleNames(sampling,spec.history);
-            spec.sample=Sampler.sample(start,sampling,random.stream("sampler"));
+            if (!start.equals(evidenceStart)) {
+                evidenceStart = start;
+                deckEvidence = Sampler.Evidence.forGame(start);
+            }
+            List<Object> candidates = null;
+            if (deckEvidence != null) {
+                deckEvidence.observe(obs);
+                if (record != null) {
+                    String viewer = Json.str(obs, "viewer");
+                    Map<String,Object> replay = Json.obj(record, "replay");
+                    if (replay != null) {
+                        for (Object entry : Json.arr(replay, "earlier")) {
+                            observeDecision(Json.obj(Json.obj(entry), "decision"), viewer);
+                        }
+                    }
+                    Map<String,Object> current = Json.obj(record, "decision");
+                    if (current != null) {
+                        observeDecision(current, viewer);
+                    }
+                }
+                candidates = deckEvidence.candidates();
+            }
+            spec.sample=Sampler.sample(start,sampling,random.stream("sampler"),candidates);
             if(record!=null)for(String flag:spec.sample.flags)if(flag.startsWith("approximate:public_exceeds_list:"+Json.str(obs,"viewer"))
                     || flag.startsWith("approximate:known_library_exceeds_count"))throw new IllegalArgumentException("conditioned library facts conflict with the permitted pool: "+flag);
             World world=MaintainerPlayerBootstrap.build(spec);
@@ -87,6 +111,15 @@ public final class MaintainerPermittedWorlds implements AutoCloseable {
             register(world,initial,new VisibleProjection(world,RoundTrip.flagsFrom(copy),initial));
             return world;
         } catch (Throwable failure) { throw failed(failure); }
+    }
+
+    private void observeDecision(Map<String,Object> decision, String viewer) {
+        Map<String,Object> observation = Json.obj(Json.copy(decision.get("observation")));
+        if (!viewer.equals(Json.str(observation, "viewer"))) {
+            throw new IllegalArgumentException("deck evidence belongs to another viewer");
+        }
+        WorldBuilder.restoreVisibleNames(observation, Json.obj(decision, "x_history"));
+        deckEvidence.observe(observation);
     }
 
     // The package-private path supports metadata checks. Live callers must reconstruct above.
