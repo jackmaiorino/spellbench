@@ -28,7 +28,7 @@ from __future__ import annotations
 import dataclasses
 import os
 import re
-import shutil
+import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -39,7 +39,7 @@ from ..errors import ValidationError
 from ..file_pins import verify_files
 from ..messages import EngineIdentity
 from ..run_secret import RunSecret
-from . import runner, store
+from . import engine_records, runner, store
 from .config import MAX_WORKERS, BotSpec, RulesSpec, TournamentConfig, TournamentError
 from .ledger import LedgerDeck, LedgerRow, parse_ledger
 from .machine import usable_cpus
@@ -127,21 +127,99 @@ def _check_out_dir(out_dir: Path, run_dir: Path) -> None:
             raise store.StoreError(f"output directory is not empty (refusing to overwrite): {out_dir}")
 
 
-def _cleanup_out_dir(out_dir: Path, *, existed: bool) -> None:
-    """Remove partial artifacts from ``out_dir`` on abort or interrupt."""
-    if not out_dir.exists():
-        return
-    if not existed:
-        shutil.rmtree(out_dir, ignore_errors=True)
-        return
-    for child in list(out_dir.iterdir()):
-        if child.is_dir() and not child.is_symlink():
-            shutil.rmtree(child, ignore_errors=True)
+def _check_evidence_path(evidence: Path, run_dir: Path) -> None:
+    """Refuse an ``--evidence`` path inside ``benchmarks/``, overlapping ``run_dir``, or naming a directory."""
+    if _is_inside_benchmarks(evidence):
+        raise TournamentError(
+            f"--evidence must not be inside benchmarks/ (unrated deal-swap output must stay separate from "
+            f"published benchmark trees): {evidence}"
+        )
+    ev_resolved = evidence.resolve()
+    run_resolved = run_dir.resolve()
+    if ev_resolved == run_resolved or run_resolved in ev_resolved.parents:
+        raise TournamentError(f"--evidence must not be inside the published run directory: {evidence}")
+    if evidence.exists() and evidence.is_dir():
+        raise store.StoreError(f"--evidence path is a directory: {evidence}")
+
+
+def _remove_tree(path: Path, errors: list[str]) -> None:
+    """Remove ``path`` (file, symlink, or directory tree), recording any ``OSError`` in ``errors``."""
+    try:
+        if path.is_dir() and not path.is_symlink():
+            for child in list(path.iterdir()):
+                _remove_tree(child, errors)
+            path.rmdir()
         else:
+            path.unlink()
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        errors.append(f"{path}: {exc}")
+
+
+def _create_out_dir(out_dir: Path) -> list[Path]:
+    """Create ``out_dir`` and any missing parent directories; return created directories oldest-first."""
+    missing: list[Path] = []
+    current = out_dir.resolve()
+    while not current.exists():
+        missing.append(current)
+        parent = current.parent
+        if parent == current:
+            break
+        current = parent
+    missing.reverse()
+    created: list[Path] = []
+    try:
+        for directory in missing:
+            directory.mkdir()
+            created.append(directory)
+    except BaseException as exc:
+        _cleanup_out_dir(out_dir, created=created, cause=exc)
+        raise
+    return created
+
+
+def _cleanup_out_dir(
+    out_dir: Path,
+    *,
+    created: Sequence[Path],
+    cause: BaseException | None = None,
+) -> list[str]:
+    """Remove partial artifacts from ``out_dir`` and any ancestor directories created for it, reporting errors."""
+    errors: list[str] = []
+    resolved_out = out_dir.resolve()
+    if created and created[-1] == resolved_out:
+        if resolved_out.exists():
+            _remove_tree(resolved_out, errors)
+        for ancestor in reversed(created[:-1]):
             try:
-                child.unlink()
-            except OSError:
+                ancestor.rmdir()
+            except FileNotFoundError:
                 pass
+            except OSError as exc:
+                errors.append(f"{ancestor}: {exc}")
+    else:
+        if resolved_out.exists():
+            try:
+                children = list(resolved_out.iterdir())
+            except OSError as exc:
+                errors.append(f"{resolved_out}: {exc}")
+                children = []
+            for child in children:
+                _remove_tree(child, errors)
+        for ancestor in reversed(created):
+            try:
+                ancestor.rmdir()
+            except FileNotFoundError:
+                pass
+            except OSError as exc:
+                errors.append(f"{ancestor}: {exc}")
+    if errors:
+        detail = f"deal-swap cleanup failed: {'; '.join(errors)}"
+        print(f"warning: {detail}", file=sys.stderr)
+        if cause is not None:
+            cause.add_note(detail)
+    return errors
 
 
 def _recorded_mulligan(manifest: dict[str, Any]) -> str | None:
@@ -337,18 +415,42 @@ def select_games(
     return sorted(published.ledger)
 
 
+_HOSTED_FLAGS = frozenset(
+    {
+        "--run-budget",
+        "--base-url",
+        "--api-key-env",
+        "--provider",
+        "--credentials",
+        "--broker-stdio",
+    }
+)
+
+
+def _has_spellbench_llm_segment(text: str) -> bool:
+    """True when ``text`` contains a ``spellbench/llm`` path segment (POSIX or Windows separators)."""
+    segments = [segment.casefold() for segment in Path(text.replace("\\", "/")).parts]
+    for index in range(len(segments) - 1):
+        if segments[index] == "spellbench" and segments[index + 1] == "llm":
+            return True
+    return False
+
+
 def _is_hosted_bot(spec: BotSpec) -> bool:
-    """True if ``spec`` is a hosted-model (paid inference) entrant."""
-    if "hosted-llm" in spec.training_style_tags:
+    """True if ``spec`` matches hosted-model (paid inference) markers in its tags or command."""
+    if any("llm" in tag.casefold() for tag in spec.training_style_tags):
         return True
     for part in spec.command:
-        if (
-            Path(part).name == "llm_hosted_bot.py"
-            or part == "spellbench.llm.hosted"
-            or "SPELLBENCH_LLM_HOSTED" in part
-            or part == "--run-budget"
-            or part.startswith("--run-budget=")
-        ):
+        if part in _HOSTED_FLAGS or any(part.startswith(flag + "=") for flag in _HOSTED_FLAGS):
+            return True
+        if part == "spellbench.llm" or part.startswith("spellbench.llm."):
+            return True
+        if "SPELLBENCH_LLM_" in part:
+            return True
+        if _has_spellbench_llm_segment(part):
+            return True
+        name = Path(part.replace("\\", "/")).name.casefold()
+        if name.startswith("llm_") and name.endswith(".py"):
             return True
     return False
 
@@ -882,12 +984,16 @@ def run_deal_swap(
     workers: int | None = None,
     same_seats: bool = False,
     placement: str | None = None,
+    evidence: Path | None = None,
     environ: Mapping[str, str] | None = None,
 ) -> DealSwapResult:
     """Replay selected games from ``run_dir`` into ``out_dir`` with seats swapped (or unchanged under ``same_seats``)."""
     run_path = Path(run_dir)
     out_path = Path(out_dir)
     _check_out_dir(out_path, run_path)
+    evidence_path = None if evidence is None else Path(evidence)
+    if evidence_path is not None:
+        _check_evidence_path(evidence_path, run_path)
 
     published = load_published_run(run_path)
     chosen = select_games(published, matchup=matchup, games=games)
@@ -967,19 +1073,30 @@ def run_deal_swap(
         else placement
     )
 
-    existed = out_path.exists()
-    out_path.mkdir(parents=True, exist_ok=True)
+    # Strip operator engine-recording env vars during planning so qualification never writes outside --out.
+    plan_env = {
+        key: value
+        for key, value in env.items()
+        if key not in (engine_records.CONFIG_ENV, engine_records.HASH_ENV)
+    }
+
+    created_dirs = _create_out_dir(out_path)
     try:
-        with tempfile.TemporaryDirectory(prefix=".deal-swap-plan-", dir=out_path) as plan_dir:
-            plan_root = Path(plan_dir)
-            allocation = bench_run.plan_for(
-                plan_config,
-                placement=note,
-                evidence=plan_root / bench_run.EVIDENCE_NAME,
-                volumes={"run_dir": plan_root},
-                files=launch_files,
-                games=active_positions,
-                environ=env,
+        plan_root = Path(tempfile.mkdtemp(prefix=".deal-swap-plan-", dir=out_path))
+        allocation = bench_run.plan_for(
+            plan_config,
+            placement=note,
+            evidence=plan_root / bench_run.EVIDENCE_NAME if evidence_path is None else evidence_path,
+            volumes={"run_dir": plan_root},
+            files=launch_files,
+            games=active_positions,
+            environ=plan_env,
+        )
+        plan_cleanup_errors: list[str] = []
+        _remove_tree(plan_root, plan_cleanup_errors)
+        if plan_cleanup_errors:
+            raise store.StoreError(
+                f"failed to remove temporary planning directory {plan_root}: {'; '.join(plan_cleanup_errors)}"
             )
 
         verify_files(launch_files)
@@ -1092,8 +1209,8 @@ def run_deal_swap(
         summary_md_path = out_path / SUMMARY_MD_NAME
         store.write_json_atomic(summary_json_path, summary)
         store.write_bytes_atomic(summary_md_path, markdown.encode("utf-8"))
-    except BaseException:
-        _cleanup_out_dir(out_path, existed=existed)
+    except BaseException as exc:
+        _cleanup_out_dir(out_path, created=created_dirs, cause=exc)
         raise
 
     return DealSwapResult(

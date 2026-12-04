@@ -44,7 +44,7 @@ from .. import __version__
 from ..arena import machine, runner, store
 from ..arena.config import TournamentConfig
 from ..arena.machine import DEFAULT_HOST_ALIAS, HOST_ALIAS_ENV, usable_cpus
-from ..arena.manifest import CommitmentProof, EngineFile, commitment_record, isolation_refusals, revealed_secret
+from ..arena.manifest import CommitmentProof, EngineFile, isolation_refusals, revealed_secret
 from ..arena.schedule import RunSetup, preflight, schedule
 from ..arena.throughput import (
     Allocation, MachineFacts, Placement, PlayedGame, ThroughputError, check_reserve, plan_allocation, resource_bound,

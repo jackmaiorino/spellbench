@@ -9,10 +9,11 @@ from pathlib import Path
 
 import pytest
 
-from spellbench.arena import cli, deal_swap, runner, store
-from spellbench.arena.config import TournamentError
-from spellbench.arena.executor import ExecutionResult, GameOutcome
+from spellbench.arena import cli, deal_swap, engine_records, runner, store
+from spellbench.arena.config import BotSpec, TournamentError
+from spellbench.arena.executor import ExecutionResult
 from spellbench.arena.ledger import Adjudication, LedgerDeck, LedgerRow, LedgerSeat
+from spellbench.arena.machine import usable_cpus
 from spellbench.arena.snapshot import files_identity
 from spellbench.arena.throughput import ThroughputError
 from spellbench.arena.validate import REVEAL_NAME, REVEAL_SCHEMA, WITHHELD_REASON, validate_tournament_dir
@@ -231,6 +232,8 @@ def test_same_seats_reproduces_original_game_digests_with_workers_and_seed_depen
     run_dir = tmp_path / "run"
     out_dir = tmp_path / "same-seats-out"
     seed_bot = subprocess_bot("seed-choice", [sys.executable, str(bot_script)])
+    # Use sequential core accounting so per_game_cores == 1 (under default concurrent accounting a
+    # subprocess bot reserves 3 cores per game, capping workers to 4 // 3 == 1 on 4-vCPU CI runners).
     run(
         make_config(
             run_dir,
@@ -238,6 +241,7 @@ def test_same_seats_reproduces_original_game_digests_with_workers_and_seed_depen
             deck_pool=("Echo", "Burn"),
             pairs=2,
             include_self_play=False,
+            core_accounting="sequential",
         )
     )
     originals = {row["game_index"]: row for row in ledger_rows(run_dir)}
@@ -251,7 +255,7 @@ def test_same_seats_reproduces_original_game_digests_with_workers_and_seed_depen
     )
     assert result.failed_replays == 0
     assert result.summary["mode"] == "same_seats"
-    assert result.summary["selection"]["workers"] == 2
+    assert result.summary["selection"]["workers"] == min(2, usable_cpus())
     assert result.summary["totals"]["games"] == 4
     assert result.summary["totals"]["digest_matches"] == 4
     assert result.summary["totals"]["digest_mismatches"] == 0
@@ -456,35 +460,144 @@ def test_refuses_bot_identity_checkpoint_and_evaluation_identity_mismatches(tmp_
         deal_swap.classify_pair(orig, repl, same_seats=False)
 
 
-def test_refuses_hosted_model_entrants_outright(tmp_path: Path) -> None:
-    bot_script = tmp_path / "llm_hosted_bot.py"
+@pytest.mark.parametrize(
+    ("case_id", "command", "tags"),
+    [
+        ("tag-hosted-llm", [sys.executable, "neutral_bot.py"], ("hosted-llm",)),
+        ("tag-contains-llm", [sys.executable, "neutral_bot.py"], ("custom-LLM-agent",)),
+        ("module-spellbench-llm", [sys.executable, "-m", "spellbench.llm", "--model", "demo"], ()),
+        ("module-spellbench-llm-hosted", [sys.executable, "-m", "spellbench.llm.hosted", "--model", "demo"], ()),
+        ("path-spellbench-llm-posix", [sys.executable, "/opt/repo/spellbench/llm/hosted.py"], ()),
+        ("path-spellbench-llm-windows", [sys.executable, r"C:\repo\spellbench\llm\hosted.py"], ()),
+        ("tool-llm-prefix", [sys.executable, "/opt/tools/llm_custom.py"], ()),
+        ("placeholder-llm", [sys.executable, "${SPELLBENCH_LLM_HOSTED}"], ()),
+        ("flag-run-budget", [sys.executable, "neutral_bot.py", "--run-budget", "budget.db"], ()),
+        ("flag-run-budget-eq", [sys.executable, "neutral_bot.py", "--run-budget=budget.db"], ()),
+        ("flag-base-url", [sys.executable, "neutral_bot.py", "--base-url", "https://example.invalid"], ()),
+        ("flag-api-key-env", [sys.executable, "neutral_bot.py", "--api-key-env", "API_KEY"], ()),
+        ("flag-provider", [sys.executable, "neutral_bot.py", "--provider", "chatgpt-plan"], ()),
+        ("flag-credentials", [sys.executable, "neutral_bot.py", "--credentials", "creds.json"], ()),
+        ("flag-broker-stdio", [sys.executable, "neutral_bot.py", "--broker-stdio"], ()),
+    ],
+)
+def test_is_hosted_bot_detection_rules(case_id: str, command: list[str], tags: tuple[str, ...]) -> None:
+    spec = BotSpec(
+        name="candidate",
+        version="1.0.0",
+        type="subprocess",
+        command=tuple(command),
+        owner="spellbench",
+        training_style_tags=tags,
+    )
+    assert deal_swap._is_hosted_bot(spec), case_id
+    with pytest.raises(TournamentError, match="hosted-model"):
+        deal_swap._refuse_hosted_entrants([spec])
+
+
+@pytest.mark.parametrize(
+    ("case_id", "rel_script", "extra_args", "tags"),
+    [
+        ("tag-llm", "neutral_bot.py", [], ["my-llm"]),
+        ("path-spellbench-llm", "spellbench/llm/hosted.py", [], []),
+        ("tool-llm-prefix", "llm_wrapper.py", [], []),
+        ("flag-run-budget", "neutral_bot.py", ["--run-budget=budget.db"], []),
+        ("flag-base-url", "neutral_bot.py", ["--base-url", "https://example.invalid"], []),
+        ("flag-api-key-env", "neutral_bot.py", ["--api-key-env", "OPENAI_API_KEY"], []),
+        ("flag-provider", "neutral_bot.py", ["--provider", "chatgpt-plan"], []),
+        ("flag-credentials", "neutral_bot.py", ["--credentials", "creds.json"], []),
+        ("flag-broker-stdio", "neutral_bot.py", ["--broker-stdio"], []),
+    ],
+)
+def test_refuses_hosted_model_entrants_outright(
+    tmp_path: Path,
+    case_id: str,
+    rel_script: str,
+    extra_args: list[str],
+    tags: list[str],
+) -> None:
+    bot_script = tmp_path / rel_script
+    bot_script.parent.mkdir(parents=True, exist_ok=True)
     bot_script.write_text(
         "from spellbench.bot import serve\n"
-        "raise SystemExit(serve(lambda d: d.candidates[0].candidate_id, name='luna-like', version='1.0.0'))\n",
+        "raise SystemExit(serve(lambda d: d.candidates[0].candidate_id, name='neutral-entrant', version='1.0.0'))\n",
         encoding="utf-8",
     )
-
-    # 1. Refused by training_style_tags / llm_hosted_bot.py command without starting any process.
-    run_dir = tmp_path / "hosted-run"
-    hosted = subprocess_bot(
-        "luna-like",
-        [sys.executable, str(bot_script)],
-        training_style_tags=["hosted-llm"],
+    run_dir = tmp_path / f"run-{case_id}"
+    entrant = subprocess_bot(
+        "neutral-entrant",
+        [sys.executable, str(bot_script), *extra_args],
+        training_style_tags=tags,
     )
-    run(make_config(run_dir, [builtin("heuristic"), hosted], decks=("Echo", "Echo"), pairs=1, include_self_play=False))
-
-    out_dir = tmp_path / "hosted-out"
+    run(
+        make_config(
+            run_dir,
+            [builtin("heuristic"), entrant],
+            decks=("Echo", "Echo"),
+            pairs=1,
+            include_self_play=False,
+        )
+    )
+    out_dir = tmp_path / f"out-{case_id}"
     with pytest.raises(TournamentError, match="hosted-model"):
         deal_swap.run_deal_swap(run_dir, out_dir=out_dir)
     assert not out_dir.exists()
 
-    # 2. Refused even when only the command names llm_hosted_bot.py (no tag).
-    run_dir2 = tmp_path / "hosted-cmd-run"
-    hosted_cmd = subprocess_bot("luna-like", [sys.executable, str(bot_script)])
-    run(make_config(run_dir2, [builtin("heuristic"), hosted_cmd], decks=("Echo", "Echo"), pairs=1,
-                    include_self_play=False))
-    with pytest.raises(TournamentError, match="hosted-model"):
-        deal_swap.run_deal_swap(run_dir2, out_dir=tmp_path / "hosted-out-2")
+
+def test_evidence_reuse_and_recording_env_isolation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_dir = tmp_path / "run"
+    run(
+        make_config(
+            run_dir,
+            [builtin("heuristic"), builtin("first")],
+            decks=("Echo", "Echo"),
+            pairs=1,
+            include_self_play=False,
+        )
+    )
+    # 1. --evidence inside benchmarks/ is refused.
+    with pytest.raises(TournamentError, match="benchmarks/"):
+        deal_swap.run_deal_swap(
+            run_dir,
+            out_dir=tmp_path / "out-bad-ev",
+            evidence=tmp_path / "Benchmarks" / "ev.jsonl",
+        )
+
+    # 2. Planning strips SPELLBENCH_ENGINE_RECORDING(_SHA256) so operator recording is never touched.
+    bogus_recording_env = {
+        engine_records.CONFIG_ENV: str(tmp_path / "nonexistent-recording.json"),
+        engine_records.HASH_ENV: "0" * 64,
+    }
+    evidence_file = tmp_path / "deal-swap-evidence.jsonl"
+    result1 = deal_swap.run_deal_swap(
+        run_dir,
+        out_dir=tmp_path / "out-1",
+        evidence=evidence_file,
+        environ=bogus_recording_env,
+    )
+    assert result1.failed_replays == 0
+    assert evidence_file.is_file() and evidence_file.stat().st_size > 0
+
+    # 3. Second run with the same --evidence reuses qualification without running timed probe games.
+    timed_calls = 0
+    real_play_games = runner.play_games
+
+    def spy_play_games(*args, **kwargs):
+        nonlocal timed_calls
+        if kwargs.get("timed"):
+            timed_calls += 1
+        return real_play_games(*args, **kwargs)
+
+    monkeypatch.setattr(runner, "play_games", spy_play_games)
+    result2 = deal_swap.run_deal_swap(
+        run_dir,
+        out_dir=tmp_path / "out-2",
+        evidence=evidence_file,
+        environ=bogus_recording_env,
+    )
+    assert result2.failed_replays == 0
+    assert timed_calls == 0
 
 
 def test_launch_guard_disk_reserve_and_file_pin_verification(
@@ -574,23 +687,34 @@ def test_failed_replay_end_to_end_and_interrupted_replay_cleanup(
     assert replays[1]["comparison"]["category"] == "failed_replay"
     assert "simulated worker crash" in replays[1]["comparison"]["replay_error"]
 
-    # 2. KeyboardInterrupt during play leaves NO partial output (both absent and pre-existing empty --out).
+    # 2. KeyboardInterrupt during play leaves NO partial output, including newly created parent directories.
     def interrupt_replay(config, setup, contexts, **kwargs):
         if kwargs.get("timed"):
             return real_play_games(config, setup, contexts, **kwargs)
         return ExecutionResult(outcomes=(), stopped="aborted", error=KeyboardInterrupt(), warnings=())
 
     monkeypatch.setattr(runner, "play_games", interrupt_replay)
-    new_out = tmp_path / "interrupted-new"
+    nested_root = tmp_path / "nested-parent"
+    new_out = nested_root / "child" / "interrupted-new"
     with pytest.raises(KeyboardInterrupt):
         deal_swap.run_deal_swap(run_dir, out_dir=new_out)
     assert not new_out.exists()
+    assert not nested_root.exists()
 
     empty_out = tmp_path / "interrupted-existing-empty"
     empty_out.mkdir()
     with pytest.raises(KeyboardInterrupt):
         deal_swap.run_deal_swap(run_dir, out_dir=empty_out)
     assert empty_out.is_dir() and list(empty_out.iterdir()) == []
+
+    # 3. Failed removal of .deal-swap-plan-* is reported (StoreError + cleanup note), never silently ignored.
+    def fail_remove(path: Path, errors: list[str]) -> None:
+        errors.append(f"{path}: simulated permission denied")
+
+    monkeypatch.setattr(deal_swap, "_remove_tree", fail_remove)
+    with pytest.raises(store.StoreError, match="failed to remove temporary planning directory") as caught:
+        deal_swap.run_deal_swap(run_dir, out_dir=tmp_path / "cleanup-fail-out")
+    assert any("deal-swap cleanup failed" in note for note in getattr(caught.value, "__notes__", ()))
 
 
 def test_refuses_out_inside_benchmarks_case_insensitively_or_overlapping_run_or_nonempty(tmp_path: Path) -> None:
@@ -909,6 +1033,7 @@ def test_cli_deal_swap_usage_errors(tmp_path: Path, capsys: pytest.CaptureFixtur
         ["deal-swap", run_dir, "--out", out_dir, "--workers", "0"],
         ["deal-swap", run_dir, "--out", out_dir, "--workers", "abc"],
         ["deal-swap", run_dir, "--out", out_dir, "--placement"],
+        ["deal-swap", run_dir, "--out", out_dir, "--evidence"],
         ["deal-swap", run_dir, "--out", out_dir, "--unknown"],
     ):
         assert cli.main(argv) == 2, argv
