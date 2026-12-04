@@ -297,16 +297,18 @@ def test_supervisor_refusal_preserves_trace_even_with_ready_ack(recording, has_a
 
 
 @pytest.mark.parametrize("remaining", ["engine-db", "seat-A-db", "seat-B-db", "no-container-cleanup", "live-container", "wrong-container", "absent-container"])
-def test_seal_rejects_remaining_database_or_unconfirmed_container(recording, remaining, monkeypatch):
+def test_seal_rejects_remaining_database_or_unconfirmed_container(recording, remaining, tmp_path):
     record, terminal, _ = recording
-    monkeypatch.setattr(engine_records.tempfile, "tempdir", str(record.directory.parent))
+    work_parent = tmp_path / "agent-scratch"
+    seat = None
     if remaining == "engine-db":
         target = record.directory / "engine-work" / "private" / "db"
     elif remaining.endswith("-db"):
         seat = remaining.split("-")[1]
-        target = record.agent_work(seat) / "private" / "db"
+        target = record.agent_work(seat, work_parent) / "private" / "db"
     else:
-        target = record.agent_work("A")
+        seat = "A"
+        target = record.agent_work(seat, work_parent)
     target.mkdir(parents=True, exist_ok=True)
     if remaining.endswith("db"):
         (target / "cards.h2.mv.db").write_bytes(b"working database")
@@ -323,6 +325,36 @@ def test_seal_rejects_remaining_database_or_unconfirmed_container(recording, rem
         record.seal(terminal)
     assert record.path.exists()
     assert not (record.directory / "READY.json").exists()
+    if seat is not None:
+        assert not target.exists()
+        assert not any(work_parent.iterdir())
+        assert any((record.directory / f"agent-work-{seat}").iterdir())
+
+
+def test_unsealed_close_removes_empty_work_and_preserves_remnants(recording, tmp_path):
+    record, _, _ = recording
+    parent = tmp_path / "agent-scratch"
+    empty = record.agent_work("p0", parent)
+    nonempty = record.agent_work("p1", parent)
+    (nonempty / "failure.log").write_bytes(b"seat failure")
+    record.close()
+    record.close()
+    assert not empty.exists() and not nonempty.exists()
+    assert not (record.directory / "agent-work-p0").exists()
+    assert (record.directory / "agent-work-p1" / "failure.log").read_bytes() == b"seat failure"
+    assert not (record.directory / "READY.json").exists()
+
+
+def test_recorded_seat_work_rejects_record_root_and_linked_parents(recording, tmp_path, monkeypatch):
+    record, _, data = recording
+    with pytest.raises(ValueError, match="outside the operator recording root"):
+        record.agent_work("p0", Path(data["root"]) / "inside")
+
+    linked = tmp_path / "linked"
+    is_junction = Path.is_junction
+    monkeypatch.setattr(Path, "is_junction", lambda path: path == linked or is_junction(path))
+    with pytest.raises(ValueError, match="redirects through a link"):
+        record.agent_work("p0", linked / "agent-scratch")
 
 
 def test_recorded_game_launches_each_seat_with_an_opaque_work_path(tmp_path, monkeypatch):
@@ -357,6 +389,7 @@ def test_recorded_game_launches_each_seat_with_an_opaque_work_path(tmp_path, mon
         captured = json.loads((transcript / f"agent-work-{seat}" / "launched.json").read_text())
         argv = captured["argv"]
         private_work = Path(argv[argv.index("--work") + 1])
+        assert private_work.parent == (tmp_path / "unrecorded").resolve()
         assert not private_work.is_relative_to(Path(data["root"]))
         assert context.game_id not in str(private_work) and f"game-{context.game_index}-" not in str(private_work)
         assert private_work.name.startswith("spellbench-agent-")

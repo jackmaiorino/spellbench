@@ -408,9 +408,10 @@ public final class Front {
     Map<String, Object> choose(Map<String, Object> req, String requestId) {
         long t0 = System.nanoTime();
         Map<String, Object> d = withoutExtensions(Json.obj(req, "decision"));
-        VisibleNames.observe(Json.obj(d, "observation"), cardOrigins);
+        Map<String, Object> observation = Json.obj(d, "observation");
+        VisibleNames.observe(observation, cardOrigins);
         if (deckEvidence != null) {
-            deckEvidence.observe(Json.obj(d, "observation"));
+            deckEvidence.observe(observation, cardOrigins);
         }
         Map<String, Object> clockIn = Json.obj(req, "clock");
         long limit = Math.min(clockIn == null ? 60_000 : Json.num(clockIn, "max_decision_ms", 60_000),

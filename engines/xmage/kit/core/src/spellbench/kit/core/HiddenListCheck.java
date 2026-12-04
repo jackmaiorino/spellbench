@@ -112,11 +112,14 @@ public final class HiddenListCheck {
         pinsNarrowThePool();
         noDeckFits();
         remembersSimultaneousMultiplicity();
+        renamedCardThroughFront();
+        openingCountsPhysicalCardsByOwner();
         matchesFaces();
         withoutPoolUnchanged();
         visibleIgnoresPool();
         frontAddsPoolOnlyWhenHidden();
         poolIsPartOfTheIdentity();
+        malformedPoolShapes();
     }
 
     static void drawsFittingDecks() {
@@ -221,6 +224,81 @@ public final class HiddenListCheck {
 
     private static Map<String, Object> handPin(String name, String id) {
         return Json.map("owner_seat", "p1", "zone", "hand", "card_name", name, "object_id", id, "how", "revealed");
+    }
+
+    private static void permanent(Map<String, Object> obs, String controller, String owner, String id,
+                                  String name, boolean token, boolean copy) {
+        for (Object player : Json.arr(obs, "players")) {
+            Map<String, Object> p = Json.obj(player);
+            if (controller.equals(Json.str(p, "seat"))) {
+                Json.arr(p, "battlefield").add(Json.map("object_id", id, "zone", "battlefield",
+                        "controller_seat", controller, "owner_seat", owner, "card_name", name,
+                        "full_name", null, "face_down", name == null, "token", token, "copy", copy));
+            }
+        }
+    }
+
+    private static void openingCountsPhysicalCardsByOwner() {
+        List<Object> pool = Arrays.<Object>asList(
+                SliceCore.deck("39", "Island", 39L), SliceCore.deck("40", "Island", 40L),
+                SliceCore.deck("41", "Island", 41L), SliceCore.deck("42", "Island", 42L),
+                SliceCore.deck("43", "Island", 43L));
+        Map<String, Object> obs = opening(7, 31, new ArrayList<>());
+        permanent(obs, "p0", "p1", "stolen", "Island", false, false);
+        permanent(obs, "p1", "p1", "hidden", null, false, false);
+        permanent(obs, "p1", "p0", "their-stolen", "Forest", false, false);
+        permanent(obs, "p1", "p1", "token", "Goblin", true, false);
+        permanent(obs, "p1", "p1", "copy", "Goblin", false, true);
+        Sampler.SeatSample p1 = Sampler.sample(hiddenStart(pool), obs, rng(1)).seats.get("p1");
+        check("hidden.pool.size_uses_ownership_and_physical_cards", "40".equals(p1.sampledList)
+                && p1.listCandidates == 1 && p1.deficit == 0 && p1.surplus == 0
+                && "Island".equals(p1.faceDown.get("hidden")), p1.json());
+    }
+
+    private static void renamedCardThroughFront() throws Exception {
+        Map<String, Object> hawk = SliceCore.deck("hawk", "Healer's Hawk", 1L, "Plains", 19L);
+        Map<String, Object> witness = SliceCore.deck("witness", "Island", 19L, "Witness Protection", 1L);
+        File root = new File(".");
+        File poolFile = File.createTempFile("rename-pool", ".json", root);
+        try {
+            Files.write(poolFile.toPath(), Json.canonicalBytes(Json.map("schema", "spellbench-kit-deck-pool/v1",
+                    "decks", Arrays.asList(hawk, witness))));
+            FrontCheck.Agent agent = new FrontCheck.Agent(root, "hidden-rename", Json.map(),
+                    "deck-pool", poolFile.getAbsolutePath());
+            try {
+                Map<String, Object> before = opening(7, 12, new ArrayList<>());
+                permanent(before, "p1", "p1", "hawk", "Healer's Hawk", false, false);
+                Map<String, Object> local = FrontCheck.priority(0, new ArrayList<>());
+                local.put("observation", before);
+                local.put("candidates", Arrays.asList(FrontCheck.cand(0, Json.map("kind", "pass"))));
+                Map<String, Object> answer = agent.choose(local, 60_000, 60_000);
+                boolean ok = "single".equals(answer.get("path")) && Long.valueOf(0).equals(answer.get("candidate"))
+                        && agent.decides("priority") == 0;
+
+                Map<String, Object> renamed = opening(7, 12, new ArrayList<>());
+                permanent(renamed, "p1", "p1", "hawk", "Legitimate Businessperson", false, false);
+                permanent(renamed, "p1", "p0", "aura", "Witness Protection", false, false);
+                Map<String, Object> after = opening(7, 13, new ArrayList<>());
+                long step = 1;
+                for (Map<String, Object> obs : Arrays.asList(renamed, after)) {
+                    Map<String, Object> searched = FrontCheck.priority(step++, new ArrayList<>());
+                    searched.put("observation", obs);
+                    agent.choose(searched, 60_000, 60_000);
+                }
+                List<Object> candidates = new ArrayList<>();
+                for (Map<String, Object> request : agent.requests()) {
+                    if ("decide".equals(request.get("op"))) {
+                        candidates.add(request.get(Sampler.DECK_CANDIDATES_KEY));
+                    }
+                }
+                check("hidden.front.retains_local_original_through_rename_and_exit",
+                        ok && candidates.equals(Arrays.asList(Arrays.asList(0L), Arrays.asList(0L))), candidates);
+            } finally {
+                agent.close();
+            }
+        } finally {
+            Files.deleteIfExists(poolFile.toPath());
+        }
     }
 
     private static void remembersSimultaneousMultiplicity() {
@@ -336,6 +414,30 @@ public final class HiddenListCheck {
                 refused = e.getMessage().contains("malformed row");
             }
             check("entries.pool_refuses_count_" + count, refused, null);
+        }
+    }
+
+    private static void malformedPoolShapes() throws Exception {
+        File file = File.createTempFile("bad-pool", ".json");
+        try {
+            String row = "{\"name\":\"Island\",\"count\":40}";
+            for (String decks : Arrays.asList("{}", "[null]", "[1]", "[{\"name\":\"\",\"decklist\":[" + row + "]}]",
+                    "[{\"name\":17,\"decklist\":[" + row + "]}]", "[{\"name\":\"valid\",\"decklist\":{}}]",
+                    "[{\"name\":\"valid\",\"decklist\":[null]}]", "[{\"name\":\"valid\",\"decklist\":[\"Island\"]}]",
+                    "[{\"name\":\"valid\",\"decklist\":[{\"name\":\"\",\"count\":40}]}]",
+                    "[{\"name\":\"valid\",\"decklist\":[{\"name\":false,\"count\":40}]}]")) {
+                String doc = "{\"schema\":\"spellbench-kit-deck-pool/v1\",\"decks\":" + decks + "}";
+                Files.write(file.toPath(), doc.getBytes(StandardCharsets.UTF_8));
+                boolean refused = false;
+                try {
+                    Entries.loadDeckPool(file.getPath());
+                } catch (IllegalArgumentException expected) {
+                    refused = true;
+                }
+                check("entries.pool_refuses_malformed_container_or_name", refused, decks);
+            }
+        } finally {
+            Files.deleteIfExists(file.toPath());
         }
     }
 

@@ -183,6 +183,8 @@ public final class Entries {
                     java.nio.charset.StandardCharsets.UTF_8));
         } catch (java.io.IOException e) {
             throw new IllegalArgumentException("--deck-pool: cannot read " + path + ": " + e);
+        } catch (Json.Malformed e) {
+            throw new IllegalArgumentException("--deck-pool: invalid JSON in " + path, e);
         }
         if (!"spellbench-kit-deck-pool/v1".equals(Json.str(doc, "schema")) || !(doc.get("decks") instanceof List)
                 || Json.arr(doc, "decks").isEmpty()) {
@@ -190,25 +192,37 @@ public final class Entries {
         }
         List<Object> out = new ArrayList<>();
         for (Object d : Json.arr(doc, "decks")) {
+            if (!(d instanceof Map)) {
+                throw new IllegalArgumentException("--deck-pool: each deck must be an object");
+            }
             Map<String, Object> deck = Json.obj(d);
+            Object name = deck.get("name");
+            if (!validName(name) || !(deck.get("decklist") instanceof List) || Json.arr(deck, "decklist").isEmpty()) {
+                throw new IllegalArgumentException("--deck-pool: a deck needs a name and a nonempty decklist");
+            }
             List<Object> rows = new ArrayList<>();
             long size = 0;
             for (Object r : Json.arr(deck, "decklist")) {
+                if (!(r instanceof Map)) {
+                    throw new IllegalArgumentException("--deck-pool: deck " + name + " has a malformed row");
+                }
                 Map<String, Object> row = Json.obj(r);
+                Object cardName = row.get("name");
                 Object count = row.get("count");
-                if (Json.str(row, "name") == null || !(count instanceof Long)
+                if (!validName(cardName) || !(count instanceof Long)
                         || (long) count < 1 || (long) count > Integer.MAX_VALUE - size) {
-                    throw new IllegalArgumentException("--deck-pool: deck " + Json.str(deck, "name") + " has a malformed row");
+                    throw new IllegalArgumentException("--deck-pool: deck " + name + " has a malformed row");
                 }
                 size += (long) count;
-                rows.add(Json.map("name", Json.str(row, "name"), "count", count));
+                rows.add(Json.map("name", cardName, "count", count));
             }
-            if (Json.str(deck, "name") == null || rows.isEmpty()) {
-                throw new IllegalArgumentException("--deck-pool: a deck needs a name and a nonempty decklist");
-            }
-            out.add(Json.map("name", Json.str(deck, "name"), "decklist", rows));
+            out.add(Json.map("name", name, "decklist", rows));
         }
         return out;
+    }
+
+    private static boolean validName(Object name) {
+        return name instanceof String && !((String) name).trim().isEmpty();
     }
 
     static String sha256(byte[] data) {

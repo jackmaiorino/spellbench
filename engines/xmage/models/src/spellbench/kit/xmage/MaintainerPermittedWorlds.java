@@ -87,8 +87,19 @@ public final class MaintainerPermittedWorlds implements AutoCloseable {
             List<Object> candidates = null;
             if (deckEvidence != null) {
                 deckEvidence.observe(obs);
-                Map<String,Object> current = record == null ? null : Json.obj(record, "decision");
-                if (current != null) deckEvidence.observe(Json.obj(current, "observation"));
+                if (record != null) {
+                    String viewer = Json.str(obs, "viewer");
+                    Map<String,Object> replay = Json.obj(record, "replay");
+                    if (replay != null) {
+                        for (Object entry : Json.arr(replay, "earlier")) {
+                            observeDecision(Json.obj(Json.obj(entry), "decision"), viewer);
+                        }
+                    }
+                    Map<String,Object> current = Json.obj(record, "decision");
+                    if (current != null) {
+                        observeDecision(current, viewer);
+                    }
+                }
                 candidates = deckEvidence.candidates();
             }
             spec.sample=Sampler.sample(start,sampling,random.stream("sampler"),candidates);
@@ -100,6 +111,15 @@ public final class MaintainerPermittedWorlds implements AutoCloseable {
             register(world,initial,new VisibleProjection(world,RoundTrip.flagsFrom(copy),initial));
             return world;
         } catch (Throwable failure) { throw failed(failure); }
+    }
+
+    private void observeDecision(Map<String,Object> decision, String viewer) {
+        Map<String,Object> observation = Json.obj(Json.copy(decision.get("observation")));
+        if (!viewer.equals(Json.str(observation, "viewer"))) {
+            throw new IllegalArgumentException("deck evidence belongs to another viewer");
+        }
+        WorldBuilder.restoreVisibleNames(observation, Json.obj(decision, "x_history"));
+        deckEvidence.observe(observation);
     }
 
     // The package-private path supports metadata checks. Live callers must reconstruct above.

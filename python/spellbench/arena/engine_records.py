@@ -114,9 +114,13 @@ class EngineRecord:
         self.bytes = 0
         self.truncated_at = None  # set once, only under on_cap "truncate" (a human session): the record stops here
 
-    def agent_work(self, seat: str) -> Path:
-        """Allocate a seat path whose name and parent carry no schedule or transcript identifiers."""
-        directory = Path(tempfile.mkdtemp(prefix="spellbench-agent-"))
+    def agent_work(self, seat: str, parent: str | Path | None = None) -> Path:
+        """Keep the seat on its configured work volume with an opaque per-game directory."""
+        parent = plain_path(Path(parent if parent is not None else tempfile.gettempdir()).absolute()).resolve()
+        if parent.is_relative_to(self.directory.parent.resolve()):
+            raise ValueError("agent work parent must be outside the operator recording root")
+        parent.mkdir(parents=True, exist_ok=True)
+        directory = Path(tempfile.mkdtemp(prefix="spellbench-agent-", dir=parent)).resolve()
         self.agent_directories[seat] = directory
         return directory
 
@@ -142,15 +146,22 @@ class EngineRecord:
             self.stream.flush()
             os.fsync(self.stream.fileno())
             self.stream.close()
+        # Called after the drivers close, including on abort. Preserve nonempty remnants for the operator.
+        for seat, agent_work in list(self.agent_directories.items()):
+            if agent_work.exists():
+                plain_path(agent_work)
+                if any(agent_work.iterdir()):
+                    shutil.move(agent_work, self.directory / f"agent-work-{seat}")
+                else:
+                    agent_work.rmdir()
+            del self.agent_directories[seat]
 
     def seal(self, row):
         self.close()
         engine_work = self.directory / "engine-work"
         if engine_work.exists() and any(engine_work.iterdir()):
             raise ValueError("private engine working database remains after cleanup")
-        for agent_work in self.agent_directories.values():
-            if not agent_work.exists():
-                continue
+        for agent_work in self.directory.glob("agent-work-*"):
             for path in agent_work.iterdir():
                 if path.is_dir():
                     raise ValueError("private model working database remains after cleanup")
@@ -162,10 +173,6 @@ class EngineRecord:
                     if (not isinstance(container, str) or not container or path.name != container + ".owned.json"
                             or cleaned.get("confirmed_absent") is not True or cleaned.get("container") != container):
                         raise ValueError("model container lacks confirmed cleanup before collection")
-        # The drivers have closed. Preserve their receipts alongside the transcript for the operator.
-        for seat, agent_work in self.agent_directories.items():
-            if agent_work.exists():
-                shutil.move(agent_work, self.directory / f"agent-work-{seat}")
         receipt = {"schema": "spellbench-engine-record-ready/v1", "game_index": row.game_index,
                    "game_id": row.game_id, "row_sha256": hashlib.sha256(wire.canonical_json_dumps(row.to_json())).hexdigest(),
                    "transcript_sha256": sha(self.path), "transcript_bytes": self.path.stat().st_size,

@@ -207,10 +207,15 @@ public final class Sampler {
         }
 
         public void observe(Map<String, Object> observation) {
-            observe(observation, publicRecords(observation));
+            observe(observation, Collections.emptyMap());
         }
 
-        private void observe(Map<String, Object> observation, List<Map<String, Object>> visible) {
+        public void observe(Map<String, Object> observation, Map<String, String> cardOrigins) {
+            observe(observation, publicRecords(observation), cardOrigins);
+        }
+
+        private void observe(Map<String, Object> observation, List<Map<String, Object>> visible,
+                             Map<String, String> cardOrigins) {
             String seat = other(Json.str(observation, "viewer"));
             List<Map<String, Object>> named = new ArrayList<>();
             int publicSize = 0;
@@ -218,8 +223,16 @@ public final class Sampler {
             for (Map<String, Object> rec : visible) {
                 if (ownedCard(rec, seat) && freshObject(rec, objects)) {
                     publicSize++;
-                    if (Json.str(rec, "card_name") != null) {
-                        named.add(rec);
+                    String name = Json.str(rec, "card_name");
+                    if (name != null) {
+                        String origin = cardOrigins.get(Json.str(rec, "object_id"));
+                        if (origin != null && !origin.equals(name)) {
+                            Map<String, Object> original = new LinkedHashMap<>(rec);
+                            original.put("card_name", origin);
+                            named.add(original);
+                        } else {
+                            named.add(rec);
+                        }
                     }
                 }
             }
@@ -329,7 +342,7 @@ public final class Sampler {
         List<Object> poolDecks = deckPool(gameStart);
         if (!poolDecks.isEmpty() && candidates == null) {
             Evidence evidence = new Evidence(poolDecks);
-            evidence.observe(observation, visible);
+            evidence.observe(observation, visible, Collections.emptyMap());
             candidates = evidence.candidates();
         }
         if (!poolDecks.isEmpty() && !candidates.isEmpty()) {
