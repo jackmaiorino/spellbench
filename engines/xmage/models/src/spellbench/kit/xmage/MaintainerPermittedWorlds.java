@@ -41,6 +41,8 @@ public final class MaintainerPermittedWorlds implements AutoCloseable {
     private final Class<?> playerClass,sessionClass,admissionClass;
     private final Method sessionOf,bind,close,remaining;
     private final IdentityHashMap<Game,Entry> entries=new IdentityHashMap<>();
+    private Map<String,Object> evidenceStart;
+    private Sampler.Evidence deckEvidence;
     private boolean closed;
 
     public MaintainerPermittedWorlds(Object session) {
@@ -78,7 +80,18 @@ public final class MaintainerPermittedWorlds implements AutoCloseable {
             Map<String,Object> sampling=record==null?obs:MaintainerReplayKnowledge.samplingObservation(copy,record);
             List<String> repairs=WorldBuilder.restoreVisibleNames(obs,spec.history);
             if(sampling!=obs)WorldBuilder.restoreVisibleNames(sampling,spec.history);
-            spec.sample=Sampler.sample(start,sampling,random.stream("sampler"));
+            if (!start.equals(evidenceStart)) {
+                evidenceStart = start;
+                deckEvidence = Sampler.Evidence.forGame(start);
+            }
+            List<Object> candidates = null;
+            if (deckEvidence != null) {
+                deckEvidence.observe(obs);
+                Map<String,Object> current = record == null ? null : Json.obj(record, "decision");
+                if (current != null) deckEvidence.observe(Json.obj(current, "observation"));
+                candidates = deckEvidence.candidates();
+            }
+            spec.sample=Sampler.sample(start,sampling,random.stream("sampler"),candidates);
             if(record!=null)for(String flag:spec.sample.flags)if(flag.startsWith("approximate:public_exceeds_list:"+Json.str(obs,"viewer"))
                     || flag.startsWith("approximate:known_library_exceeds_count"))throw new IllegalArgumentException("conditioned library facts conflict with the permitted pool: "+flag);
             World world=MaintainerPlayerBootstrap.build(spec);

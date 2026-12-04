@@ -112,8 +112,12 @@ public final class Entries {
      * The entry's configuration with the command-line overrides applied: {@code worlds}, {@code skill} and the budgets
      * {@code nodes}, {@code options}, {@code operations}, {@code iterations}, {@code rollout}.
      */
-    @SuppressWarnings("unchecked")
     public static Map<String, Object> configure(String entry, Map<String, String> opts) {
+        return configure(entry, opts, opts.containsKey("deck-pool") ? loadDeckPool(opts.get("deck-pool")) : null);
+    }
+
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> configure(String entry, Map<String, String> opts, List<Object> pool) {
         Map<String, Object> c = frozen(entry);
         List<String> overridden = new ArrayList<>();
         if (opts.containsKey("worlds") && Long.parseLong(opts.get("worlds")) != Json.num(c, "worlds", 1)) {
@@ -154,11 +158,10 @@ public final class Entries {
             c.put("search_flagged", true); // measurement mode (E4): flagged worlds are searched up to the horizon
             overridden.add("search_flagged");
         }
-        if (opts.containsKey("deck-pool")) {
+        if (pool != null) {
             // the hidden-list prior (spec 12.2): not an override of a frozen value, but part of the identity
-            List<Object> pool = loadDeckPool(opts.get("deck-pool"));
-            c.put("hidden_list", Json.map("prior", "uniform over the deck-pool decks that hold every card seen of the "
-                    + "other seat; used only when its list is hidden", "deck_pool_sha256", sha256(Json.canonicalBytes(pool)),
+            c.put("hidden_list", Json.map("prior", "uniform over decks of the observed size that fit the other seat's "
+                    + "observed card counts across decisions; used only when hidden", "deck_pool_sha256", sha256(Json.canonicalBytes(pool)),
                     "decks", (long) pool.size()));
         }
         if (!overridden.isEmpty()) {
@@ -189,12 +192,16 @@ public final class Entries {
         for (Object d : Json.arr(doc, "decks")) {
             Map<String, Object> deck = Json.obj(d);
             List<Object> rows = new ArrayList<>();
+            long size = 0;
             for (Object r : Json.arr(deck, "decklist")) {
                 Map<String, Object> row = Json.obj(r);
-                if (Json.str(row, "name") == null || Json.num(row, "count", 0) < 1) {
+                Object count = row.get("count");
+                if (Json.str(row, "name") == null || !(count instanceof Long)
+                        || (long) count < 1 || (long) count > Integer.MAX_VALUE - size) {
                     throw new IllegalArgumentException("--deck-pool: deck " + Json.str(deck, "name") + " has a malformed row");
                 }
-                rows.add(Json.map("name", Json.str(row, "name"), "count", Json.num(row, "count", 0)));
+                size += (long) count;
+                rows.add(Json.map("name", Json.str(row, "name"), "count", count));
             }
             if (Json.str(deck, "name") == null || rows.isEmpty()) {
                 throw new IllegalArgumentException("--deck-pool: a deck needs a name and a nonempty decklist");

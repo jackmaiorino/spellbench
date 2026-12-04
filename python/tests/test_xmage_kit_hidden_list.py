@@ -23,6 +23,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "python/tools"))
 
 import xmage_kit_deck_pool  # noqa: E402
+from test_host_game import counterfactual_inputs  # noqa: E402
 
 pytestmark = pytest.mark.skipif(shutil.which("javac") is None or shutil.which("java") is None,
                                 reason="needs a local JDK")
@@ -39,14 +40,25 @@ def kit_core(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 def _java(kit_core: Path, *args: str) -> str:
     return subprocess.run(["java", "-cp", str(kit_core), *args], check=True, capture_output=True, text=True,
-                          encoding="utf-8").stdout
+                          encoding="utf-8", cwd=kit_core).stdout
 
 
-@pytest.mark.parametrize("check", ["HiddenListCheck", "SliceCore"])
-def test_kit_core_checks_pass(kit_core: Path, check: str) -> None:
-    lines = [json.loads(line) for line in _java(kit_core, f"spellbench.kit.core.{check}").splitlines()]
+def _assert_checks(kit_core: Path, check: str, *args: str) -> None:
+    lines = [json.loads(line) for line in _java(kit_core, f"spellbench.kit.core.{check}", *args).splitlines()]
     failed = [line for line in lines if line.get("pass") is False]
-    assert not failed and lines[-1]["verdict"] == "PASS"
+    assert not failed, failed
+    assert lines[-1]["verdict"] == "PASS"
+
+
+@pytest.mark.parametrize("check", ["HiddenListCheck", "SliceCore", "FrontCheck"])
+def test_kit_core_checks_pass(kit_core: Path, check: str) -> None:
+    _assert_checks(kit_core, check)
+
+
+def test_hidden_sampler_gets_counterfactual_host_payloads(kit_core: Path, tmp_path: Path) -> None:
+    fixture = tmp_path / "pairings.json"
+    fixture.write_text(json.dumps(counterfactual_inputs(tmp_path)), encoding="utf-8")
+    _assert_checks(kit_core, "HiddenListCheck", "counterfactual", str(fixture))
 
 
 def test_entry_identities_without_a_pool_are_unchanged(kit_core: Path) -> None:
@@ -66,6 +78,7 @@ def test_the_fdn_pool_file_loads_into_the_kit(kit_core: Path, tmp_path: Path) ->
     assert all(deck["deck_id"].startswith("sha256:") and deck["decklist"] for deck in pool["decks"])
     name, version = _java(kit_core, "spellbench.kit.core.Entries", "mad7-s7", "--deck-pool", str(out)).split()
     assert name == "xmage-mad7-fair-s7" and version != "0.3.0+5ec0ec9dcef4"
+    _assert_checks(kit_core, "HiddenListCheck", "opening", str(out))
 
 
 def test_the_pool_tool_refuses_a_deck_outside_the_catalog_or_format() -> None:

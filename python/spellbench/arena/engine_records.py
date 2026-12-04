@@ -4,7 +4,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import sys
+import tempfile
 import time
 import uuid
 import re
@@ -108,8 +110,15 @@ class EngineRecord:
         self.directory.mkdir()
         self.path = self.directory / "engine.jsonl"
         self.stream = self.path.open("xb")
+        self.agent_directories: dict[str, Path] = {}
         self.bytes = 0
         self.truncated_at = None  # set once, only under on_cap "truncate" (a human session): the record stops here
+
+    def agent_work(self, seat: str) -> Path:
+        """Allocate a seat path whose name and parent carry no schedule or transcript identifiers."""
+        directory = Path(tempfile.mkdtemp(prefix="spellbench-agent-"))
+        self.agent_directories[seat] = directory
+        return directory
 
     def write(self, direction, payload):
         if self.truncated_at is not None:
@@ -139,7 +148,9 @@ class EngineRecord:
         engine_work = self.directory / "engine-work"
         if engine_work.exists() and any(engine_work.iterdir()):
             raise ValueError("private engine working database remains after cleanup")
-        for agent_work in self.directory.glob("agent-work-*"):
+        for agent_work in self.agent_directories.values():
+            if not agent_work.exists():
+                continue
             for path in agent_work.iterdir():
                 if path.is_dir():
                     raise ValueError("private model working database remains after cleanup")
@@ -151,6 +162,10 @@ class EngineRecord:
                     if (not isinstance(container, str) or not container or path.name != container + ".owned.json"
                             or cleaned.get("confirmed_absent") is not True or cleaned.get("container") != container):
                         raise ValueError("model container lacks confirmed cleanup before collection")
+        # The drivers have closed. Preserve their receipts alongside the transcript for the operator.
+        for seat, agent_work in self.agent_directories.items():
+            if agent_work.exists():
+                shutil.move(agent_work, self.directory / f"agent-work-{seat}")
         receipt = {"schema": "spellbench-engine-record-ready/v1", "game_index": row.game_index,
                    "game_id": row.game_id, "row_sha256": hashlib.sha256(wire.canonical_json_dumps(row.to_json())).hexdigest(),
                    "transcript_sha256": sha(self.path), "transcript_bytes": self.path.stat().st_size,

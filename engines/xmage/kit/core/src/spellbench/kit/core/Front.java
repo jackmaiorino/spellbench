@@ -101,13 +101,20 @@ public final class Front {
     final Map<String, String> cardOrigins = new LinkedHashMap<>();
     /** The benchmark's public deck pool ({@code --deck-pool}), the prior for a hidden opponent list; null without one. */
     final List<Object> deckPool;
+    Sampler.Evidence deckEvidence;
     /** Fixture hook: the next priority decision at this seat step executes this semantic instead of searching. */
     Map<String, Object> forced;
     long forcedAt = -1;
 
     public Front(Map<String, String> opts, List<String> runnerCmd) throws IOException {
+        this(opts, runnerCmd, Entries::loadDeckPool);
+    }
+
+    Front(Map<String, String> opts, List<String> runnerCmd,
+          java.util.function.Function<String, List<Object>> loadPool) throws IOException {
         entry = opts.getOrDefault("entry", "h1");
-        config = Entries.configure(entry, opts);
+        deckPool = opts.containsKey("deck-pool") ? loadPool.apply(opts.get("deck-pool")) : null;
+        config = Entries.configure(entry, opts, deckPool);
         worlds = (int) Json.num(config, "worlds", 1);
         skill = (int) Json.num(config, "skill", 6);
         botKind = Json.str(config, "bot");
@@ -115,7 +122,6 @@ public final class Front {
             // the identity is always the configuration's (second review, item 4): no override can advertise it
             throw new IllegalArgumentException("--name and --version are not accepted: the identity follows the configuration");
         }
-        deckPool = opts.containsKey("deck-pool") ? Entries.loadDeckPool(opts.get("deck-pool")) : null;
         botName = Json.str(config, "name");
         botVersion = Entries.version(config);
         Map<String, Object> clockPolicy = Json.obj(config, "clock");
@@ -254,6 +260,7 @@ public final class Front {
         gameKey = Seeds.gameKey(agentSeed);
         Map<String, Object> game = Json.map("op", "game", "game_start", runnerGameStart(req, deckPool),
                 "id_seed", Seeds.hex(Seeds.hmac(gameKey, "ids")));
+        deckEvidence = Sampler.Evidence.forGame(Json.obj(game, "game_start"));
         runner.setGame(game);
         // boot the runner now (inside game_start_ms), so the first decision does not pay for it
         try {
@@ -343,6 +350,7 @@ public final class Front {
         openDialog = null;
         dialogPlan = null;
         gameStart = null;
+        deckEvidence = null;
         gameId = null;
         runner.close();
         if (logDir != null && log != null) {
@@ -401,6 +409,9 @@ public final class Front {
         long t0 = System.nanoTime();
         Map<String, Object> d = withoutExtensions(Json.obj(req, "decision"));
         VisibleNames.observe(Json.obj(d, "observation"), cardOrigins);
+        if (deckEvidence != null) {
+            deckEvidence.observe(Json.obj(d, "observation"));
+        }
         Map<String, Object> clockIn = Json.obj(req, "clock");
         long limit = Math.min(clockIn == null ? 60_000 : Json.num(clockIn, "max_decision_ms", 60_000),
                 clockIn == null ? 60_000 : Json.num(clockIn, "remaining_ms", 60_000));
@@ -800,6 +811,9 @@ public final class Front {
         Map<String, Object> decision = new LinkedHashMap<>(d);
         decision.put("x_history", ownHistory(Json.obj(d, "observation")));
         Map<String, Object> profile = gameStart == null ? null : Json.obj(gameStart, "engine_profile");
+        if (deckEvidence != null) {
+            decision.put(Sampler.DECK_CANDIDATES_KEY, deckEvidence.candidates());
+        }
         if (profile != null && profile.get("observation") != null) {
             decision.put("x_observation_flags", profile.get("observation"));
         }
@@ -876,7 +890,8 @@ public final class Front {
             try (java.io.Writer wr = new java.io.OutputStreamWriter(new FileOutputStream(new File(dumpDir,
                     "decision-" + gameId + "-" + seatStep + ".json")), StandardCharsets.UTF_8)) {
                 // the decision as the runner receives it (with this seat's own history), so a dump replays exactly
-                wr.write(Json.canonical(Json.map("game_start", stripEnvelope(gameStart), "decision", req.get("decision"))));
+                wr.write(Json.canonical(Json.map("game_start", runnerGameStart(gameStart, deckPool),
+                        "decision", req.get("decision"))));
             } catch (IOException e) {
                 System.err.println("kit-front: dump failed: " + e);
             }

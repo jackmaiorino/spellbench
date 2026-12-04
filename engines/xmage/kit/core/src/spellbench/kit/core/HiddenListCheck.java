@@ -92,19 +92,31 @@ public final class HiddenListCheck {
     }
 
     public static void main(String[] args) throws Exception {
-        drawsFittingDecks();
-        pinsNarrowThePool();
-        noDeckFits();
-        counterfactualInvariance();
-        withoutPoolUnchanged();
-        visibleIgnoresPool();
-        frontAddsPoolOnlyWhenHidden();
-        poolIsPartOfTheIdentity();
+        if (args.length == 2 && "opening".equals(args[0])) {
+            openingSizes(Entries.loadDeckPool(args[1]));
+        } else if (args.length == 2 && "counterfactual".equals(args[0])) {
+            counterfactualInvariance(Json.parseObject(new String(Files.readAllBytes(new File(args[1]).toPath()),
+                    StandardCharsets.UTF_8)));
+        } else {
+            coreChecks();
+        }
         boolean all = true;
         for (Map<String, Object> r : results) {
             all &= Boolean.TRUE.equals(r.get("pass"));
         }
         System.out.println(Json.canonical(Json.map("verdict", all ? "PASS" : "FAIL", "checks", (long) results.size())));
+    }
+
+    private static void coreChecks() throws Exception {
+        drawsFittingDecks();
+        pinsNarrowThePool();
+        noDeckFits();
+        remembersSimultaneousMultiplicity();
+        matchesFaces();
+        withoutPoolUnchanged();
+        visibleIgnoresPool();
+        frontAddsPoolOnlyWhenHidden();
+        poolIsPartOfTheIdentity();
     }
 
     static void drawsFittingDecks() {
@@ -154,28 +166,96 @@ public final class HiddenListCheck {
                 Json.map("flags", new ArrayList<Object>(s.flags)));
     }
 
-    /**
-     * Counterfactual invariance: p1's true list (A or D) changes nothing p0 receives or samples. The host sends the
-     * same game_start whatever the true list, so with the observation and the sampler seed held fixed the worlds are
-     * byte-identical. Control: had the true list been sent (visible), the worlds would differ.
-     */
-    static void counterfactualInvariance() {
-        Map<String, Object> obs = observation(new ArrayList<>());
-        boolean same = true;
-        boolean controlDiffers = false;
+    static void counterfactualInvariance(Map<String, Object> fixture) {
+        List<Object> pool = Json.arr(fixture, "pool");
+        List<Object> hidden = Json.arr(fixture, "hidden");
+        List<Object> visible = Json.arr(fixture, "visible");
+        boolean ok = true;
         for (int seed = 0; seed < 50; seed++) {
-            Map<String, Object> trueA = hiddenStart(pool());
-            Map<String, Object> trueD = hiddenStart(pool());
-            same &= Json.canonical(trueA).equals(Json.canonical(trueD))
-                    && Json.canonical(Sampler.sample(trueA, obs, rng(seed)).json())
-                    .equals(Json.canonical(Sampler.sample(trueD, obs, rng(seed)).json()));
-            Map<String, Object> visA = Json.map("own_deck", OWN, "opponent_deck", A, "rules", Json.map("opponent_decklist", "visible"));
-            Map<String, Object> visD = Json.map("own_deck", OWN, "opponent_deck", D, "rules", Json.map("opponent_decklist", "visible"));
-            controlDiffers |= !Json.canonical(Sampler.sample(visA, obs, rng(seed)).json())
-                    .equals(Json.canonical(Sampler.sample(visD, obs, rng(seed)).json()));
+            Sampler.Sample left = sampleArm(hidden.get(0), pool, seed);
+            Sampler.Sample right = sampleArm(hidden.get(1), pool, seed);
+            ok &= left.seats.get("p1").listCandidates == 3 && Json.canonical(left.json()).equals(Json.canonical(right.json()));
+            ok &= Json.canonical(sampleArm(hidden.get(0), null, seed).json())
+                    .equals(Json.canonical(sampleArm(hidden.get(1), null, seed).json()));
+            ok &= !Json.canonical(sampleArm(visible.get(0), pool, seed).json())
+                    .equals(Json.canonical(sampleArm(visible.get(1), pool, seed).json()));
         }
-        check("hidden.counterfactual.true_list_changes_nothing", same && controlDiffers,
-                Json.map("identical", same, "control_differs", controlDiffers));
+        check("hidden.counterfactual.true_list_changes_nothing", ok, null);
+    }
+
+    private static Sampler.Sample sampleArm(Object arm, List<Object> pool, int seed) {
+        List<Object> messages = Json.arr(arm);
+        Map<String, Object> start = Json.obj(Json.arr(messages.get(0)).get(1));
+        Map<String, Object> choose = Json.obj(Json.arr(messages.get(1)).get(1));
+        return Sampler.sample(Front.runnerGameStart(start, pool),
+                Json.obj(Json.obj(choose, "decision"), "observation"), rng(seed));
+    }
+
+    private static Map<String, Object> opening(int hand, int library, List<Object> known) {
+        return Json.map("viewer", "p0", "players", Arrays.asList(
+                SliceCore.player("p0", 0, 20, new ArrayList<>(), new ArrayList<>(), new ArrayList<>()),
+                SliceCore.player("p1", hand, library, null, new ArrayList<>(), new ArrayList<>())),
+                "stack", new ArrayList<>(), "known", known);
+    }
+
+    private static void openingSizes(List<Object> pool) {
+        int[] sizes = {40, 41, 49};
+        int[] candidates = {14, 1, 1};
+        for (int i = 0; i < sizes.length; i++) {
+            int size = sizes[i];
+            Map<String, Object> start = hiddenStart(pool);
+            Sampler.Evidence evidence = Sampler.Evidence.forGame(start);
+            evidence.observe(opening(7, size - 7, new ArrayList<>()));
+            boolean ok = true;
+            for (int seed = 0; seed < 30; seed++) {
+                // After a London mulligan, the bottomed cards are part of the library.
+                int hand = seed % 2 == 0 ? 7 : 6;
+                Sampler.SeatSample p1 = Sampler.sample(start, opening(hand, size - hand, new ArrayList<>()),
+                        rng(seed), evidence.candidates()).seats.get("p1");
+                ok &= p1.listCandidates == candidates[i] && p1.poolSize == size && p1.deficit == 0 && p1.surplus == 0;
+                ok &= size != 49 || "FDN_top_21511_WUR".equals(p1.sampledList);
+            }
+            check("hidden.pool.opening_size_" + size, ok, null);
+        }
+    }
+
+    private static Map<String, Object> handPin(String name, String id) {
+        return Json.map("owner_seat", "p1", "zone", "hand", "card_name", name, "object_id", id, "how", "revealed");
+    }
+
+    private static void remembersSimultaneousMultiplicity() {
+        Map<String, Object> start = hiddenStart(Arrays.<Object>asList(A, B, C));
+        Sampler.Evidence evidence = Sampler.Evidence.forGame(start);
+        Map<String, Object> unseen = opening(7, 13, new ArrayList<>());
+        evidence.observe(opening(7, 13, Arrays.<Object>asList(handPin("Shock", "hand-shock"))));
+        evidence.observe(unseen);
+        boolean ok = evidence.candidates().equals(Arrays.<Object>asList(0L, 1L));
+        // The same Shock can return to hand with another identifier.
+        evidence.observe(opening(7, 13, Arrays.<Object>asList(handPin("Shock", "returned-shock"))));
+        ok &= evidence.candidates().equals(Arrays.<Object>asList(0L, 1L));
+        evidence.observe(opening(7, 13, Arrays.<Object>asList(handPin("Shock", "returned-shock"), handPin("Shock", "second"))));
+        evidence.observe(unseen);
+        Sampler.SeatSample sampled = Sampler.sample(start, unseen, rng(1), evidence.candidates()).seats.get("p1");
+        ok &= "A".equals(sampled.sampledList) && sampled.listCandidates == 1;
+        ok &= Sampler.Evidence.forGame(start).candidates().size() == 3;
+        check("hidden.pool.remembers_distinct_simultaneous_reveals", ok, null);
+    }
+
+    private static void matchesFaces() {
+        String canonical = "Questing Druid // Seek the Beast";
+        Map<String, Object> druid = SliceCore.deck("druid", "Forest", 19L, canonical, 1L);
+        Map<String, Object> start = hiddenStart(Arrays.<Object>asList(druid, C));
+        Map<String, Object> reveal = opening(7, 13, Arrays.<Object>asList(handPin("Questing Druid", "look")));
+        Map<String, Object> cast = opening(6, 13, new ArrayList<>());
+        Json.arr(cast, "stack").add(Json.map("stack_kind", "spell", "owner_seat", "p1", "object_id", "spell",
+                "card_name", "Seek the Beast"));
+        for (Map<String, Object> obs : Arrays.asList(reveal, cast)) {
+            Sampler.Sample sample = Sampler.sample(start, obs, rng(1));
+            Sampler.SeatSample p1 = sample.seats.get("p1");
+            boolean ok = "druid".equals(p1.sampledList) && p1.poolSize == 19 && p1.deficit == 0 && p1.surplus == 0
+                    && p1.library.stream().allMatch(slot -> "Forest".equals(slot.name));
+            check("hidden.pool.face_name_" + (obs == reveal ? "reveal" : "spell"), ok, sample.flags);
+        }
     }
 
     static void withoutPoolUnchanged() {
@@ -219,21 +299,44 @@ public final class HiddenListCheck {
         Files.write(f.toPath(), Json.canonical(Json.map("schema", "spellbench-kit-deck-pool/v1", "decks", pool()))
                 .getBytes(StandardCharsets.UTF_8));
         Map<String, String> opts = new LinkedHashMap<>();
+        opts.put("entry", "mad7-s7");
         Map<String, Object> plain = Entries.configure("mad7-s7", opts);
         opts.put("deck-pool", f.getPath());
-        Map<String, Object> pooled = Entries.configure("mad7-s7", opts);
+        int[] loads = {0};
+        Front front = new Front(opts, new ArrayList<String>(), path -> {
+            loads[0]++;
+            List<Object> loaded = Entries.loadDeckPool(path);
+            // Simulate a file replacement immediately after the front's read.
+            try {
+                Files.write(f.toPath(), Json.canonical(Json.map("schema", "spellbench-kit-deck-pool/v1", "decks", Arrays.asList(C)))
+                        .getBytes(StandardCharsets.UTF_8));
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+            return loaded;
+        });
+        Map<String, Object> pooled = front.config;
         Map<String, Object> hl = Json.obj(pooled, "hidden_list");
         boolean ok = plain.get("name").equals(pooled.get("name")) && !plain.containsKey("hidden_list")
                 && !Entries.version(plain).equals(Entries.version(pooled)) && hl != null
                 && Json.num(hl, "decks", 0) == 4 && !pooled.containsKey("overridden");
-        boolean refused = false;
-        Files.write(f.toPath(), "{\"schema\":\"other\",\"decks\":[]}".getBytes(StandardCharsets.UTF_8));
-        try {
-            Entries.configure("mad7-s7", opts);
-        } catch (IllegalArgumentException e) {
-            refused = true;
+        Map<String, Object> runnerStart = Front.runnerGameStart(hiddenStart(null), front.deckPool);
+        Object runnerPool = runnerStart.get(Sampler.DECK_POOL_KEY);
+        check("entries.pool_in_identity", ok && loads[0] == 1
+                && !Entries.version(pooled).equals(Entries.version(Entries.configure("mad7-s7", opts)))
+                && hl.get("deck_pool_sha256").equals(Entries.sha256(Json.canonicalBytes(runnerPool)))
+                && pooled.equals(Entries.configure("mad7-s7", opts, front.deckPool)), null);
+        for (String count : Arrays.asList("1.5", "0", "2147483648", "true")) {
+            Files.write(f.toPath(), ("{\"schema\":\"spellbench-kit-deck-pool/v1\",\"decks\":[{\"name\":\"bad\","
+                    + "\"decklist\":[{\"name\":\"Island\",\"count\":" + count + "}]}]}").getBytes(StandardCharsets.UTF_8));
+            boolean refused = false;
+            try {
+                Entries.configure("mad7-s7", opts);
+            } catch (IllegalArgumentException e) {
+                refused = e.getMessage().contains("malformed row");
+            }
+            check("entries.pool_refuses_count_" + count, refused, null);
         }
-        check("entries.pool_in_identity", ok && refused, Json.map("plain", Entries.version(plain),
-                "pooled", Entries.version(pooled), "malformed_refused", refused));
     }
+
 }

@@ -14,9 +14,10 @@ import pytest
 
 from spellbench import wire
 from spellbench.agent_messages import Choice, OwnDeck
-from spellbench.arena.config import BotSpec
+from spellbench.arena.config import BotSpec, TournamentConfig
 from spellbench.arena.drivers import SubprocessDriver
 from spellbench.arena.ledger import parse_ledger
+from spellbench.arena.schedule import game_setup, preflight, schedule
 from spellbench.digests import GameDigest, deck_id
 from spellbench.errors import PeerTimeoutError, TransportError
 from spellbench.host import game as host_game
@@ -27,6 +28,7 @@ from spellbench.messages import DeckRow, Limits, ResetRequest, Resources, Rules,
 from spellbench.run_secret import RunSecret
 
 import fake_v2_scenario_smoke
+from arena_helpers import builtin, make_config
 from conftest import ScriptedPeer
 from test_ledger import A, row
 from test_messages import HELLO_OK, PROVENANCE, RULES
@@ -239,26 +241,54 @@ def test_a_hidden_opponent_decklist_is_sent_as_null() -> None:
         assert "opponent_deck" in start and start["opponent_deck"] is None           # spec 10.2 (R1-19)
 
 
-def _p0_inputs(opponent: tuple[DeckRow, ...], decklist: str) -> list:
-    """Everything seat p0 receives in a scripted game where p1 plays ``opponent``: the engine's answers are fixed."""
-    wire_deck = WireDeck(deck_id=deck_id([row.to_json() for row in opponent]), catalog_id=None, decklist=opponent)
-    own = OwnDeck(deck_id=wire_deck.deck_id, name="Opponent", decklist=opponent)
-    engine, _ = scripted(FIRST, PeerTimeoutError("stop here"))
-    p0 = Seat()
-    play_game(setup(rules=Rules.from_json({**RULES, "opponent_decklist": decklist}), wire_decks=(BURN, wire_deck),
-                    own_decks=(OWN, own)), engine=engine, seats={"p0": p0, "p1": Seat()})
-    return [[kind, payload] for kind, payload in p0.received]
+def counterfactual_inputs(directory: Path) -> dict:
+    """Host payloads from two scheduled pairings with the pilot, engine answers and seeds held fixed."""
+    decks = [
+        {"name": "Mountains", "decklist": [{"name": "Mountain", "count": 40}]},
+        {"name": "Islands", "decklist": [{"name": "Island", "count": 40}]},
+        {"name": "Burn", "decklist": [{"name": "Mountain", "count": 36}, {"name": "Lightning Bolt", "count": 4}]},
+    ]
+    payloads = {"pool": decks}
+    for visibility in ("hidden", "visible"):
+        settings = make_config(directory, [builtin("uniform"), builtin("heuristic")], pairs=9,
+                               deck_pairing="all_pairs", include_self_play=False,
+                               engine_args=("--decklists",),
+                               rules={"opponent_decklist": visibility})
+        del settings["decks"]
+        settings["deck_pool"] = decks
+        config = TournamentConfig.from_json(settings)
+        resolved = preflight(config, SECRET)
+        games = schedule(config, SECRET)
+        baseline = game_setup(config, resolved, games[0], SECRET)
+        arms = []
+        sd = seat_decision([SAMPLES["pass"]])
+        for player in sd["observation"]["players"]:
+            player.update(hand_count=0, library_count=40, battlefield=[], graveyard=[], exile=[])
+            if player["seat"] == "p0":
+                player["hand"] = []
+        sd["observation"].update(known=[], stack=[])
+        for opponent in config.deck_pool[1:]:
+            context = next(game for game in games if game.pair_slot == 0 and
+                           game.decks == (config.deck_pool[0], opponent))
+            pairing = game_setup(config, resolved, context, SECRET)
+            engine, _ = scripted(decision_line("h-2", 0, sd), PeerTimeoutError("stop here"))
+            p0 = Seat()
+            play_game(dataclasses.replace(pairing, game_id=baseline.game_id, game_secret_hex=baseline.game_secret_hex,
+                                          agent_seeds=baseline.agent_seeds),
+                      engine=engine, seats={"p0": p0, "p1": Seat()})
+            arms.append([[kind, payload] for kind, payload in p0.received])
+        payloads[visibility] = arms
+    return payloads
 
 
-def test_a_hidden_true_opponent_list_changes_nothing_a_seat_receives() -> None:
-    """Counterfactual invariance (spellbench#349): with the engine's observations held fixed, changing the true
-    opposing list leaves the pilot's whole input (game_start, every choose, game_over) byte-identical when the list is
-    hidden; the control shows the same change is visible when the list is."""
-    other = (DeckRow("Llanowar Elves", 4), DeckRow("Forest", 18))
-    hidden = [_p0_inputs(deck, "hidden") for deck in (ROWS, other)]
+def test_a_hidden_true_opponent_list_changes_nothing_a_seat_receives(tmp_path) -> None:
+    payloads = counterfactual_inputs(tmp_path)
+    hidden = payloads["hidden"]
     assert [kind for kind, _ in hidden[0]] == ["game_start", "choose", "game_over"]
+    assert hidden[0][0][1]["rules"]["card_name_domain"]["names"] == ["Island", "Lightning Bolt", "Mountain"]
     assert wire.canonical_json_dumps(hidden[0]) == wire.canonical_json_dumps(hidden[1])
-    visible = [_p0_inputs(deck, "visible") for deck in (ROWS, other)]
+    visible = payloads["visible"]
+    assert [arm[0][1]["opponent_deck"]["name"] for arm in visible] == ["Islands", "Burn"]
     assert wire.canonical_json_dumps(visible[0]) != wire.canonical_json_dumps(visible[1])
 
 

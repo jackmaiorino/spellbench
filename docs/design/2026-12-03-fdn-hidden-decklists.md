@@ -1,6 +1,6 @@
 # FDN on XMage: hidden opponent decklists and all_pairs
 
-Issue: spellbench#349. Date: 2026-12-03. Status: audit done, self-contained fixes landed, rebuild-dependent parts listed as follow-ups. No benchmark definition is added.
+Issue: spellbench#349. Date: 2026-12-03. The source fixes and their regression checks are in PR #351. Rebuild-dependent work is listed below.
 
 ## Goal
 
@@ -11,7 +11,8 @@ Every FDN board today is a mirror (`rotating_pool`) with `opponent_decklist: vis
 | Component | Hidden lists and all_pairs today | Verdict |
 |---|---|---|
 | Arena config and schedule (`arena/config.py`, `arena/schedule.py`) | `rules.opponent_decklist` accepts `hidden`; `all_pairs` plays every ordered pool pairing, mirrors included. `card_name_domain` is built over every pool deck (`deck_specs()`), so it names the pool, not the game's lists. | Correct, no leak. |
-| Host `game_start` (`host/game.py`, `agent_messages.py`) | `opponent_deck` is `null` when hidden (existing test). New test: with the engine's answers fixed, changing the true opposing list leaves everything the seat receives (`game_start`, every `choose`, `game_over`) byte-identical; the visible control differs. | Correct. |
+| Host `game_start` (`host/game.py`, `agent_messages.py`) | `opponent_deck` is `null` when hidden. Tests resolve and schedule two pairings in the same pool, hold the pilot's observation and seed fixed, and compare both the host payloads and sampled worlds. The visible control differs. | Correct. |
+| Recorded arena games (`arena/runner.py`, `arena/engine_records.py`) | The former seat `--work` path embedded the game index, which identifies the pairing in the public schedule. Each seat now gets its own randomly named directory outside the transcript tree. The operator checks cleanup and archives the seat receipts after the drivers close. | Fixed. |
 | Benchmark definitions (`bench/definition.py`) | The rules were fixed to `visible`; a board could not declare `hidden`. | Fixed: optional `opponent_decklist`. |
 | XMage engine adapter (`engines/xmage/overlay`) | `Requests` parses `opponent_decklist` but nothing reads it, which is right: the engine never sends lists to agents (the host builds `game_start`). Name choices are restricted to the pool-wide domain. `probe_resample` is not implemented (X5b), so no engine-side redraw exists. | No change needed. |
 | Builtins (uniform, heuristic, first) | Read no deck fields. Their inputs are covered by the host counterfactual test. | Correct. |
@@ -24,22 +25,21 @@ Every FDN board today is a mirror (`rotating_pool`) with `opponent_decklist: vis
 
 ## What changed
 
-- **Sampler.** When the other seat's list is hidden and the agent's `game_start` copy carries the pool (kit-private key `kit_deck_pool`, never on the wire), each world first draws that seat's list uniformly from the pool decks that can hold every card the viewer has seen of that seat (its nontoken, noncopy public cards, matched by `listName`, and its `known` pins), then fills hidden slots from the drawn list exactly as for a visible list (surplus, deficit and pins as before). Flags: `approximate:hidden_list_pool:<seat>:<fitting>/<pool>`, or `approximate:hidden_list_pool_none_fit:<seat>` with the old domain fill. Visible lists and pool-less agents are byte-identical to main (checked on 30 seeds of a visible and a hidden fixture against main's sampler) and consume the random stream identically.
-- **Front and entries.** `--deck-pool FILE` (schema `spellbench-kit-deck-pool/v1`) loads the pool; the front adds it to the runner's `game_start` only when `opponent_deck` is null. The entry configuration gains `hidden_list {prior, deck_pool_sha256, decks}`, so the version digest changes but the name does not (it is a declared prior, not an override). Entry identities without `--deck-pool` are unchanged (tested).
+- **Sampler.** A hidden opponent list is sampled uniformly from the supplied public pool, conditioned on the first observable deck size and the cards seen across decisions. Size uses the opponent's hand and library counts and its owned physical cards in public zones, including face-down objects and spells on the stack. London mulligan bottoms are already included in the library count. For each canonical deck row, the evidence keeps the maximum number of distinct copies simultaneously seen in one observation. Taking a maximum lets a card change zones and receive a new object ID without increasing the bound. The kit front records every decision, including decisions it answers locally, and sends the eligible pool indexes to its runner. Face-only names in reveals and on the stack match canonical rows such as `Questing Druid // Seek the Beast`. The sampler uses those same rows when subtracting the current public cards and pins. Flags are `approximate:hidden_list_pool:<seat>:<fitting>/<pool>` or `approximate:hidden_list_pool_none_fit:<seat>` with the domain fill.
+- **Front and entries.** `--deck-pool FILE` (schema `spellbench-kit-deck-pool/v1`) requires positive integer row counts. The front parses the file once and uses that snapshot for both its advertised digest and the runner's private copy of `game_start` when the list is hidden. The entry configuration gains `hidden_list {prior, deck_pool_sha256, decks}`, which changes the version digest while keeping the entry name. Entry identities without `--deck-pool` are unchanged.
 - **Pool file tool.** `python/tools/xmage_kit_deck_pool.py --benchmark .../benchmark.json --out POOL.json` resolves a board's pool through the XMage catalog (format checked) and writes the file with spec 12.1 rows and `deck_id`s.
 - **Benchmark definitions.** Optional `opponent_decklist` (`visible` default; `hidden` only with `pairing: "all_pairs"`), written into the arena config's `rules` and so into the run contract. Existing definitions produce byte-identical configs.
 - **Spec 12.2.** Clarified: the "rotating pools use `visible`" rationale is for mirror-only rotation; an `all_pairs` pool may hide lists, with the public pool as the prior.
-- **Tests.** `HiddenListCheck` (kit-core, XMage-free): fitting decks only, pins narrow the draw, none-fit fallback, counterfactual invariance with a visible control, pool-less and visible behaviour unchanged, front adds the pool only when hidden, pool in identity, malformed pool refused. `python/tests/test_xmage_kit_hidden_list.py` compiles kit-core with the local JDK and runs it with `SliceCore` (skipped without a JDK). Host counterfactual and definition tests as above.
+- **Tests.** The kit-core checks cover the 40-, 41- and 49-card FDN openings, revealed multiplicities across decisions, face-only reveals and stack spells, an empty candidate set, and pool validation and identity. The host regressions exercise scheduled pairings and the arguments received by subprocess bots with engine recording enabled. Against main, sampler JSON matches across 30 seeds each for a visible list, a hidden list without a pool, and a visible list with a pool. All existing benchmark configs also match byte for byte.
 
 ## What remains
 
 1. **Rebuild and pin the kit** (`kit/build.sh`) so `XMAGE_KIT` carries the new sampler; MAD/MCTS entries on a hidden board run with `--deck-pool` and get new versions.
-2. **GNN fair variant:** add `--deck-pool` to `xmage_gnn_runtime.py`, attach `kit_deck_pool` to the recorded `game_start` when hidden, rebuild the model build (it compiles kit-core) and pin the new `--model-build-sha256`. Both change the GNN identity, so they belong to one change with the rebuild. Its `MaintainerPermittedWorlds` needs no change.
+2. **GNN fair variant:** add `--deck-pool` to `xmage_gnn_runtime.py`, attach `kit_deck_pool` to the recorded `game_start` when hidden, rebuild the model build (it compiles kit-core) and pin the new `--model-build-sha256`. Both change the GNN identity, so they belong to one change with the rebuild. The Java bridge retains evidence from the observations it receives when given a pool.
 3. **WorldBuilder token names:** include the sampled list (or the domain) in `decklistNames` for a hidden list.
 4. **Pool check at `game_start`:** refuse or flag a pool that does not contain the seat's own `deck_id` (wrong board's pool file).
 5. **Prior quality, optional:** the draw is uniform over fitting decks. A likelihood weight (how probable the seen cards are under each list) would be sharper; uniform-over-consistent is fair and simple.
-6. **Seen-card memory:** consistency uses the current observation and `known` only; a card seen earlier that went back to a hidden zone no longer narrows the pool. Same limitation as visible lists today.
-7. **Engine probe:** spec 9.7's `probe_resample` (X5b) would redraw the hidden list engine-side; not needed for agents.
+6. **Engine probe:** spec 9.7's `probe_resample` (X5b) would redraw the hidden list engine-side; not needed for agents.
 
 ## Sketch: a later off-mirror FDN board
 
