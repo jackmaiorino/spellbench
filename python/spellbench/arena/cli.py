@@ -1,4 +1,4 @@
-"""The ``spellbench`` command line: run / validate / leaderboard / bench / site / bot.
+"""The ``spellbench`` command line: run / validate / leaderboard / bench / deal-swap / site / bot.
 
 - ``spellbench run CONFIG.json [--placement TEXT]``: run a protocol v2
   tournament under a fresh run secret and publish its artifacts into the
@@ -11,6 +11,11 @@
   re-derive the leaderboard (every rating) from the match ledger, comparing
   bytes.
 - ``spellbench leaderboard TOURNAMENT_DIR``: print the leaderboard table.
+- ``spellbench deal-swap RUN_DIR --out OUT_DIR [--matchup BOT_A,BOT_B]
+  [--games i,j,...] [--workers N] [--same-seats]``: unrated diagnostic that
+  replays selected games of a published protocol v2 run from its revealed
+  secret with the two bots' seats swapped (or unchanged under ``--same-seats``
+  as a determinism self-check) into OUT_DIR outside ``benchmarks/``.
 - ``spellbench bench commit BENCHMARK_DIR --placement TEXT [--date
   YYYY-MM-DD] [--review-branch BRANCH]``: check the rated run's local values, then commit and push
   the next run's ``COMMITMENT.json`` and only then keep its secret, outside
@@ -71,6 +76,8 @@ _USAGE = (
     "  spellbench run CONFIG.json [--placement TEXT]\n"
     "  spellbench validate TOURNAMENT_DIR\n"
     "  spellbench leaderboard TOURNAMENT_DIR\n"
+    "  spellbench deal-swap RUN_DIR --out OUT_DIR [--matchup BOT_A,BOT_B] [--games i,j,...]"
+    " [--workers N] [--same-seats]\n"
     "  spellbench bench commit BENCHMARK_DIR --placement TEXT [--date YYYY-MM-DD] [--review-branch BRANCH]\n"
     "  spellbench bench run BENCHMARK_DIR (--run NAME --proof REF | --unrated [--date YYYY-MM-DD]"
     " [--placement TEXT])\n"
@@ -81,6 +88,10 @@ _USAGE = (
     "  spellbench bot NAME [--seed N]\n"
     "  spellbench conformance engine --format FORMAT --deck CATALOG_ID [--deck CATALOG_ID ...] [--games N]"
     " [--timeout-s SECONDS] -- ENGINE [ARG ...]"
+)
+_DEAL_SWAP_USAGE = (
+    "usage: spellbench deal-swap RUN_DIR --out OUT_DIR [--matchup BOT_A,BOT_B] [--games i,j,...]"
+    " [--workers N] [--same-seats]"
 )
 _BENCH_USAGE = (
     "usage:\n"
@@ -498,6 +509,78 @@ def _cmd_conformance(argv: Sequence[str]) -> int:
     return 0 if report.passed else 1
 
 
+def _parse_deal_swap_options(argv: Sequence[str]) -> dict[str, Any] | None:
+    """Parse ``deal-swap`` arguments, or return None on a usage error."""
+    if not argv or argv[0].startswith("--"):
+        return None
+    run_dir = Path(argv[0])
+    options = _bench_options(
+        argv[1:],
+        values=("--out", "--matchup", "--games", "--workers"),
+        flags=("--same-seats",),
+    )
+    if options is None or "--out" not in options or not options["--out"]:
+        return None
+    matchup: tuple[str, str] | None = None
+    if "--matchup" in options:
+        parts = options["--matchup"].split(",")
+        if len(parts) != 2 or not parts[0] or not parts[1]:
+            return None
+        matchup = (parts[0], parts[1])
+    games: list[int] | None = None
+    if "--games" in options:
+        parts = options["--games"].split(",")
+        if not parts or not all(part.isascii() and part.isdigit() for part in parts):
+            return None
+        games = [int(part) for part in parts]
+    workers: int | None = None
+    if "--workers" in options:
+        raw_workers = options["--workers"]
+        if not raw_workers.isascii() or not raw_workers.isdigit():
+            return None
+        workers = int(raw_workers)
+        if workers < 1:
+            return None
+    return {
+        "run_dir": run_dir,
+        "out_dir": Path(options["--out"]),
+        "matchup": matchup,
+        "games": games,
+        "workers": workers,
+        "same_seats": "--same-seats" in options,
+    }
+
+
+def _cmd_deal_swap(argv: Sequence[str]) -> int:
+    # Imported here so `spellbench bot`, spawned once per seat per game, starts without extra arena helpers.
+    from . import deal_swap
+
+    parsed = _parse_deal_swap_options(argv)
+    if parsed is None:
+        print(_DEAL_SWAP_USAGE, file=sys.stderr)
+        return 2
+    result = deal_swap.run_deal_swap(
+        parsed["run_dir"],
+        out_dir=parsed["out_dir"],
+        matchup=parsed["matchup"],
+        games=parsed["games"],
+        workers=parsed["workers"],
+        same_seats=parsed["same_seats"],
+    )
+    totals = result.summary["totals"]
+    mode = "same seats" if parsed["same_seats"] else "swapped seats"
+    workers = result.summary["selection"]["workers"]
+    print(f"deal-swap replay written (unrated diagnostic): {result.out_dir}")
+    print(f"mode: {mode}, games: {totals['games']}, workers: {workers}")
+    if parsed["same_seats"]:
+        print(
+            f"digests: {totals['digest_matches']}/{totals['games']} matched "
+            f"({totals['digest_mismatches']} mismatched, {totals['failed_replays']} failed)"
+        )
+    print(f"files: {deal_swap.REPLAYS_NAME}, {deal_swap.SUMMARY_JSON_NAME}, {deal_swap.SUMMARY_MD_NAME}")
+    return 1 if result.failed_replays else 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if not args:
@@ -511,6 +594,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _cmd_validate(rest)
         if command == "leaderboard":
             return _cmd_leaderboard(rest)
+        if command == "deal-swap":
+            return _cmd_deal_swap(rest)
         if command == "bench":
             return _cmd_bench(rest)
         if command == "site":
