@@ -341,7 +341,7 @@ def benchmark_chart(benchmark_id: str, title: str, board: Mapping[str, Any], *, 
         return plot_left + (min(max(value, low), high) - low) / (high - low) * (plot_right - plot_left)
 
     top, bottom = _TOP, _TOP + lines * _ROW_H
-    body = _axis(low, high, step, x, top - 6, bottom, "Elo (random = 1000), 95% intervals")
+    body = _axis(low, high, step, x, top - 6, bottom, "Elo (random = 1000), 95% pair-resampled intervals for bots")
     body.append(f'<line class="anchor" x1="{_num(x(ANCHOR_ELO))}" y1="{top - 6}" x2="{_num(x(ANCHOR_ELO))}" '
                 f'y2="{bottom}"/>')
     heuristic = next((row for row in rows if row["name"] == HEURISTIC), None)
@@ -392,7 +392,7 @@ def benchmark_chart(benchmark_id: str, title: str, board: Mapping[str, Any], *, 
         notes.append(f"human session {session.name}: {session.conditions}")
     if estimates:
         notes.append("human estimate: natural games against the rated builds only, bot ratings held fixed (95% "
-                     "interval, or a 97.5% one-sided bound); it does not cover their uncertainty or when sessions "
+                     "likelihood interval, or a 97.5% one-sided bound); it does not cover their uncertainty or when sessions "
                      "stopped")
     if board.get("evaluation"):
         notes.append(board["evaluation"]["caveat"].split(":")[0])

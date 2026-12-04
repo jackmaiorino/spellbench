@@ -10,6 +10,7 @@
 # --work          where per-agent work directories go (default: the system temp directory)
 # Front options (passed through): --entry h1|h2|h3 --worlds K --skill S --log FILE --log-dir DIR (one log per game) --grace-ms N --overhead-ms N
 #   --nodes N --options N --operations N --iterations N --rollout N --hang-at SEAT_STEP (the identity follows the configuration; overrides give a -custom name)
+#   --deck-pool FILE (the benchmark's public deck pool, python/tools/xmage_kit_deck_pool.py: the prior for a hidden opponent list; part of the identity)
 #
 # The work directory (database copy, runner stderr) is removed when the front exits.
 set -euo pipefail

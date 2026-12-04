@@ -4,7 +4,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import sys
+import tempfile
 import time
 import uuid
 import re
@@ -108,8 +110,19 @@ class EngineRecord:
         self.directory.mkdir()
         self.path = self.directory / "engine.jsonl"
         self.stream = self.path.open("xb")
+        self.agent_directories: dict[str, Path] = {}
         self.bytes = 0
         self.truncated_at = None  # set once, only under on_cap "truncate" (a human session): the record stops here
+
+    def agent_work(self, seat: str, parent: str | Path | None = None) -> Path:
+        """Keep the seat on its configured work volume with an opaque per-game directory."""
+        parent = plain_path(Path(parent if parent is not None else tempfile.gettempdir()).absolute()).resolve()
+        if parent.is_relative_to(self.directory.parent.resolve()):
+            raise ValueError("agent work parent must be outside the operator recording root")
+        parent.mkdir(parents=True, exist_ok=True)
+        directory = Path(tempfile.mkdtemp(prefix="spellbench-agent-", dir=parent)).resolve()
+        self.agent_directories[seat] = directory
+        return directory
 
     def write(self, direction, payload):
         if self.truncated_at is not None:
@@ -133,6 +146,15 @@ class EngineRecord:
             self.stream.flush()
             os.fsync(self.stream.fileno())
             self.stream.close()
+        # Called after the drivers close, including on abort. Preserve nonempty remnants for the operator.
+        for seat, agent_work in list(self.agent_directories.items()):
+            if agent_work.exists():
+                plain_path(agent_work)
+                if any(agent_work.iterdir()):
+                    shutil.move(agent_work, self.directory / f"agent-work-{seat}")
+                else:
+                    agent_work.rmdir()
+            del self.agent_directories[seat]
 
     def seal(self, row):
         self.close()

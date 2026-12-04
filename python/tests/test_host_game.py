@@ -14,9 +14,10 @@ import pytest
 
 from spellbench import wire
 from spellbench.agent_messages import Choice, OwnDeck
-from spellbench.arena.config import BotSpec
+from spellbench.arena.config import BotSpec, TournamentConfig
 from spellbench.arena.drivers import SubprocessDriver
 from spellbench.arena.ledger import parse_ledger
+from spellbench.arena.schedule import game_setup, preflight, schedule
 from spellbench.digests import GameDigest, deck_id
 from spellbench.errors import PeerTimeoutError, TransportError
 from spellbench.host import game as host_game
@@ -27,6 +28,7 @@ from spellbench.messages import DeckRow, Limits, ResetRequest, Resources, Rules,
 from spellbench.run_secret import RunSecret
 
 import fake_v2_scenario_smoke
+from arena_helpers import builtin, make_config
 from conftest import ScriptedPeer
 from test_ledger import A, row
 from test_messages import HELLO_OK, PROVENANCE, RULES
@@ -237,6 +239,57 @@ def test_a_hidden_opponent_decklist_is_sent_as_null() -> None:
     for seat in (p0, p1):
         start = seat.received[0][1]
         assert "opponent_deck" in start and start["opponent_deck"] is None           # spec 10.2 (R1-19)
+
+
+def counterfactual_inputs(directory: Path) -> dict:
+    """Host payloads from two scheduled pairings with the pilot, engine answers and seeds held fixed."""
+    decks = [
+        {"name": "Mountains", "decklist": [{"name": "Mountain", "count": 40}]},
+        {"name": "Islands", "decklist": [{"name": "Island", "count": 40}]},
+        {"name": "Burn", "decklist": [{"name": "Mountain", "count": 36}, {"name": "Lightning Bolt", "count": 4}]},
+    ]
+    payloads = {"pool": decks}
+    for visibility in ("hidden", "visible"):
+        settings = make_config(directory, [builtin("uniform"), builtin("heuristic")], pairs=9,
+                               deck_pairing="all_pairs", include_self_play=False,
+                               engine_args=("--decklists",),
+                               rules={"opponent_decklist": visibility})
+        del settings["decks"]
+        settings["deck_pool"] = decks
+        config = TournamentConfig.from_json(settings)
+        resolved = preflight(config, SECRET)
+        games = schedule(config, SECRET)
+        baseline = game_setup(config, resolved, games[0], SECRET)
+        arms = []
+        sd = seat_decision([SAMPLES["pass"]])
+        for player in sd["observation"]["players"]:
+            player.update(hand_count=0, library_count=40, battlefield=[], graveyard=[], exile=[])
+            if player["seat"] == "p0":
+                player["hand"] = []
+        sd["observation"].update(known=[], stack=[])
+        for opponent in config.deck_pool[1:]:
+            context = next(game for game in games if game.pair_slot == 0 and
+                           game.decks == (config.deck_pool[0], opponent))
+            pairing = game_setup(config, resolved, context, SECRET)
+            engine, _ = scripted(decision_line("h-2", 0, sd), PeerTimeoutError("stop here"))
+            p0 = Seat()
+            play_game(dataclasses.replace(pairing, game_id=baseline.game_id, game_secret_hex=baseline.game_secret_hex,
+                                          agent_seeds=baseline.agent_seeds),
+                      engine=engine, seats={"p0": p0, "p1": Seat()})
+            arms.append([[kind, payload] for kind, payload in p0.received])
+        payloads[visibility] = arms
+    return payloads
+
+
+def test_a_hidden_true_opponent_list_changes_nothing_a_seat_receives(tmp_path) -> None:
+    payloads = counterfactual_inputs(tmp_path)
+    hidden = payloads["hidden"]
+    assert [kind for kind, _ in hidden[0]] == ["game_start", "choose", "game_over"]
+    assert hidden[0][0][1]["rules"]["card_name_domain"]["names"] == ["Island", "Lightning Bolt", "Mountain"]
+    assert wire.canonical_json_dumps(hidden[0]) == wire.canonical_json_dumps(hidden[1])
+    visible = payloads["visible"]
+    assert [arm[0][1]["opponent_deck"]["name"] for arm in visible] == ["Islands", "Burn"]
+    assert wire.canonical_json_dumps(visible[0]) != wire.canonical_json_dumps(visible[1])
 
 
 def test_a_game_setup_never_prints_its_secret() -> None:
