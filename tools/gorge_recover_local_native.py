@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import sys
 
+from gorge_ci_exchange import is_link
 from gorge_native_gate import sha, verify_native_audit
 
 CAP = 2 * 2**30
@@ -46,7 +47,7 @@ def owned_release(host, dispatch, *, lane, work_id):
 def inventory(root):
     files = {}
     for path in root.rglob('*'):
-        if path.is_symlink() or path.is_junction() or not path.resolve().is_relative_to(root):
+        if is_link(path) or not path.resolve().is_relative_to(root):
             raise RuntimeError('Recovery contains an escaping or linked path')
         if path.is_file() and path.relative_to(root).as_posix() not in ('SEAL.json', 'LOCAL-CLEANUP.json'):
             files[path.relative_to(root).as_posix()] = dict(bytes=path.stat().st_size, sha256=sha(path))
@@ -88,7 +89,7 @@ def recover(*, hot, cold, runtime, runtime_recovery, runtime_seal_sha256, host, 
     hot, cold = Path(hot).resolve(), Path(cold).resolve()
     if hot == cold or hot.is_relative_to(cold) or cold.is_relative_to(hot):
         raise RuntimeError('Recovery needs two separate owned roots')
-    if any(not root.is_dir() or root.is_symlink() or root.is_junction() for root in (hot, cold)):
+    if any(not root.is_dir() or is_link(root) for root in (hot, cold)):
         raise RuntimeError('Recovery roots must already be owned ordinary directories')
     inventory(hot)
     inventory(cold)
@@ -102,7 +103,7 @@ def recover(*, hot, cold, runtime, runtime_recovery, runtime_seal_sha256, host, 
             raise RuntimeError('Production runtime recovery seal differs')
         for name, pin in read(root / 'SEAL.json')['files'].items():
             path = root / name
-            if (not path.resolve().is_relative_to(root.resolve()) or path.is_symlink() or path.is_junction() or
+            if (not path.resolve().is_relative_to(root.resolve()) or is_link(path) or
                     path.stat().st_size != pin['bytes'] or sha(path) != pin['sha256']):
                 raise RuntimeError('Production runtime recovery bytes differ')
     closure = read(hot / 'CLOSURE.json')

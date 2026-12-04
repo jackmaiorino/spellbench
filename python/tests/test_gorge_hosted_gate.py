@@ -1,15 +1,14 @@
 """Structural and tamper checks for the gate; fixtures are not played games."""
 import hashlib
-import importlib.util
 import json
 from pathlib import Path
+import sys
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location('gorge_native_gate', ROOT / 'tools/gorge_native_gate.py')
-gate = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(gate)
+sys.path.insert(0, str(ROOT / 'tools'))
+import gorge_native_gate as gate
 
 
 def write(path, value):

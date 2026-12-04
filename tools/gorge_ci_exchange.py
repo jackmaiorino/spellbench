@@ -18,6 +18,26 @@ REPOSITORY = 'jackmaiorino/spellbench'
 NAME = re.compile(r'[a-z0-9][a-z0-9_.-]{0,159}')
 
 
+# Hosted Gorge tools run without an installed spellbench package.
+def is_link(path: Path) -> bool:
+    """Detect symlinks and junctions, including on Windows with Python 3.11."""
+    if path.is_symlink():
+        return True
+    is_junction = getattr(path, "is_junction", None)
+    if is_junction is not None:
+        return is_junction()
+    isjunction = getattr(os.path, "isjunction", None)
+    if isjunction is not None:
+        return isjunction(path)
+    if os.name != "nt":
+        return False
+    try:
+        attributes = os.lstat(path).st_file_attributes
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return bool(attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
 def sha(path):
     with Path(path).open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()

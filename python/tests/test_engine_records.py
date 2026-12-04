@@ -351,8 +351,8 @@ def test_recorded_seat_work_rejects_record_root_and_linked_parents(recording, tm
         record.agent_work("p0", Path(data["root"]) / "inside")
 
     linked = tmp_path / "linked"
-    is_junction = Path.is_junction
-    monkeypatch.setattr(Path, "is_junction", lambda path: path == linked or is_junction(path))
+    is_link = engine_records.is_link
+    monkeypatch.setattr(engine_records, "is_link", lambda path: path == linked or is_link(path))
     with pytest.raises(ValueError, match="redirects through a link"):
         record.agent_work("p0", linked / "agent-scratch")
 

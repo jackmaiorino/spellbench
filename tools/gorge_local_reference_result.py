@@ -20,6 +20,7 @@ from spellbench.arena.throughput import resource_bound, sample_order, workload_i
 from spellbench.bench import definition, run as bench_run
 from spellbench.llm.run_budget import qualification_config
 from spellbench.messages import EngineIdentity
+from spellbench.paths import is_link
 from spellbench.run_secret import RunSecret
 
 from gorge_ci_exchange import sha
@@ -102,7 +103,7 @@ def recovered_run_files(cfg, runtime):
              'spellbench-gorge-agent-windows-amd64.exe', 'registry.gob.gz')
     for name in names:
         path = runtime/name
-        if (not path.resolve().is_relative_to(runtime) or path.is_symlink() or path.is_junction() or
+        if (not path.resolve().is_relative_to(runtime) or is_link(path) or
                 not path.is_file() or path.stat().st_size != pins[name]['bytes'] or
                 sha(path) != pins[name]['sha256']):
             raise ThroughputError('Recovered runtime differs from its verified input: '+name)

@@ -4,6 +4,8 @@ from pathlib import Path
 import sys
 import shutil
 
+from spellbench.paths import is_link
+
 from gorge_local_reference_result import verify_local_reference_result
 from gorge_native_gate import verify_native_audit
 from gorge_reference_pool import portable_native_verdict
@@ -16,7 +18,7 @@ def recover(*, hot, cold, runtime, runtime_recovery, runtime_seal_sha256,
     hot, cold = Path(hot).resolve(), Path(cold).resolve()
     if hot == cold or hot.is_relative_to(cold) or cold.is_relative_to(hot):
         raise RuntimeError('Reference recovery needs two separate owned roots')
-    if any(not p.is_dir() or p.is_symlink() or p.is_junction() for p in (hot, cold)):
+    if any(not p.is_dir() or is_link(p) for p in (hot, cold)):
         raise RuntimeError('Reference recovery roots must already be owned ordinary directories')
     inventory(hot); inventory(cold)
     # Prove actual termination and canonical release before any write or copy.

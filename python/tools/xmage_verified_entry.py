@@ -14,10 +14,31 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 from pathlib import Path, PurePosixPath
+
+
+# The engine wrapper can run under a standalone interpreter.
+def is_link(path: Path) -> bool:
+    """Detect symlinks and junctions, including on Windows with Python 3.11."""
+    if path.is_symlink():
+        return True
+    is_junction = getattr(path, "is_junction", None)
+    if is_junction is not None:
+        return is_junction()
+    isjunction = getattr(os.path, "isjunction", None)
+    if isjunction is not None:
+        return isjunction(path)
+    if os.name != "nt":
+        return False
+    try:
+        attributes = os.lstat(path).st_file_attributes
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return bool(attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
 
 def database_inputs(source: Path, declared: list[list[str]]) -> dict[str, str]:
@@ -82,11 +103,8 @@ def verify_overlay(build: Path, expected_sha256: str, engine_sha256: str) -> Pat
     build = build.absolute()
     manifest = build / "BUILD.json"
 
-    def linked(path: Path) -> bool:
-        return path.is_symlink() or getattr(path, "is_junction", lambda: False)()
-
     def checked_file(path: Path) -> str:
-        if any(linked(parent) for parent in (path, *path.parents)):
+        if any(is_link(parent) for parent in (path, *path.parents)):
             raise ValueError("overlay input traverses a link")
         if not path.is_file():
             raise ValueError("overlay input must be a regular file")
@@ -141,7 +159,7 @@ def verify_overlay(build: Path, expected_sha256: str, engine_sha256: str) -> Pat
     kit = build / "kit"
     actual = set()
     for path in (kit, *kit.rglob("*")):
-        if linked(path):
+        if is_link(path):
             raise ValueError("overlay classpath contains a link")
         if path.is_file():
             actual.add(path.relative_to(kit).as_posix())
