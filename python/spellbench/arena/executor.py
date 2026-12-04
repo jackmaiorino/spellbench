@@ -42,6 +42,7 @@ from .throughput import IdleMonitor
 
 # The per-game context a runner hands to ``play_one`` (one scheduled game).
 C = TypeVar("C")
+T = TypeVar("T")
 
 # A future wait lasts at most this long before the monitor is ticked again.
 WAIT_SLICE_S = 5.0
@@ -109,6 +110,7 @@ def execute(
     workers: int,
     stop_on_violation: bool = True,
     on_outcome: Callable[[GameOutcome], None] | None = None,
+    on_first_dispatch: Callable[[], None] | None = None,
     monitor: IdleMonitor | None = None,
     on_warning: Callable[[str], None] | None = None,
     guard: Callable[[], None] | None = None,
@@ -172,10 +174,17 @@ def execute(
             if on_warning is not None:
                 on_warning(warning)
 
+    def dispatch(start: Callable[[C], T], context: C) -> T:
+        nonlocal on_first_dispatch
+        if on_first_dispatch is not None:
+            on_first_dispatch()
+            on_first_dispatch = None
+        return start(context)
+
     if workers == 1 and guard is None:
         try:
             for context in contexts:
-                if record(play_one(context)):
+                if record(dispatch(play_one, context)):
                     stopped = "violation"
                     break
         except BaseException as exc:
@@ -187,13 +196,18 @@ def execute(
         if guard is not None:
             guard()
         pool = ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context("spawn"))
+        submit_game = pool.submit
+
+        def submit(context: C) -> Future:
+            return dispatch(lambda game: submit_game(play_one, game), context)
+
         if costs is not None:
             assert budget is not None
-            stopped = _budgeted(pool, contexts, play_one, costs, budget, workers, submission_window, record, tick)
+            stopped = _budgeted(submit, contexts, costs, budget, workers, submission_window, record, tick)
             return ExecutionResult(tuple(outcomes), stopped, error, tuple(warnings))
         pending = iter(contexts)
         window = len(contexts) if submission_window is None else submission_window
-        futures = deque(pool.submit(play_one, context) for context in islice(pending, window))
+        futures = deque(submit(context) for context in islice(pending, window))
         while futures:  # schedule order, whatever the completion order
             future = futures.popleft()
             tick()
@@ -212,7 +226,7 @@ def execute(
                 except StopIteration:
                     pass
                 else:
-                    futures.append(pool.submit(play_one, context))
+                    futures.append(submit(context))
     except BaseException as exc:
         stopped, error = "aborted", exc
     finally:
@@ -226,9 +240,8 @@ def execute(
 
 
 def _budgeted(
-    pool: ProcessPoolExecutor,
+    submit: Callable[[C], Future],
     contexts: Sequence[C],
-    play_one: Callable[[C], GameOutcome],
     costs: Sequence[int],
     budget: int,
     workers: int,
@@ -252,7 +265,7 @@ def _budgeted(
         while following < len(contexts) and len(started) < window and (
             not running or used + costs[following] <= budget
         ):
-            future = pool.submit(play_one, contexts[following])
+            future = submit(contexts[following])
             started.append(future)
             running[future] = costs[following]
             used += costs[following]

@@ -82,6 +82,7 @@ import contextlib
 import dataclasses
 import functools
 import hashlib
+import math
 import signal
 import sys
 import time
@@ -135,6 +136,7 @@ __all__ = [
 
 # A key one of two documents lacks.
 _ABSENT = object()
+TIMING_NAME = "timing.json"
 
 
 @dataclass(frozen=True)
@@ -469,6 +471,7 @@ def play_games(
     monitor: IdleMonitor | None = None,
     on_warning: Callable[[str], None] | None = None,
     timed: bool = False,
+    on_first_dispatch: Callable[[], None] | None = None,
     guard: Callable[[], None] | None = None,
     launch_files: Sequence[EngineFile] = (),
     recording: dict | None = engine_records.FROM_ENV,
@@ -490,6 +493,7 @@ def play_games(
         costs = [config.game_cores(*(spec for _, spec in context.seat_specs)) for context in contexts]
         costs, budget = (costs, workers * unit) if any(cost != unit for cost in costs) else (None, None)
     return execute(contexts, play, workers=workers, stop_on_violation=stop_on_violation, on_outcome=on_outcome,
+                   on_first_dispatch=on_first_dispatch,
                    monitor=monitor, on_warning=on_warning, guard=guard,
                    submission_window=None if recording is None else workers,
                    costs=costs, budget=budget)
@@ -610,6 +614,8 @@ def run_tournament(
     guard: Callable[[], None] | None = None,
     launch_files: Sequence[EngineFile] = (),
     recording: dict | None = engine_records.FROM_ENV,
+    record_timing: bool = False,
+    required_workers: int | None = None,
 ) -> TournamentSummary:
     """Run the full schedule and publish the tournament (the module docstring gives the order).
 
@@ -618,6 +624,8 @@ def run_tournament(
     that directory instead of ``config.tournament_dir``. ``on_game`` sees each row once it is appended. A run is
     rated only under Decision 3 (``manifest.is_rated``): complete, a passing verdict, ``commitment_proof``, a
     measured ``allocation`` (a small one once its spot check passed) and pinned ``engine_files``.
+    ``record_timing`` saves operator timing evidence beside the manifest. ``required_workers`` rejects
+    an allocation that would change the declared worker count before preflight.
     """
     refusals = isolation_refusals(config)
     recording = engine_records.settings() if recording is engine_records.FROM_ENV else recording
@@ -628,6 +636,8 @@ def run_tournament(
     entries_list = registry_entries(config, executed)
     entries = {entry.name: entry for entry in entries_list}
     allocation = _run_allocation(allocation, config)
+    if required_workers is not None and allocation.workers != required_workers:
+        raise TournamentError(f"requires {required_workers} workers, guard allocated {allocation.workers}")
     pin = EnginePin()
     verify_files(launch_files)
     setup = preflight(executed, run_secret, pin=pin)
@@ -641,8 +651,16 @@ def run_tournament(
     rows: list[LedgerRow] = []
     violations: list[dict[str, Any]] = []
     interrupts = _Interrupts()
+    first_dispatch_ns: int | None = None
+    final_ledger_flush_ns: int | None = None
+    game_wall_ms: list[int] = []
+
+    def first_dispatch() -> None:
+        nonlocal first_dispatch_ns
+        first_dispatch_ns = time.monotonic_ns()
 
     def record(outcome: GameOutcome) -> None:
+        nonlocal final_ledger_flush_ns
         identity = EngineIdentity.from_json(outcome.engine)
         try:
             pin.check(identity)
@@ -652,7 +670,12 @@ def run_tournament(
                 f"{_identity_text(identity)}; preflight pinned {_identity_text(pin.identity)} (R3-5)"
             ) from None
         with interrupts.holding():  # the file, the rows and the violations stay in step (R3-13)
-            store.append_ledger_row(ledger_path, outcome.row.to_json())
+            flushed_ns = store.append_ledger_row(ledger_path, outcome.row.to_json())
+            if record_timing:
+                assert isinstance(outcome, TimedOutcome)
+                game_wall_ms.append(math.ceil(outcome.seconds * 1_000))
+                if outcome.row.game_index == len(contexts) - 1:
+                    final_ledger_flush_ns = flushed_ns
             rows.append(outcome.row)
             if outcome.violation is not None:
                 violations.append(outcome.violation)
@@ -686,6 +709,8 @@ def run_tournament(
                 with interrupts.interruptible():  # only here does a Ctrl+C raise, and it stops the games
                     result = play_games(executed, setup, contexts, run_secret=run_secret, entries=entries,
                                         workers=allocation.workers, on_outcome=record, monitor=monitor,
+                                        timed=record_timing,
+                                        on_first_dispatch=first_dispatch if record_timing else None,
                                         on_warning=on_warning, launch_files=launch_files, guard=guard, recording=recording)
                 error = result.error
                 game = None if error is not None else _spot_check_game(
@@ -709,6 +734,13 @@ def run_tournament(
                 verify_files(launch_files)
             except BaseException as exc:  # noqa: BLE001 - published as aborted below, then raised again
                 error = exc
+            if record_timing:
+                store.write_json_atomic(directory / TIMING_NAME, {
+                    "first_dispatch_ns": None if first_dispatch_ns is None else str(first_dispatch_ns),
+                    "final_ledger_flush_ns": None if final_ledger_flush_ns is None else str(final_ledger_flush_ns),
+                    "game_wall_ms": game_wall_ms,
+                    "completed_without_error": error is None,
+                })
             summary = _publish(
                 directory, config=config, entries=entries_list, setup=setup, rows=rows, violations=violations,
                 scheduled=len(contexts), run_secret=run_secret, commitment_proof=commitment_proof,
