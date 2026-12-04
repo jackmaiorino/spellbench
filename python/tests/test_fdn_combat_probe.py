@@ -5,13 +5,15 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import replace
 import gzip
+import json
+import os
 import shutil
 import sys
 from pathlib import Path
 
 import pytest
 
-from spellbench.arena.config import DeckSpec
+from spellbench.arena.config import BotSpec, DeckSpec
 from spellbench.arena.schedule import preflight
 from spellbench import wire
 from spellbench.run_secret import RunSecret
@@ -27,6 +29,15 @@ def combat(world, mode):
     count = 3 if mode == "distinct" else 2
     attackers = [world.add("Grizzly Bears", owner="p0", zone="battlefield") for _ in range(count)]
     blocker = world.add("Grizzly Bears", owner="p1", zone="battlefield")
+    if mode == "distinct":
+        world.active_seat = world.priority_seat = "p1"
+        land = world.add("Island", owner="p1", zone="hand")
+        choice = yield Posed("p1", [{"kind": "pass"}, {"kind": "play_land", "source": {"$obj": land}, "face": 0}])
+        if choice == 1:
+            world.move(land, "battlefield")
+        world.objects[blocker].name = "Spellstutter Sprite"
+        world.turn += 1
+        world.active_seat = "p0"
     world.phase_step, world.priority_seat = "declare_attackers", None
     for i, creature in enumerate(attackers):
         defender = {"player": "p1"}
@@ -55,14 +66,19 @@ def combat(world, mode):
     yield offers(suffix, 1)
 
 
-def fake_main():
+def fake_main(mismatch=None):
     modes = ("order", "distinct")
     fake_v2_engine._scenarios = lambda: {
         f"Scenario:{mode}": Scenario(mode, fake_v2_engine.SCORING_DECKLIST, (),
                                      lambda world, mode=mode: combat(world, mode))
         for mode in modes
     }
-    return fake_v2_engine.serve(["--flags", "keywords"])
+    def mutate(step, message):
+        if step == mismatch and message["response_type"] == "decision":
+            message["seat_decision"]["observation"]["players"][0]["life"] += 1
+        return message
+
+    return fake_v2_engine.serve(["--flags", "keywords"], mutate=mutate)
 
 
 SECRET = RunSecret.from_hex("23" * 32)
@@ -77,7 +93,7 @@ def panel_config(tmp_path):
 
 @pytest.fixture
 def source(tmp_path):
-    def load(mode):
+    def load(mode, *, include_game=False):
         deck = DeckSpec(catalog_id=f"Scenario:{mode}")
         config = replace(panel_config(tmp_path), format="pauper-bo1", deck_pool=(deck,),
                          engine_command=(sys.executable, str(Path(__file__).resolve())), workers=1)
@@ -90,7 +106,8 @@ def source(tmp_path):
         transcript = tmp_path / "example.jsonl"
         with gzip.open(game.transcript, "rb") as src, transcript.open("wb") as dst:
             shutil.copyfileobj(src, dst)
-        return config, probe._engine_exchanges(transcript)
+        exchanges = probe._engine_exchanges(transcript)
+        return (config, exchanges, game) if include_game else (config, exchanges)
     return load
 
 
@@ -252,5 +269,229 @@ def test_corpus_completion_or_frozen_overflow_stop(tmp_path, monkeypatch, forced
             assert probe.engine_records.sha(out / record["transcript"]) == record["sha256"]
 
 
+def fake_agent(mode):
+    """A kit-like subprocess with singleton history and durable Front evidence."""
+    root = Path(os.environ["KIT_LOG_DIR"])
+    detail = {}
+    names = {}
+    with (root / "requests.jsonl").open("x", encoding="utf-8") as requests:
+        while line := wire.read_line(sys.stdin.buffer):
+            req = wire.strict_json_loads(line)
+            response = {"protocol": req["protocol"], "request_id": req["request_id"], "response_type": "ack"}
+            event = req["request_type"]
+            requests.write(json.dumps(req) + "\n")
+            if event == "hello":
+                response |= {"response_type": "hello_ok", "protocol_minor": 0,
+                             "bot": {"name": probe.MCTS, "version": probe.VERSIONS[probe.MCTS]}, "requires": {}}
+            elif event == "game_start":
+                detail = {"game_id": req["game_id"], "seat": req["seat"]}
+                directory = root / "agent-private"
+                directory.mkdir()
+                log = (root / f"{req['game_id']}-{req['seat']}.jsonl" if mode == "legacy"
+                       else directory / "front.jsonl")
+                (directory / "runner-stderr.log").touch()
+                if mode != "missing":
+                    log.write_text(json.dumps({"event": "game_start", **detail}) + "\n", encoding="utf-8")
+                if mode in ("marker", "unreadable", "unmatched"):
+                    target = directory if mode != "unmatched" else root
+                    (target / "runner-refusal-1.json").write_bytes(
+                        b'{"event":"runner_start_refused"}' if mode != "unreadable" else b'\xFF')
+                if mode == "stderr":
+                    print("XMage kit launch refused: bad pinned setup", file=sys.stderr)
+                if mode == "runner_stderr":
+                    (directory / "runner-stderr.log").write_text("XMage kit launch refused: bad pinned setup")
+            elif event == "choose":
+                sd = req["decision"]
+                for player in sd["observation"]["players"]:
+                    for obj in player["battlefield"]:
+                        names.setdefault(obj["object_id"], obj["card_name"])
+                if probe.combat_kind(sd) == "play_land":
+                    assert len(sd["candidates"]) == 1 and sd["candidates"][0]["candidate_id"] == 0
+                    index, tag, cap = (99 if mode == "seat_then_entry_hash" else 0), "bot", None
+                else:
+                    original = sd["candidates"][0]["semantic"]["blocker"]["object_id"]
+                    assert names[original] == "Grizzly Bears"
+                    substep = sd["group"]["substep_index"]
+                    index, tag, cap = ((1, "wrapper", "deadline_interrupt") if substep == 0
+                                       else (2, "cap", "runner_killed"))
+                    if mode == "interrupted" and substep == 0:
+                        tag = "bot"
+                    if mode == "seat_failure" and substep == 1:
+                        index = 99
+                if log.exists() and (mode != "missing_row" or cap != "runner_killed"):
+                    with log.open("a", encoding="utf-8") as stream:
+                        stream.write(json.dumps({"event": "decision", **detail, "seat_step": sd["seat_step"],
+                                                 "cap": cap}) + "\n")
+                response |= {"response_type": "choice", "selection": {"candidate_id": index},
+                             "x_kit": {"tag": tag, "path": "combat_anchor"}}
+            sys.stdout.buffer.write(wire.canonical_json_line(response))
+            sys.stdout.buffer.flush()
+    return 0
+
+
+@pytest.fixture
+def query_case(source, tmp_path):
+    config, exchanges, game = source("distinct", include_game=True)
+    _, block = probe.original_groups(exchanges)
+    group = {"game_index": 6, "deck_index": 0, "seat": "p1", "kind": probe.BLOCK,
+             "group_id": block.entry["group"]["group_id"], "first_step": block.first_step,
+             "group_entry_sha256": probe.canonical_sha(block.decisions[0])}
+    corpus = {"groups": [group], "records": {"6": {
+        "transcript": game.transcript.relative_to(tmp_path).as_posix(), "starts": game.starts,
+        "sha256": probe.engine_records.sha(game.transcript),
+    }}}
+    return config, corpus, block
+
+
+PINS = {"probe_sha256": "corpus pin", "query_plan_sha256": "plan pin"}
+
+
+def invoke_query(config, corpus, mode, directory):
+    bot = BotSpec(probe.MCTS, probe.VERSIONS[probe.MCTS], "subprocess",
+                  command=(sys.executable, str(Path(__file__).resolve()), "--probe-agent", mode))
+    out = directory / "run"
+    return probe.query(config, bot, corpus, directory / "PROBE-SET.json", out, pins=PINS)
+
+
+@pytest.mark.parametrize("mode", ["ok", "legacy", "interrupted"])
+def test_query_replays_renamed_history_and_steps_coupled_choices(query_case, tmp_path, mode):
+    config, corpus, block = query_case
+    assert invoke_query(config, corpus, mode, tmp_path) == 0
+    out = tmp_path / "run"
+    answer = probe.read_json(out / "answers" / f"{probe.MCTS}.jsonl")
+    assert answer["status"] == "ok"
+    assert answer["wire_tags"] == ({"cap": 1} if mode == "interrupted" else {"cap": 1, "wrapper": 1})
+    assert answer["watchdog"] == {"deadline_interrupt": 1, "runner_killed": 1}
+    assert {tuple(pair) for pair in answer["pairs"]} != block.pairs
+    assert len(answer["pairs"]) == 2
+    session = out / "sessions" / probe.MCTS / "0" / "evidence"
+    requests = [json.loads(line) for line in (session / "requests.jsonl").read_text().splitlines()]
+    assert requests[1]["agent_seed"] == SECRET.agent_seed(6, "p1")
+    choices = [request for request in requests if request["request_type"] == "choose"]
+    assert [r["decision"]["seat_step"] for r in choices] == [0, 1, 2]
+    assert all(r["clock"] == probe.PROBE_CLOCK.to_json() for r in choices)
+    assert probe.combat_kind(choices[0]["decision"]) == "play_land"
+    assert requests[-1]["request_type"] == "game_over"
+
+
+@pytest.mark.parametrize("mode", [
+    "marker", "unreadable", "stderr", "runner_stderr", "prefix_hash", "entry_hash", "seat_then_entry_hash",
+])
+def test_query_integrity_fault_invalidates_run_and_score(query_case, tmp_path, mode):
+    config, corpus, _ = query_case
+    if mode == "prefix_hash":
+        config = replace(config, engine_command=(*config.engine_command, "0"))
+    if mode.endswith("entry_hash"):
+        corpus["groups"][0]["group_entry_sha256"] = "bad hash"
+    error = probe.ReplayMismatch if mode.endswith("hash") else probe.RunnerRefusal
+    with pytest.raises(error):
+        invoke_query(config, corpus, mode, tmp_path)
+    out = tmp_path / "run"
+    invalid = probe.read_json(out / "INVALID.json")
+    assert error.__name__ in invalid["error"] and invalid["group_index"] == 0
+    with pytest.raises(ValueError, match="probe run is invalid"):
+        probe.score(corpus, out, pins=PINS, stage1={}, stage1_sha256="test", gate="host_hour")
+
+
+@pytest.mark.parametrize("mode", ["missing", "missing_row", "unmatched", "seat_failure"])
+def test_query_distinguishes_incomplete_evidence_from_seat_failure(query_case, tmp_path, mode, monkeypatch):
+    config, corpus, _ = query_case
+    assert invoke_query(config, corpus, mode, tmp_path) == (mode != "seat_failure")
+    out = tmp_path / "run"
+    monkeypatch.setattr(probe, "ROSTER", (probe.MCTS, probe.BASELINE))
+    if mode != "seat_failure":
+        with pytest.raises(ValueError, match="incomplete or invalid session evidence"):
+            probe.read_answers(out, corpus, PINS)
+    else:
+        row = probe.read_json(out / "answers" / f"{probe.MCTS}.jsonl")
+        assert (row["status"], row["failure"], row["pairs"]) == ("seat_failure", "invalid_selection", None)
+    assert not (out / "INVALID.json").exists()
+
+
+def test_full_score_binds_answers_and_counts_disagreement(tmp_path):
+    groups = [{"deck_index": deck, "kind": kind}
+              for deck in range(16) for kind in probe.KINDS for _ in range(8)]
+    corpus = {"groups": groups}
+    directory = tmp_path / "answers"
+    directory.mkdir()
+    mad = "kit-mad-k"
+    for bot in probe.ROSTER:
+        rows = [{**PINS, "bot": bot, "group_index": i,
+                 "status": "seat_failure" if bot == "xmage-mad7-fair-s4" and i == 1 else "ok",
+                 "pairs": [["b", "a"]] if (bot == probe.MCTS and i < 39 or bot == mad and 39 <= i < 78) else [],
+                 "wire_tags": {"wrapper": 1, "cap": 2} if i == 1 else {},
+                 "watchdog": {"deadline_interrupt": 1} if i == 1 else {}}
+                for i in range(256)]
+        path = directory / f"{bot}.jsonl"
+        path.write_bytes(b"".join(wire.canonical_json_line(row) for row in rows))
+        probe.engine_records.put(path.with_suffix(".json"), {**PINS, "bot": bot, "sha256": probe.engine_records.sha(path)})
+    stage1 = {**PINS, "candidates": {bot: {"natural": 32, "violations": 0, "wall_ms": 100}
+                                    for bot in probe.VERSIONS}}
+    assert probe.score(corpus, tmp_path, pins=PINS, stage1=stage1,
+                       stage1_sha256="test", gate="host_hour") == [probe.MCTS, mad]
+    selection = probe.read_json(tmp_path / "SELECTION.json")
+    assert selection["distances"][probe.MCTS][mad]["m"] == 78
+    assert selection["distances"][probe.MCTS][probe.BASELINE]["m"] == 39
+    assert selection["distances"][mad]["xmage-mad7-fair-s4"] is None
+    assert selection["probe_evidence"][probe.MCTS] == {"wire_tags": {"wrapper": 1, "cap": 2},
+                                                       "watchdog": {"deadline_interrupt": 1}, "seat_failures": 0}
+    (directory / f"{mad}.jsonl").write_text("tampered")
+    with pytest.raises(ValueError, match="input changed"):
+        probe.read_answers(tmp_path, corpus, PINS)
+
+
+def test_block_order_does_not_change_disagreement():
+    groups = [{"deck_index": 0, "kind": probe.BLOCK}]
+    pairs = [["B", "A0"], ["B", "A1"]]
+    assert probe.disagreement(groups, [pairs], [pairs[::-1]], 1, 20)["m"] == 0
+    assert probe.disagreement(groups, [pairs], [pairs[:1]], 1, 20)["block"] == 1
+
+
+def test_corpus_pin_refuses_tampered_file(tmp_path):
+    path = tmp_path / "PROBE-SET.json"
+    path.write_text('{"corpus":"original"}')
+    digest = probe.engine_records.sha(path)
+    path.write_text('{"corpus":"altered"}')
+    with pytest.raises(ValueError, match="input changed"):
+        probe.read_corpus(path, digest)
+
+
+def test_threshold_and_score_blind_tie_breaks():
+    mad, second, third = "kit-mad-k", "xmage-mad7-fair-s4", "xmage-mad7-fair-s5"
+    choices = (mad, second, third, probe.MCTS)
+    stages = {bot: {"wall_ms": 100, "wall_ms_16": 11, "natural": 32, "violations": 0, "score": 1}
+              for bot in choices}
+    stages[second]["score"] = 32
+    names = (*choices, probe.BASELINE)
+    distances = {a: {b: {"m": 38} for b in names} for a in names}
+
+    def distance(a, b, m):
+        distances[a][b] = distances[b][a] = {"m": m}
+
+    def finalists(gate="host_hour"):
+        return probe.select_finalists(distances, stages, gate, gnn_wall_ms_16=10)[0]
+
+    assert finalists() == []
+    distance(probe.MCTS, probe.BASELINE, 39)
+    distance(mad, probe.BASELINE, 40)
+    distance(second, probe.BASELINE, 40)
+    distance(third, probe.BASELINE, 42)
+    assert finalists() == [probe.MCTS]
+    for bot in (mad, second, third):
+        distance(probe.MCTS, bot, 39)
+    assert finalists() == [probe.MCTS, third]
+    stages[third]["wall_ms"] += 1
+    assert finalists() == [probe.MCTS, mad]
+    stages[probe.MCTS]["wall_ms_16"] = 12
+    assert finalists("gnn_relative") == [third]
+    for a, b in ((mad, second), (mad, third), (second, third)):
+        distance(a, b, 40)
+    assert finalists("gnn_relative") == [mad, second]
+    stages[third]["wall_ms"] -= 1
+    assert finalists("gnn_relative") == [third, mad]
+
+
 if __name__ == "__main__":
-    raise SystemExit(fake_main())
+    if sys.argv[1:2] == ["--probe-agent"]:
+        raise SystemExit(fake_agent(sys.argv[2]))
+    raise SystemExit(fake_main(int(sys.argv[1]) if len(sys.argv) > 1 else None))

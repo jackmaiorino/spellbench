@@ -1,33 +1,45 @@
-"""Build the unrated FDN v1 combat corpus under a frozen probe secret.
+"""Record, query and score the unrated FDN v1 combat probe.
 
-Run the record stage on the authorized run host under its compute guard.
-The output directory must be new and outside the benchmark and snapshot stores.
+Run record and query on the authorized run host under its compute guard.
+Use a fresh output directory for each corpus and each declared query run.
+All outputs go outside the benchmark and snapshot stores.
 """
 
 from __future__ import annotations
 
 import argparse
 from collections import Counter, defaultdict
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from functools import partial
 import gzip
 import hashlib
+from io import BytesIO
+from itertools import combinations
+import json
 import os
 import shutil
 import sys
 from pathlib import Path
+from threading import Event
+from time import monotonic_ns
 
 from spellbench import wire
+from spellbench.agent_messages import AgentTerminal, Clock, choose_payload, game_over_payload
 from spellbench.arena import engine_records
-from spellbench.arena.config import CONFIG_SCHEMA, BotSpec, TournamentConfig, TournamentError
-from spellbench.arena.drivers import BuiltinDriver
+from spellbench.arena.config import CONFIG_SCHEMA, BotSpec, TournamentConfig, TournamentError, _bot_spec_from_json
+from spellbench.arena.drivers import BuiltinDriver, SubprocessDriver, bot_environment
 from spellbench.arena.executor import execute
+from spellbench.arena.ratings import _SplitMix64, _unbiased_index
+from spellbench.arena.recorded_replay import _checked
 from spellbench.arena.schedule import EnginePin, GameContext, game_setup, preflight
 from spellbench.conformance import _engine_exchanges
-from spellbench.errors import EngineError
+from spellbench.errors import EngineError, SpellbenchError
+from spellbench.host.agent_process import AgentProcess
 from spellbench.host.engine_process import EngineProcess
-from spellbench.host.game import GameResult, play_game
+from spellbench.host.game import GameResult, _invalid_answer, play_game
+from spellbench.host.seat import SeatFailure
 from spellbench.host.validator import LiveValidator
 from spellbench.messages import Decision, ResetRequest, Selection, Terminal
 from spellbench.run_secret import RunSecret
@@ -48,10 +60,32 @@ SEATS = ("p0", "p1")
 QUOTA, OVERFLOW_PAIRS, WORKERS = 8, 8, 4
 HEURISTIC = BotSpec(name="heuristic", version="2.0.0", type="builtin")
 UNIFORM = BotSpec(name="uniform", version="2.0.0", type="builtin", seed=11)
+MCTS = "kit-mcts"
+BASELINE = HEURISTIC.name
+VERSIONS = {
+    "kit-mad-k": "0.3.0+a49c05ddab71",
+    MCTS: "0.3.0+068718d79078",
+    **{f"xmage-mad7-fair-s{i}": f"0.3.0+{suffix}" for i, suffix in enumerate((
+        "f1d46b1befaf", "bd1013c8bc4c", "022b50927f6d", "5ec0ec9dcef4",
+        "f19e6ba99616", "72bfa97a5715", "781a9dd6f9b7",
+    ), 4)},
+}
+ROSTER = (BASELINE, *sorted(VERSIONS))
+PROBE_CLOCK = Clock(remaining_ms=3_600_000, max_decision_ms=600_000)
+MIN_DISTANCE = 39
+REFUSAL = "XMage kit launch refused"
 
 
 class ReplayMismatch(ValueError):
     """The fresh engine failed to reproduce the recorded original prefix."""
+
+
+class RunnerRefusal(ValueError):
+    """The launcher refused runtime setup for a matched probe session."""
+
+
+class QueryCancelled(Exception):
+    """A parallel probe session stopped after another session failed."""
 
 
 def read_json(path):
@@ -441,6 +475,476 @@ def record_corpus(config, secret, out, *, plan_sha256):
     return engine_records.sha(manifest)
 
 
+def read_corpus(path, checksum):
+    corpus = wire.strict_json_loads(_checked(path, checksum))
+    decks = read_json(SOURCE_BOARD)["deck_pool"]
+    groups = corpus["groups"]
+    if (corpus["schema"] != "spellbench-fdn-combat-probe/v1" or corpus["decks"] != decks
+            or Counter((g["deck_index"], g["kind"]) for g in groups)
+            != {(d, kind): QUOTA for d in range(len(decks)) for kind in KINDS}
+            or len({(g["game_index"], g["seat"]) for g in groups}) != len(groups)
+            or len({(g["deck_index"], g["projection_sha256"]) for g in groups}) != len(groups)):
+        raise ValueError("probe corpus differs from the frozen deck, group or deduplication contract")
+    return corpus
+
+
+def read_transcript(corpus_dir, record, directory):
+    compressed = corpus_dir / record["transcript"]
+    if not compressed.resolve().is_relative_to(corpus_dir.resolve()):
+        raise ValueError("recorded transcript is outside the corpus")
+    raw = directory / "engine.jsonl"
+    try:
+        try:
+            pinned_bytes = _checked(compressed, record["sha256"])
+        except ValueError as error:
+            raise ReplayMismatch("compressed transcript differs from the frozen corpus") from error
+        with gzip.GzipFile(fileobj=BytesIO(pinned_bytes), mode="rb") as source, raw.open("xb") as target:
+            shutil.copyfileobj(source, target)
+        return _engine_exchanges(raw)
+    finally:
+        raw.unlink(missing_ok=True)
+
+
+class ProbeAgent(AgentProcess):
+    """Keep the wire extension the ordinary Choice intentionally discards."""
+
+    def _exchange(self, *args, **kwargs):
+        request_id, response = super()._exchange(*args, **kwargs)
+        tag = response.get("x_kit")
+        self.wire_tag = tag.get("tag") if isinstance(tag, dict) else None
+        return request_id, response
+
+
+def confirm_exit(peer):
+    if peer._proc.poll() is None:
+        raise ValueError("probe session process did not exit after cleanup")
+
+
+def front_evidence(root, game_id, seat, seat_steps, process_stderr):
+    """Return watchdog evidence from the one Front session matching this game and seat."""
+    matched = []
+    legacy = root / f"{game_id}-{seat}.jsonl"
+    for path in [legacy, *sorted(root.glob("*/front.jsonl"))]:
+        try:
+            lines = path.read_bytes().splitlines()
+        except OSError:
+            continue
+        malformed = False
+        rows = []
+        for line in lines:
+            try:
+                row = json.loads(line)
+            except ValueError:
+                malformed = True
+                continue
+            if isinstance(row, dict):
+                rows.append(row)
+            else:
+                malformed = True
+        starts = [row for row in rows if row.get("event") == "game_start"]
+        if len(starts) == 1 and (starts[0].get("game_id"), starts[0].get("seat")) == (game_id, seat):
+            matched.append((path, rows, malformed))
+
+    markers = set(root.rglob("runner-refusal-*.json"))
+    stderr_paths = set(root.rglob("runner-stderr.log"))
+    stderr_signals, unreadable = set(), set()
+    for path in stderr_paths:
+        try:
+            if REFUSAL in path.read_text(encoding="utf-8", errors="replace"):
+                stderr_signals.add(path)
+        except OSError:
+            unreadable.add(path)
+    if len(matched) != 1:
+        return None
+    path, rows, malformed = matched[0]
+    if (REFUSAL in process_stderr
+            or any(signal.parent == path.parent for signal in markers | stderr_signals)):
+        # The marker's existence is the refusal signal, including partial/unreadable JSON.
+        raise RunnerRefusal(f"kit runtime setup refused for {game_id} {seat}")
+    if malformed or markers or stderr_signals or unreadable:
+        return None
+    if path != legacy and path.with_name("runner-stderr.log") not in stderr_paths:
+        return None
+    joined = [row for row in rows if row.get("event") == "decision" and row.get("game_id") == game_id
+              and type(row.get("seat_step")) is int and row["seat_step"] in seat_steps]
+    if Counter(row["seat_step"] for row in joined) != Counter(seat_steps):
+        return None
+    return dict(Counter(row["cap"] for row in joined if isinstance(row.get("cap"), str) and row["cap"]))
+
+
+def probe_choice(driver, game_id, sd):
+    # The original decision and any synthetic history must never alias a bot's input.
+    payload = choose_payload(game_id=game_id, seat_decision=sd, clock=PROBE_CLOCK)
+    started = monotonic_ns()
+    choice = driver.choose(wire.strict_json_loads(wire.canonical_json_dumps(payload)),
+                           timeout_s=PROBE_CLOCK.max_decision_ms / 1000)
+    if monotonic_ns() - started > PROBE_CLOCK.max_decision_ms * 1_000_000:
+        raise SeatFailure("timeout", "answer exceeded the fixed probe clock")
+    if (detail := _invalid_answer(sd, choice)) is not None:
+        raise SeatFailure("invalid_selection", detail)
+    return choice.candidate_id
+
+
+def query_session(config, bot, group, record, corpus_dir, session, cancelled):
+    session.mkdir()
+    evidence, work = session / "evidence", session / "agent-work"
+    exchanges = read_transcript(corpus_dir, record, session)
+    start = record["starts"][group["seat"]]
+    game_id = start["game_id"]
+    tc = config.time_control
+    capture = None
+    searched_at = []
+    tags, pairs, timings = Counter(), set(), []
+    begun = monotonic_ns()
+
+    def agent_factory():
+        nonlocal capture
+        command = engine_records.work_command(bot.command, work)
+        capture = ProbeAgent(command, startup_timeout_s=tc.startup_ms / 1000,
+                             env={**bot_environment(), "KIT_LOG_DIR": str(evidence)})
+        return capture
+
+    driver = (BuiltinDriver(bot) if bot.type == "builtin" else
+              SubprocessDriver(bot, startup_ms=tc.startup_ms, agent_factory=agent_factory))
+    command = engine_records.work_command(config.engine_command, session / "engine-work")
+    failure = None
+    with ExitStack() as stack:
+        def close_agent():
+            driver.close()
+            if capture is not None:
+                confirm_exit(capture._peer)
+
+        stack.callback(ensure_engine_cleanup, session / "engine-work")
+        if bot.type == "subprocess":
+            stack.callback(ensure_engine_cleanup, work)
+            evidence.mkdir()
+        stack.callback(close_agent)
+        with ThreadPoolExecutor(max_workers=1) as starter:
+            pending = starter.submit(driver.start, start, timeout_s=tc.game_start_ms / 1000)
+            try:
+                peer = wire.SubprocessPeer(command, timeout_s=tc.startup_ms / 1000)
+                stack.callback(confirm_exit, peer)
+                engine = stack.enter_context(EngineProcess(peer=peer))
+                replay = PrefixReplay(engine, exchanges, tc)
+            except SpellbenchError as error:
+                raise ReplayMismatch(f"original engine reset failed for {game_id}") from error
+            try:
+                pending.result()
+            except SeatFailure as error:
+                failure = error
+
+        final_prefix_step = group["first_step"]
+        sent = 0
+        # Keep verifying originals after a seat error, so an unverifiable entry
+        # can never be reported as a fault of the candidate.
+        for step in range(final_prefix_step + 1):
+            if cancelled.is_set():
+                raise QueryCancelled()
+            try:
+                sd = replay.original(step)
+                if step == final_prefix_step:
+                    if (canonical_sha(engine.last_response) != group["group_entry_sha256"]
+                            or sd["acting_seat"] != group["seat"] or combat_kind(sd) != group["kind"]
+                            or sd["group"]["group_id"] != group["group_id"] or sd["group"]["substep_index"] != 0):
+                        raise ReplayMismatch(f"probe group entry differs for {game_id}, step {step}")
+                    break
+                if failure is None and sd["acting_seat"] == group["seat"]:
+                    choice_id = exchanges[step + 2][1]["selection"]["candidate_id"]
+                    singleton = {**sd, "candidates": [{**sd["candidates"][choice_id], "candidate_id": 0}]}
+                    try:
+                        probe_choice(driver, game_id, singleton)
+                        sent += 1
+                    except SeatFailure as error:
+                        failure = error
+                replay.take_recorded(step, sd)
+            except SpellbenchError as error:
+                raise ReplayMismatch(f"original engine decision or selection failed for {game_id}, step {step}") from error
+
+        if failure is None:
+            count = sd["group"]["substep_count"]
+            for index in range(count):
+                if cancelled.is_set():
+                    raise QueryCancelled()
+                if index:
+                    if not isinstance(replay.response, Decision):
+                        raise ValueError(f"engine ended during live combat group for {game_id}")
+                    sd = replay.validator.check(replay.response)
+                    if (combat_kind(sd) != group["kind"] or sd["acting_seat"] != group["seat"]
+                            or sd["group"] != {"group_id": group["group_id"], "substep_index": index,
+                                               "substep_count": count}):
+                        raise ValueError(f"engine changed live combat group for {game_id}")
+                started = monotonic_ns()
+                try:
+                    chosen = probe_choice(driver, game_id, sd)
+                except SeatFailure as error:
+                    failure = error
+                    break
+                timings.append((monotonic_ns() - started) // 1_000_000)
+                searched_at.append(sd["seat_step"])
+                if capture is not None and capture.wire_tag in ("wrapper", "cap"):
+                    tags[capture.wire_tag] += 1
+                pair = combat_pair(sd["candidates"][chosen]["semantic"])
+                if pair is not None:
+                    pairs.add(pair)
+                replay.take(sd, chosen)
+                sent += 1
+
+        if failure is None:
+            if isinstance(replay.response, Terminal):
+                replay.validator.check_terminal(replay.response)
+                if replay.response.result.classification != "natural":
+                    raise ValueError(f"engine halted or truncated at the end of live combat for {game_id}")
+            payload = game_over_payload(game_id=game_id, terminal=AgentTerminal(
+                "halted", "halted", None, "fdn_probe_complete", sent))
+            try:
+                driver.game_over(payload, timeout_s=tc.game_start_ms / 1000)
+            except SeatFailure as error:
+                failure = error
+        close_agent()
+        watchdog = None if bot.type == "builtin" else front_evidence(
+            evidence, game_id, group["seat"], searched_at, "" if capture is None else capture.stderr_text())
+    status = "seat_failure" if failure else "ok"
+    if bot.type == "subprocess" and watchdog is None:
+        status = "incomplete_evidence"
+    return {"status": status, "failure": failure.cause if failure else None,
+            "pairs": sorted(pairs) if failure is None else None,
+            "wire_tags": dict(tags), "watchdog": watchdog,
+            "decision_ms": timings, "wall_ms": (monotonic_ns() - begun) // 1_000_000}
+
+
+def require_valid_run(out):
+    if (out / "INVALID.json").exists():
+        raise ValueError("probe run is invalid; start a newly declared run against the frozen corpus")
+
+
+def query(config, bot, corpus, corpus_path, out, *, pins):
+    """Run one candidate across the frozen corpus, with up to four sessions live."""
+    out.mkdir(exist_ok=True, parents=True)
+    require_valid_run(out)
+    lock = out / "QUERY.lock"
+    with lock.open("x"):
+        pass
+    try:
+        return query_locked(config, bot, corpus, corpus_path, out, pins=pins)
+    finally:
+        lock.unlink()
+
+
+def query_locked(config, bot, corpus, corpus_path, out, *, pins):
+    require_valid_run(out)
+    answers = engine_records.plain_path(out / "answers")
+    answers.mkdir(exist_ok=True)
+    directory = engine_records.plain_path(out / "sessions" / bot.name)
+    directory.mkdir(parents=True, exist_ok=False)
+    cancelled = Event()
+    indexed = iter(enumerate(corpus["groups"]))
+    rows = {}
+    failed_group = None
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        pending = {}
+
+        def submit():
+            item = next(indexed, None)
+            if item is not None:
+                index, group = item
+                record = corpus["records"][str(group["game_index"])]
+                future = pool.submit(query_session, config, bot, group, record, corpus_path.parent,
+                                     directory / str(index), cancelled)
+                pending[future] = index
+
+        for _ in range(WORKERS):
+            submit()
+        try:
+            while pending:
+                completed, _ = wait(pending, return_when=FIRST_COMPLETED)
+                for future in completed:
+                    index = pending.pop(future)
+                    try:
+                        row = future.result()
+                    except Exception:
+                        failed_group = index
+                        raise
+                    rows[index] = {**row, **pins, "group_index": index, "bot": bot.name}
+                for _ in completed:
+                    submit()
+        except BaseException as error:
+            cancelled.set()
+            for future in pending:
+                future.cancel()
+            engine_records.put(out / "INVALID.json", {**pins, "bot": bot.name,
+                                                      "group_index": failed_group,
+                                                      "error": f"{type(error).__name__}: {error}"})
+            raise
+
+    path = answers / f"{bot.name}.jsonl"
+    with path.open("xb") as handle:
+        for index in range(len(rows)):
+            # Pair tuples are stored as JSON arrays; read-time comparison is set-based.
+            handle.write((json.dumps(rows[index], sort_keys=True) + "\n").encode("utf-8"))
+        handle.flush()
+        os.fsync(handle.fileno())
+    engine_records.put(path.with_suffix(".json"), {**pins, "sha256": engine_records.sha(path), "bot": bot.name})
+    return sum(row["status"] == "incomplete_evidence" for row in rows.values())
+
+
+def read_answers(out, corpus, pins):
+    require_valid_run(out)
+    if (out / "QUERY.lock").exists():
+        raise ValueError("probe query is still active")
+    answers = {}
+    for bot in ROSTER:
+        path = out / "answers" / f"{bot}.jsonl"
+        receipt = read_json(path.with_suffix(".json"))
+        binding = {**pins, "bot": bot}
+        if any(receipt.get(key) != value for key, value in binding.items()):
+            raise ValueError(f"{bot} answer receipt has a different corpus or query plan pin")
+        rows = [wire.strict_json_loads(line) for line in _checked(path, receipt["sha256"]).splitlines()]
+        if (len(rows) != len(corpus["groups"])
+                or any(row["group_index"] != i or any(row.get(key) != val for key, val in binding.items())
+                       for i, row in enumerate(rows))):
+            raise ValueError(f"{bot} answers do not cover the frozen corpus")
+        if any(row["status"] not in ("ok", "seat_failure") for row in rows):
+            raise ValueError(f"{bot} has incomplete or invalid session evidence; scoring held")
+        answers[bot] = rows
+    if any(row["status"] != "ok" for row in answers[BASELINE]):
+        raise ValueError("heuristic has no complete verified answer set; scoring held")
+    return answers
+
+
+def disagreement(groups, left, right, bootstrap_seed, replicates):
+    """Return exact counts and percentile bootstrap endpoints over the 16 decks."""
+    deck_counts = [0] * 16
+    counts = Counter()
+    for group, a, b in zip(groups, left, right, strict=True):
+        # Canonical bytes normalize array shape while membership ignores order
+        # and duplicates, including reversed slots for one multi-block creature.
+        if ({wire.canonical_json_dumps(pair) for pair in a}
+                != {wire.canonical_json_dumps(pair) for pair in b}):
+            counts[group["kind"]] += 1
+            deck_counts[group["deck_index"]] += 1
+    rng = _SplitMix64(bootstrap_seed)
+    samples = sorted(sum(deck_counts[_unbiased_index(16, rng.next_u64)] for _ in range(16))
+                     for _ in range(replicates))
+    return {"m": sum(deck_counts), "by_deck": deck_counts, "attack": counts[ATTACK],
+            "block": counts[BLOCK], "ci95": [samples[(replicates - 1) // 40],
+                                             samples[(39 * (replicates - 1) + 39) // 40]]}
+
+
+def select_finalists(distances, stage1, gate, gnn_wall_ms_16=None):
+    def distance(a, b):
+        return distances[a][b]["m"]
+
+    def candidate_order(bot):
+        return stage1[bot]["wall_ms"], -distance(bot, BASELINE), bot
+
+    def positive_int(row, field):
+        value = row.get(field)
+        if type(value) is not int or value <= 0:
+            raise ValueError(f"Stage-1 receipt needs positive integer {field}")
+        return value
+
+    if gate not in ("host_hour", "gnn_relative"):
+        raise ValueError("unknown predeclared throughput gate")
+    if gate == "gnn_relative":
+        positive_int({"wall_ms_16": gnn_wall_ms_16}, "wall_ms_16")
+    eligibility = {}
+    for bot, receipt in stage1.items():
+        wall = positive_int(receipt, "wall_ms")
+        natural, violations = receipt.get("natural"), receipt.get("violations")
+        if type(natural) is not int or not 0 <= natural <= 32 or type(violations) is not int or violations < 0:
+            raise ValueError(f"{bot} has invalid Stage-1 reliability counts")
+        reliable = natural == 32 and violations == 0
+        throughput = (wall <= 7_200_000 if gate == "host_hour" else
+                      10 * positive_int(receipt, "wall_ms_16") <= 11 * gnn_wall_ms_16)
+        entry = distances[bot][BASELINE]
+        eligibility[bot] = {"reliability": reliable, "throughput": throughput,
+                            "probe_ok": entry is not None, "distinct": entry is not None and entry["m"] >= MIN_DISTANCE}
+
+    eligible = [bot for bot in sorted(stage1) if all(eligibility[bot].values())]
+    if MCTS in eligible:
+        partners = [bot for bot in eligible if bot != MCTS and distance(MCTS, bot) >= MIN_DISTANCE]
+        second = sorted(partners, key=lambda bot: (-distance(MCTS, bot), candidate_order(bot)))[:1]
+        return [MCTS, *second], eligibility
+
+    def pair_order(pair):
+        a, b = pair
+        da, db = distance(a, BASELINE), distance(b, BASELINE)
+        return (-distance(a, b), stage1[a]["wall_ms"] + stage1[b]["wall_ms"], -min(da, db), -max(da, db), pair)
+
+    pairs = [pair for pair in combinations(eligible, 2) if distance(*pair) >= MIN_DISTANCE]
+    if pairs:
+        return sorted(min(pairs, key=pair_order), key=candidate_order), eligibility
+    return sorted(eligible, key=lambda bot: (-distance(bot, BASELINE), candidate_order(bot)))[:1], eligibility
+
+
+def summarize_rows(rows):
+    wire_tags, watchdog = Counter({"wrapper": 0, "cap": 0}), Counter()
+    for row in rows:
+        wire_tags.update(row["wire_tags"])
+        watchdog.update(row["watchdog"] or {})
+    return {"seat_failures": sum(row["status"] == "seat_failure" for row in rows),
+            "wire_tags": dict(wire_tags), "watchdog": dict(watchdog)}
+
+
+def score(corpus, out, *, pins, stage1, stage1_sha256, gate):
+    answers = read_answers(out, corpus, pins)
+    if (stage1.get("query_plan_sha256") != pins["query_plan_sha256"]
+            or stage1.get("probe_sha256") != pins["probe_sha256"]
+            or set(stage1["candidates"]) != set(VERSIONS)):
+        raise ValueError("Stage-1 receipt differs from the registered probe and roster")
+    board = read_json(SOURCE_BOARD)
+    diagnostics = {bot: summarize_rows(rows) for bot, rows in answers.items()}
+    distances = {bot: {} for bot in ROSTER}
+    for a, b in (*combinations(ROSTER, 2), *((bot, bot) for bot in ROSTER)):
+        measured = None
+        if not diagnostics[a]["seat_failures"] and not diagnostics[b]["seat_failures"]:
+            measured = disagreement(corpus["groups"], [row["pairs"] for row in answers[a]],
+                                    [row["pairs"] for row in answers[b]], board["stats_seed"],
+                                    board["bootstrap_replicates"])
+        distances[a][b] = distances[b][a] = measured
+    finalists, gates = select_finalists(distances, stage1["candidates"], gate, stage1.get("gnn_wall_ms_16"))
+    summary = {**pins, "stage1_sha256": stage1_sha256, "throughput_gate": gate,
+               "finalists": finalists, "eligible_checks": gates, "stage1": stage1["candidates"],
+               "denominators": {"m": 256, "by_deck": 16, "attack": 128, "block": 128, "ci95": 256},
+               "distances": distances, "probe_evidence": diagnostics,
+               "bootstrap_seed": board["stats_seed"], "bootstrap_replicates": board["bootstrap_replicates"]}
+    table = [
+        "| Bot | Natural | Stage-1 wall ms | Games per host-hour | Disagreement vs heuristic | Attack | Block | 95% CI | Wrapper | Cap | Watchdog events | Seat failures | Finalist |",
+        "|---|---:|---:|---:|---:|---:|---:|---|---:|---:|---|---:|---:|",
+    ]
+    for bot in ROSTER:
+        diag, stats, m = diagnostics[bot], stage1["candidates"].get(bot, {}), distances[bot][BASELINE]
+        measured = (f"{m['m']}/256 | {m['attack']}/128 | {m['block']}/128 | "
+                    f"{m['ci95'][0] / 256:.3f} to {m['ci95'][1] / 256:.3f}" if m else "n/a | n/a | n/a | n/a")
+        watchdog = ", ".join(f"`{k}` {v}" for k, v in sorted(diag["watchdog"].items())) or "0"
+        slot = finalists.index(bot) + 1 if bot in finalists else ""
+        rate = f"{32 * 3_600_000 / stats['wall_ms']:.2f}" if stats else ""
+        table.append(f"| `{bot}` | {stats.get('natural', '')} | {stats.get('wall_ms', '')} | {rate} | {measured}"
+                     f" | {diag['wire_tags']['wrapper']} | {diag['wire_tags']['cap']} | {watchdog}"
+                     f" | {diag['seat_failures']} | {slot} |")
+    require_valid_run(out)
+    with (out / "SELECTION.md").open("x", encoding="utf-8") as report:
+        report.write("\n".join(table) + "\n")
+    engine_records.put(out / "SELECTION.json", summary)
+    return finalists
+
+
+def candidate_spec(plan, name):
+    if name == BASELINE:
+        return HEURISTIC
+    bot = _bot_spec_from_json(plan["bots"][name], f"query plan bot {name}")
+    command = bot.command
+    if (bot.type != "subprocess" or bot.name != name or bot.version != VERSIONS[name]
+            or len(command) < 2 or Path(command[1]).resolve() != ROOT / "python/tools/xmage_kit_entry.py"
+            or command.count("--work") != 1
+            or any(arg.startswith(("--log", "--runner-evidence")) for arg in command[2:])
+            or any(command.count(flag) != 1 or command[command.index(flag) + 1:][:1] != (pin,)
+                   for flag, pin in (("--build-sha256", OVERLAY_MANIFEST),
+                                     ("--engine-sha256", ENGINE_MANIFEST)))):
+        raise ValueError(f"{name} must use the verified kit launcher and frozen panel build")
+    return bot
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     stage = parser.add_subparsers(dest="stage", required=True)
@@ -448,18 +952,46 @@ def main(argv=None):
     record.add_argument("--plan", type=Path, required=True, help="JSON with probe_secret and engine_command")
     record.add_argument("--plan-sha256", required=True)
     record.add_argument("--out", type=Path, required=True)
+    query_parser = stage.add_parser("query", help="query one bot in a freshly declared probe run directory")
+    query_parser.add_argument("--bot", choices=ROSTER, required=True)
+    score_parser = stage.add_parser("score", help="score a complete set of combat probe answers")
+    score_parser.add_argument("--stage1", type=Path, required=True,
+                              help="JSON with probe_sha256, query_plan_sha256, and candidates keyed by bot name; "
+                                   "each candidate has natural, violations and wall_ms. The gnn_relative gate also "
+                                   "requires gnn_wall_ms_16 and each candidate's wall_ms_16")
+    score_parser.add_argument("--stage1-sha256", required=True)
+    for subcommand in (query_parser, score_parser):
+        subcommand.add_argument("--corpus", type=Path, required=True, help="path to frozen PROBE-SET.json")
+        subcommand.add_argument("--corpus-sha256", required=True)
+        subcommand.add_argument("--plan", type=Path, required=True,
+                                help="query JSON with engine_command and bots keyed by candidate name; "
+                                     "throughput_gate defaults to host_hour")
+        subcommand.add_argument("--plan-sha256", required=True)
+        subcommand.add_argument("--out", type=Path, required=True, help="shared probe run directory")
     args = parser.parse_args(argv)
     try:
-        raw = args.plan.read_bytes()
-        if hashlib.sha256(raw).hexdigest() != args.plan_sha256:
-            raise ValueError("probe plan differs from its SHA-256 pin")
-        plan = wire.strict_json_loads(raw)
-        digest = record_corpus(record_config(plan["engine_command"], args.out),
-                               RunSecret.from_hex(plan["probe_secret"]), args.out, plan_sha256=args.plan_sha256)
-    except (OSError, ValueError, TournamentError) as error:
+        plan = wire.strict_json_loads(_checked(args.plan, args.plan_sha256))
+        out = artifact_directory(args.out)
+        if args.stage == "record":
+            result = record_corpus(record_config(plan["engine_command"], out),
+                                   RunSecret.from_hex(plan["probe_secret"]), out, plan_sha256=args.plan_sha256)
+        else:
+            require_valid_run(out)
+            corpus = read_corpus(args.corpus, args.corpus_sha256)
+            pins = {"probe_sha256": args.corpus_sha256, "query_plan_sha256": args.plan_sha256}
+            if args.stage == "query":
+                result = query(record_config(plan["engine_command"], out), candidate_spec(plan, args.bot),
+                               corpus, args.corpus, out, pins=pins)
+                if result:
+                    raise ValueError(f"{result} sessions have incomplete evidence; scoring held")
+            else:
+                stage1 = wire.strict_json_loads(_checked(args.stage1, args.stage1_sha256))
+                result = score(corpus, out, pins=pins, stage1=stage1, stage1_sha256=args.stage1_sha256,
+                               gate=plan.get("throughput_gate", "host_hour"))
+    except (KeyError, OSError, ValueError, TournamentError, SpellbenchError) as error:
         print(f"FDN combat probe: {error}", file=sys.stderr)
         return 2
-    print(digest)
+    print(result)
     return 0
 
 
