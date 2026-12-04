@@ -458,6 +458,8 @@ def _refit_intervals(
     bootstrap_replicates: int,
     center: bool,
     label: str,
+    *,
+    expected_ids: set[str] | None = None,
 ) -> RatingBootstrap:
     """Refit every replicate, skip and count failed fits, and take percentile CIs."""
     samples: dict[str, list[float]] = {}
@@ -466,6 +468,9 @@ def _refit_intervals(
         try:
             fit = _fit_score_pairs(score_pairs, reference_id)
         except BtRatingError:
+            failed += 1
+            continue
+        if expected_ids is not None and {bot_id for bot_id, _ in fit.ratings_log_units} != expected_ids:
             failed += 1
             continue
         shift = math.fsum(rating for _, rating in fit.ratings_log_units) / len(fit.ratings_log_units) if center else 0.0
@@ -562,6 +567,19 @@ def deck_block_draws(deck_count: int, bootstrap_seed: int, bootstrap_replicates:
     )
 
 
+def _validate_deck_draws(draws: Sequence[Sequence[int]], deck_count: int) -> None:
+    if type(deck_count) is not int or not 0 < deck_count <= _MAX_PAIR_COUNT:
+        raise ValueError("deck_count out of range")
+    if not draws:
+        raise ValueError("draws must contain at least one replicate")
+    for draw in draws:
+        if not draw:
+            raise ValueError("a replicate must draw at least one deck")
+        for deck in draw:
+            if type(deck) is not int or not 0 <= deck < deck_count:
+                raise ValueError(f"drawn deck index {deck!r} is outside the {deck_count} decks")
+
+
 def _block_sums(matchup: MatchupPairs, deck_count: int) -> tuple[list[int], list[int]]:
     """A matchup's half-point sum and complete-pair count on each pool deck."""
     if len(matchup.pair_blocks) != len(matchup.pair_totals):
@@ -596,6 +614,7 @@ def deck_block_score_interval(
     matchup: MatchupPairs, draws: Sequence[Sequence[int]], deck_count: int
 ) -> BlockScoreInterval:
     """Percentile 95% interval of one matchup's score over the board's deck draws."""
+    _validate_deck_draws(draws, deck_count)
     sums, counts = _block_sums(matchup, deck_count)
     scores: list[Fraction] = []
     empty = 0
@@ -629,11 +648,13 @@ def deck_block_rating_bootstrap(
     deck of ``draws[r]``, with multiplicity (a deck drawn twice counts its
     pairs twice). A matchup with no pair in the resample is left out of that
     refit, as a matchup with no complete pair is left out of the point fit.
-    The refit, the virtual draws, failed-fit counting and the percentiles
-    are those of :func:`paired_rating_bootstrap`.
+    A refit must cover every bot in ``matchups`` to count as successful.
+    The virtual draws and percentiles follow :func:`paired_rating_bootstrap`.
     """
     if type(virtual_draws) is not int or virtual_draws < 0:
         raise ValueError("virtual_draws must be a nonnegative integer")
+    _validate_deck_draws(draws, deck_count)
+    expected_ids = {bot_id for matchup in matchups for bot_id in (matchup.a_id, matchup.b_id)}
     blocks = [(matchup, *_block_sums(matchup, deck_count)) for matchup in matchups]
 
     def replicates() -> Iterator[list[_ScorePair]]:
@@ -654,4 +675,5 @@ def deck_block_rating_bootstrap(
                 )
             yield score_pairs
 
-    return _refit_intervals(replicates(), reference_id, len(draws), center, "deck-block rating bootstrap")
+    return _refit_intervals(replicates(), reference_id, len(draws), center, "deck-block rating bootstrap",
+                            expected_ids=expected_ids)

@@ -794,6 +794,8 @@ def parse_benchmark(value: Any) -> Benchmark:
         deferred_entrants=tuple(deferred),
         export_blocks=export,
     )
+    if bootstrap_unit == "deck" and len(benchmark.deck_pool) < 2:
+        raise BenchmarkError('benchmark.bootstrap_unit: "deck" requires at least two pool decks')
     if benchmark.pairing == _ALL_PAIRS and benchmark.pairs_per_deck % len(benchmark.deck_pool):
         raise BenchmarkError(
             f"{context}.pairs_per_deck: all_pairs plays every one of the {len(benchmark.deck_pool) ** 2} ordered deck "

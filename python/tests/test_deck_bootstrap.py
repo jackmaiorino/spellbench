@@ -10,13 +10,14 @@ from typing import Any
 
 import pytest
 
-from arena_helpers import builtin, leaderboard as read_leaderboard, make_config, roomy_machine, run
+from arena_helpers import builtin, leaderboard as read_leaderboard, make_config, roomy_machine, run, subprocess_bot
 from spellbench.arena import leaderboard, ratings, registry, store
 from spellbench.arena.config import TournamentConfig, TournamentError
 from spellbench.arena.ledger import LEDGER_SCHEMA, parse_ledger
 from spellbench.arena.validate import validate_tournament_dir
 from spellbench.bench import definition, panel
 from spellbench.bench.definition import BenchmarkError
+from spellbench.human import session
 from test_bench_definition import _value
 from test_ladder import ladder_value
 from test_ledger import A, B, row
@@ -72,12 +73,57 @@ def test_deck_draws_are_deterministic_and_use_the_whole_pool() -> None:
 def test_a_deck_drawn_twice_counts_its_pairs_twice_and_the_prior_once() -> None:
     # Deck 0 holds two pairs (totals 4 and 4), deck 1 one pair (total 0).
     pairs = ratings.MatchupPairs(a_id="x", b_id="y", pair_totals=(4, 4, 0), pair_blocks=(0, 0, 1))
-    interval = ratings.deck_block_score_interval(pairs, [(0, 0)] * 1000, 2)
-    assert interval.lower == interval.upper == Fraction(16, 16)  # four pairs, every half-point to x
-    boot = ratings.deck_block_rating_bootstrap([pairs], "y", draws=[(0, 1)] * 1000, deck_count=2, virtual_draws=1)
-    # One draw of each deck: 8 of 12 half-points, plus the one virtual drawn game per side, once.
-    ((_, lower, upper), _) = boot.intervals
-    assert lower == upper == pytest.approx(math.log((8 + 1) / (4 + 1)))
+    interval = ratings.deck_block_score_interval(pairs, [(0, 0, 1)] * 1000, 3)
+    assert interval.lower == interval.upper == Fraction(4, 5)
+    boot = ratings.deck_block_rating_bootstrap([pairs], "y", draws=[(0, 0)] * 1000, deck_count=2, virtual_draws=1)
+    ((bot_id, lower, upper), _) = boot.intervals
+    assert bot_id == "x"
+    assert (lower, upper) == pytest.approx((math.log(17), math.log(17)))
+
+
+def test_every_matchup_refits_on_the_same_draw() -> None:
+    matchups = [ratings.MatchupPairs("a", "b", (4, 0), (0, 1)),
+                ratings.MatchupPairs("b", "c", (0, 4), (0, 1))]
+    draws = [(0, 0), (1, 1)] * 500
+    boot = ratings.deck_block_rating_bootstrap(matchups, "a", draws=draws, deck_count=2, virtual_draws=1)
+    intervals = {bot_id: (lower, upper) for bot_id, lower, upper in boot.intervals}
+    assert boot.failed_replicates == 0
+    assert intervals["b"] == pytest.approx((-math.log(9), math.log(9)))
+    assert intervals["c"] == pytest.approx((0, 0), abs=1e-8)
+
+
+@pytest.mark.parametrize("empty", [7, 1000, 1001])
+def test_draws_that_isolate_a_bot_count_as_failed_refits(empty: int) -> None:
+    ab = ratings.MatchupPairs("a", "b", (2, 2, 2, 2), (0, 1, 2, 3))
+    bc = ratings.MatchupPairs("b", "c", (2, 2, 2), (0, 1, 2))
+    draws = [(0, 1, 2, 3)] * (2000 - empty) + [(3, 3, 3, 3)] * empty
+    interval = ratings.deck_block_score_interval(bc, draws, 4)
+    assert interval.replicates == 2000 and interval.empty_replicates == empty
+    if empty > 1000:
+        assert interval.lower is None and interval.upper is None
+        with pytest.raises(ratings.BtRatingError, match="1001/2000 replicate fits failed"):
+            ratings.deck_block_rating_bootstrap([ab, bc], "a", draws=draws, deck_count=4, virtual_draws=1)
+    else:
+        assert interval.lower == interval.upper == Fraction(1, 2)
+        boot = ratings.deck_block_rating_bootstrap([ab, bc], "a", draws=draws, deck_count=4, virtual_draws=1)
+        assert boot.replicates == 2000 and boot.failed_replicates == empty
+        assert boot.intervals == (("a", 0, 0), ("b", 0, 0), ("c", 0, 0))
+
+
+@pytest.mark.parametrize(("draws", "deck_count", "message"), [
+    ([], 2, "at least one replicate"),
+    ([()], 2, "at least one deck"),
+    ([(0, 0)], 0, "deck_count out of range"),
+    ([(0, 0)], -1, "deck_count out of range"),
+    ([(0, -1)], 2, "drawn deck index -1 is outside"),
+    ([(0, 2)], 2, "drawn deck index 2 is outside"),
+])
+def test_deck_bootstraps_reject_invalid_draws(draws: list[tuple[int, ...]], deck_count: int, message: str) -> None:
+    pairs = ratings.MatchupPairs("a", "b", (2,), (0,))
+    with pytest.raises(ValueError, match=message):
+        ratings.deck_block_score_interval(pairs, draws, deck_count)
+    with pytest.raises(ValueError, match=message):
+        ratings.deck_block_rating_bootstrap([pairs], "a", draws=draws, deck_count=deck_count)
 
 
 def test_the_pair_bootstrap_ignores_deck_labels() -> None:
@@ -124,6 +170,28 @@ def test_lumpy_decks_widen_the_deck_resampled_intervals() -> None:
     assert deck_doc["slices"] == pair_doc["slices"]
 
 
+def test_two_bot_board_rating_and_score_endpoints_agree() -> None:
+    document, _ = _build(_lumpy_rows(decks=4, pairs_per_deck=2), "deck")
+    (matchup,) = document["matchups"]
+    # With a anchored, b's rating increases as a's score decreases. Every draw takes eight pairs.
+    total = 4 * matchup["complete_pairs"]
+    expected = []
+    for endpoint in ("upper", "lower"):
+        bound = matchup["a_score_ci95"][endpoint]
+        score = 1 - Fraction(bound["num"], bound["den"])
+        expected.append(ratings.rating_e6(math.log((total * score + 1) / (total * (1 - score) + 1))))
+    b = next(item for item in document["rows"] if item["name"] == "b")
+    assert expected[0] < expected[1]
+    assert b["ci95_log_units_e6"] == expected
+
+
+def test_ratings_readme_describes_the_deck_interval_scope() -> None:
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    section = readme.split("## Ratings\n", 1)[1].split("\n## ", 1)[0]
+    assert "deck-resampled intervals" in section
+    assert "sensitivity to the deck mix within the pool" in section
+
+
 def test_the_deck_unit_refuses_off_mirror_games() -> None:
     rows = _lumpy_rows(decks=2, pairs_per_deck=1)
     rows[0] = {**rows[0], "decks": [_deck(0), _deck(1)]}
@@ -140,10 +208,16 @@ def test_the_published_fdn_run_under_the_deck_unit() -> None:
     config = TournamentConfig.from_json(json.loads((run_dir / "config.json").read_text(encoding="utf-8")))
     rows = parse_ledger(store.read_jsonl(run_dir / "matches.jsonl", schema=LEDGER_SCHEMA))
     by_name = {entry.name: entry for entry in registry.read_registry(run_dir / "registry.json")}
-    document, _ = leaderboard.build_leaderboard(
-        rows, [by_name[spec.name] for spec in config.bots], anchor_bot_id=by_name[config.rating_anchor].bot_id,
+    entries = [by_name[spec.name] for spec in config.bots]
+    options = dict(anchor_bot_id=by_name[config.rating_anchor].bot_id,
         base_seed=config.stats_seed, bootstrap_replicates=config.bootstrap_replicates, format=config.format,
-        schema=leaderboard.LEADERBOARD_SCHEMA_V2, deck_slices=config.deck_slices, bootstrap_unit="deck")
+        schema=leaderboard.LEADERBOARD_SCHEMA_V2, deck_slices=config.deck_slices)
+    pair_document, _ = leaderboard.build_leaderboard(rows, entries, **options)
+    pair_matchup = next(item for item in pair_document["matchups"] if item["b_name"] == "heuristic")
+    published = next(item for item in read_leaderboard(run_dir)["matchups"] if item["b_name"] == "heuristic")
+    assert pair_matchup["a_score_ci95"] == published["a_score_ci95"]
+
+    document, _ = leaderboard.build_leaderboard(rows, entries, bootstrap_unit="deck", **options)
     matchup = next(item for item in document["matchups"] if item["b_name"] == "heuristic")
     assert matchup["a_name"] == "draftzero-fdn-gnn-100-fair"
     assert matchup["a_score_ci95"]["lower"] == {"num": 39, "den": 64}
@@ -179,6 +253,37 @@ def test_definitions_carry_the_unit_and_refuse_it_off_rotating_pool() -> None:
         definition.parse_benchmark(_value(bootstrap_unit="decks"))
 
 
+def test_the_deck_unit_requires_at_least_two_pool_decks() -> None:
+    pool = make_config(Path("pool"), [builtin("uniform", seed=3), builtin("first")], deck_pool=("Burn",))
+    assert TournamentConfig.from_json(pool).bootstrap_unit == "pair"
+    with pytest.raises(TournamentError, match=r"config\.bootstrap_unit: .* requires at least two pool decks"):
+        TournamentConfig.from_json({**pool, "bootstrap_unit": "deck"})
+    assert definition.parse_benchmark(_value(deck_pool=["Burn"])).bootstrap_unit == "pair"
+    with pytest.raises(BenchmarkError, match=r"benchmark\.bootstrap_unit: .* requires at least two pool decks"):
+        definition.parse_benchmark(_value(deck_pool=["Burn"], bootstrap_unit="deck"))
+
+
+def test_human_pool_session_ignores_the_board_bootstrap_unit(tmp_path: Path) -> None:
+    folder = tmp_path / "pauper-kernel"
+    write_definition(folder, _value(bootstrap_unit="deck"))
+    config = session.build_config(benchmark_dir=folder, opponent="mybot", games=1, run_dir=tmp_path / "run",
+                                  local={"MTG_KERNEL_BRIDGE": "bridge", "PYTHON": "python", "CKPT_DIR": "models"},
+                                  python="python", decision_log=tmp_path / "decisions.jsonl", bank_minutes=10,
+                                  decks=["Burn"])
+    assert "bootstrap_unit" not in config
+    assert TournamentConfig.from_json(config).bootstrap_unit == "pair"
+
+
+def test_human_picked_game_ignores_the_board_bootstrap_unit(tmp_path: Path) -> None:
+    bots = [subprocess_bot("human", ["python", "relay.py"]), builtin("uniform", seed=3)]
+    base = make_config(tmp_path / "pool", bots,
+                       deck_pool=("Burn", "Elves"), bootstrap_unit="deck")
+    config = session.picked_game_config(base, human_deck="Burn", bot_deck="Elves", human_first=True,
+                                        run_dir=tmp_path / "picked", opponent="uniform")
+    assert "bootstrap_unit" not in config
+    assert TournamentConfig.from_json(config).bootstrap_unit == "pair"
+
+
 # ---------------- runs and snapshots ----------------
 
 
@@ -193,15 +298,22 @@ def test_a_deck_unit_run_publishes_and_validates(tmp_path: Path, monkeypatch: An
     assert validate_tournament_dir(tmp_path / "run") == []
 
 
-def test_a_composed_snapshot_carries_the_unit(tmp_path: Path) -> None:
-    raw = ladder_value(tmp_path / "fixture")
+@pytest.mark.parametrize(("source_unit", "snapshot_unit"), [("pair", "pair"), ("deck", "deck"), ("pair", "deck")])
+def test_a_composed_snapshot_uses_the_current_unit(tmp_path: Path, source_unit: str, snapshot_unit: str) -> None:
+    folder = tmp_path / "fixture"
+    raw = ladder_value(folder)
     raw["bots"] = [bot for bot in raw["bots"] if bot["name"] != "cached-llm"]
     raw.update(deck_pool=["Burn", "Elves"], pairs_per_deck=2, ladder={"band": 1, "entrants": {}})
-    for unit in ("pair", "deck"):
-        folder = tmp_path / unit / "fixture"
-        write_definition(folder, {**raw, "id": "fixture", **({"bootstrap_unit": unit} if unit == "deck" else {})})
-        panel.prepare_benchmark(folder)
-        play(folder, "2026-10-01")
-        board = store.read_json(panel.compose_benchmark(folder, date="2026-10-01") / "leaderboard.json")
-        assert board["bt"].get("bootstrap_unit") == (None if unit == "pair" else "deck")
-        assert (leaderboard.DECK_BOOTSTRAP_NOTE in board["notes"]) is (unit == "deck")
+    write_definition(folder, {**raw, "bootstrap_unit": source_unit})
+    panel.prepare_benchmark(folder)
+    source = play(folder, "2026-10-01")
+    assert read_leaderboard(source.tournament_dir)["bt"].get("bootstrap_unit", "pair") == source_unit
+    if source_unit != snapshot_unit:
+        prepared = json.loads((folder / "benchmark.json").read_bytes())
+        write_definition(folder, {**prepared, "bootstrap_unit": snapshot_unit})
+    composed = panel.compose_benchmark(folder, date="2026-10-01")
+    board = read_leaderboard(composed)
+    assert board["evaluation"]["sources"] == ["2026-10-01"]
+    assert board["bt"].get("bootstrap_unit", "pair") == snapshot_unit
+    assert (leaderboard.DECK_BOOTSTRAP_NOTE in board["notes"]) is (snapshot_unit == "deck")
+    assert validate_tournament_dir(composed) == []

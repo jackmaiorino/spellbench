@@ -879,10 +879,13 @@ class TournamentConfig:
         bootstrap_unit = value.get("bootstrap_unit", "pair")
         if bootstrap_unit not in BOOTSTRAP_UNITS:
             raise TournamentError(f"{context}.bootstrap_unit: must be one of {', '.join(BOOTSTRAP_UNITS)}")
-        if bootstrap_unit == "deck" and (deck_pool is None or deck_pairing != "mirror"):
-            raise TournamentError(f"{context}.bootstrap_unit: deck resamples the decks of a deck_pool played as "
-                                  "mirrors (a rotating_pool board); this config plays "
-                                  + ("one fixed deck pair" if deck_pool is None else f"{deck_pairing} deck pairings"))
+        if bootstrap_unit == "deck":
+            if deck_pool is None or deck_pairing != "mirror":
+                raise TournamentError(f"{context}.bootstrap_unit: deck resamples the decks of a deck_pool played as "
+                                      "mirrors (a rotating_pool board); this config plays "
+                                      + ("one fixed deck pair" if deck_pool is None else f"{deck_pairing} deck pairings"))
+            if len(deck_pool) < 2:
+                raise TournamentError(f"{context}.bootstrap_unit: deck requires at least two pool decks")
         stats_seed = _req_uint(value["stats_seed"], f"{context}.stats_seed")
         rules = RulesSpec.from_json(value["rules"], f"{context}.rules") if "rules" in value else RulesSpec()
         raw_extensions = value.get("extensions", [])
