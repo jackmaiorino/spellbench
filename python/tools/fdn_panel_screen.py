@@ -5,6 +5,8 @@ run host. It must contain the nine kit candidates and the pinned DraftZero
 GNN; heuristic is supplied by the tool. --deck-pool accepts the source
 benchmark JSON. Keep the output directory outside Git. Freeze the printed
 plan SHA-256 and pass it to all subsequent commands.
+Pass the pinned GNN checkout's python/tools directory as --gnn-source.
+The frozen directory supplies XMAGE_GNN_SOURCE and XMAGE_GNN_RUNTIME.
 
 Qualify and run use the normal arena launch guard. The operator must reserve
 computehost exclusively for the screen, with its runtime inputs and local
@@ -45,12 +47,12 @@ from spellbench.arena import machine, runner, store
 from spellbench.arena.allocation import ThroughputError
 from spellbench.arena.config import CONFIG_SCHEMA, TournamentConfig, TournamentError
 from spellbench.arena.ledger import parse_ledger
-from spellbench.arena.manifest import revealed_secret
+from spellbench.arena.manifest import EngineFile, revealed_secret
 from spellbench.arena.validate import validate_tournament_dir
 from spellbench.bench import definition
 from spellbench.bench.run import EVIDENCE_NAME, _placeholders, plan_for, qualification_play, run_files
 from spellbench.errors import SpellbenchError
-from spellbench.file_pins import PinningError, sha256_file
+from spellbench.file_pins import PinningError, sha256_file, verify_files
 from spellbench.run_secret import RunSecret
 from spellbench.wire import strict_json_loads
 
@@ -65,6 +67,30 @@ from xmage_gnn_entrant import JAVA_SHA256
 GNN = "draftzero-fdn-gnn-100-fair"
 GNN_VERSION = "draftzero-gnn-pimc-v1-3e26617002b1bb4f22610696"
 GNN_IMAGE = "sha256:4c480570ea09ce62c14a76f272f47bd90c0b98f67c1eb9444c5e321083547463"
+GNN_SOURCE_REVISION = "6d753a173c86401b167d71d424a9936ac3c4e4d0"
+GNN_RELEASE_SHA256 = "9fe4337080dfd3cda38fddabddff825bc5b05fba8d83aa3eeb6f3179dbbd5404"
+GNN_RUNTIME = "xmage_gnn_runtime.py"
+GNN_EVIDENCE = "gnn-identity.json"
+GNN_PINS = {"--model-build-sha256": OVERLAY_MANIFEST, "--image": GNN_IMAGE, "--simulations": "100"}
+
+# Import the declared checkout's runtime in a separate Python process so the
+# screen checkout's already imported modules cannot influence its identity.
+GNN_IDENTITY_SCRIPT = """
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+source, manifest, checksum, build, image = sys.argv[1:]
+raw = Path(manifest).read_bytes()
+if hashlib.sha256(raw).hexdigest() != checksum:
+    raise ValueError("GNN release manifest differs from its frozen pin")
+sys.path.insert(0, source)
+from xmage_gnn_runtime import identity
+
+print(json.dumps(identity(simulations=100, build_sha256=build, image=image, manifest_bytes=raw)))
+"""
+
 WORKERS, CORES, MEMORY_MB = 4, 3, 4096
 EVEN = range(0, 16, 2)
 ODD = range(1, 16, 2)
@@ -98,6 +124,87 @@ def read_hashed(path, sha256=None):
     if sha256 is not None and actual != sha256:
         raise ValueError(f"SHA-256 mismatch for {path}: expected {sha256}, got {actual}")
     return strict_json_loads(data), actual
+
+
+def gnn_placeholders(source):
+    return {"XMAGE_GNN_SOURCE": str(source), "XMAGE_GNN_RUNTIME": str(source / GNN_RUNTIME)}
+
+
+def placeholder_resolver(names, overrides=None):
+    local = definition.load_local_values(ROOT / "benchmarks")
+    values = definition.placeholder_values(names, local, {**os.environ, **(overrides or {})})
+    return partial(definition.substitute, values=values)
+
+
+def gnn_runtime_path(command, source):
+    runtime = source / GNN_RUNTIME
+    if len(command) < 2 or Path(command[1]).resolve() != runtime or runtime.resolve(strict=True) != runtime:
+        raise ValueError(f"screen requires {GNN_RUNTIME} inside its declared GNN source directory {source}")
+
+
+def gnn_manifest(command, source):
+    if "--manifest" in command:
+        manifest = option_values(command, "--manifest")
+        if not manifest:
+            raise ValueError("GNN launcher requires standalone --manifest PATH")
+        return Path(manifest[0])
+    return source.parents[1] / "engines" / "xmage" / "releases.json"
+
+
+def compute_gnn_identity(source, manifest, version):
+    try:
+        git_root = Path(subprocess.check_output(
+            ["git", "-C", str(source), "rev-parse", "--show-toplevel"], text=True, stderr=subprocess.PIPE
+        ).strip()).resolve()
+        revision = subprocess.check_output(
+            ["git", "-C", str(git_root), "rev-parse", "HEAD"], text=True, stderr=subprocess.PIPE
+        ).strip()
+    except subprocess.CalledProcessError as exc:
+        raise ValueError("GNN source must be in a Git checkout") from exc
+    if git_root == ROOT.resolve() or source != git_root / "python" / "tools" or revision != GNN_SOURCE_REVISION:
+        raise ValueError(f"GNN source must be the python/tools directory in a separate {GNN_SOURCE_REVISION} checkout")
+    gnn_runtime_path((sys.executable, str(source / GNN_RUNTIME)), source)
+    try:
+        result = subprocess.run(
+            [sys.executable, "-B", "-I", "-c", GNN_IDENTITY_SCRIPT, str(source), str(manifest),
+             GNN_RELEASE_SHA256, OVERLAY_MANIFEST, GNN_IMAGE], check=True, capture_output=True,
+        )
+    except subprocess.CalledProcessError as exc:
+        detail = exc.stderr.decode("utf-8", errors="replace").strip().splitlines()
+        raise ValueError(f"cannot compute pinned GNN identity: {detail[-1] if detail else exc}") from exc
+    identity = strict_json_loads(result.stdout)
+    if (identity["name"], identity["version"]) != (GNN, version):
+        raise ValueError(f"GNN identity {identity['name']} {identity['version']} differs from frozen {GNN} {version}")
+    source_hashes = identity["identity"]["source_sha256"]
+    if GNN_RUNTIME not in source_hashes or any(
+        not re.fullmatch(r"[a-zA-Z0-9_]+\.py", name) or not re.fullmatch(r"[0-9a-f]{64}", sha)
+        for name, sha in source_hashes.items()
+    ):
+        raise ValueError("invalid source hashes in the GNN identity")
+    return {
+        "directory": str(source), "git_head": revision,
+        "source_digest": store.sha256_hex(store.canonical_bytes(source_hashes)), "identity": identity,
+    }
+
+
+def freeze_gnn_source(bot, source):
+    if source is None:
+        raise ValueError("a roster with the GNN requires --gnn-source")
+    source = Path(source).resolve(strict=True)
+    command = bot["command"]
+    if len(command) < 2:
+        raise ValueError("GNN roster entry requires a runtime command")
+    # Other work-path placeholders can remain unresolved until launch.
+    pins = {flag: option_values(command, flag) for flag in GNN_PINS}
+    launch = [command[1], *option_values(command, "--manifest"), *(arg for args in pins.values() for arg in args)]
+    names = {name for part in launch for name in definition.PLACEHOLDER_PATTERN.findall(part)}
+    resolve = placeholder_resolver(names, gnn_placeholders(source))
+    gnn_runtime_path((command[0], resolve(command[1])), source)
+    for flag, expected in GNN_PINS.items():
+        if tuple(resolve(arg) for arg in pins[flag]) != (expected,):
+            raise ValueError(f"GNN roster entry requires frozen {flag} {expected}")
+    manifest = resolve(str(gnn_manifest(command, source)))
+    return compute_gnn_identity(source, Path(manifest), bot["version"])
 
 
 def batch_config(root, name, board, bots, first, second, indices):
@@ -141,7 +248,7 @@ def stage1_batches(gate):
     yield GNN, GNN, EVEN
 
 
-def plan_stage1(root, roster_path, deck_path, gate, probe_sha256, query_plan_sha256, host):
+def plan_stage1(root, roster_path, deck_path, gate, probe_sha256, query_plan_sha256, host, *, gnn_source=None):
     if (set(host) != set(HOST_FIELDS) or not host["cpu_model"].strip()
             or any(type(host[key]) is not int or host[key] <= 0 for key in HOST_FIELDS[1:])
             or not host["physical_cores"] <= host["logical_cpus"]
@@ -162,6 +269,7 @@ def plan_stage1(root, roster_path, deck_path, gate, probe_sha256, query_plan_sha
             raise ValueError(f"{name}: expected the frozen subprocess version {version}")
         # xmage_gnn_entrant also emits board display metadata.
         by_name[name] = {key: value for key, value in by_name[name].items() if key != "display"}
+    gnn = freeze_gnn_source(by_name[GNN], gnn_source)
     by_name[BASELINE] = HEURISTIC.to_json()
     command = board["engine"]["command"]
     command[command.index("--overlay-build-sha256") + 1] = OVERLAY_MANIFEST
@@ -178,7 +286,7 @@ def plan_stage1(root, roster_path, deck_path, gate, probe_sha256, query_plan_sha
         "schema": PLAN_SCHEMA, "stage": 1, "gate": gate, "batches": batches,
         "deck_pool": board["deck_pool"], "deck_pool_sha256": pool_sha, "roster_sha256": roster_sha,
         "probe_sha256": probe_sha256, "query_plan_sha256": query_plan_sha256,
-        "screen_secret_sha256": secret.commitment(), "host": host,
+        "screen_secret_sha256": secret.commitment(), "host": host, "gnn_source": gnn,
     })
     return path
 
@@ -188,6 +296,8 @@ def load_plan(path, sha256):
     plan, _ = read_hashed(path, sha256)
     if plan["schema"] != PLAN_SCHEMA or plan["stage"] not in (1, 2):
         raise ValueError(f"{path}: expected a screen plan")
+    if not plan.get("gnn_source"):
+        raise ValueError(f"{path}: screen plan has no frozen GNN source; plan with --gnn-source")
     return path.parent, plan
 
 
@@ -248,9 +358,13 @@ def plan_stage2(root, plan, stage1_sha, finalists):
     return path
 
 
-def validate_launch(config):
+def validate_launch(config, gnn_source=None):
     def flags(command, script, allowed, pins, *, engine=False, gnn=False):
-        if len(command) < 2 or Path(command[1]).resolve() != ROOT / "python/tools" / script:
+        if gnn:
+            if gnn_source is None:
+                raise ValueError("screen plan has no declared GNN source")
+            gnn_runtime_path(command, gnn_source)
+        elif len(command) < 2 or Path(command[1]).resolve() != ROOT / "python/tools" / script:
             raise ValueError(f"screen requires {script}")
         options = {}
         index = 2
@@ -289,9 +403,8 @@ def validate_launch(config):
         if bot.name == BASELINE:
             continue
         if bot.name == GNN:
-            flags(bot.command, "xmage_gnn_runtime.py", GNN_OPTIONS, {
-                "--model-build-sha256": OVERLAY_MANIFEST, "--java-sha256": JAVA_SHA256,
-                "--image": GNN_IMAGE, "--simulations": "100",
+            flags(bot.command, GNN_RUNTIME, GNN_OPTIONS, {
+                **GNN_PINS, "--java-sha256": JAVA_SHA256,
             }, gnn=True)
         else:
             flags(bot.command, "xmage_kit_entry.py", KIT_OPTIONS, {
@@ -299,6 +412,30 @@ def validate_launch(config):
                 "--java-sha256": JAVA_SHA256,
             })
     kit_evidence_roots(config)
+
+
+def check_gnn_launch(bot, source_pin):
+    if bot.version != GNN_VERSION:
+        raise ValueError(f"{bot.name} must declare the frozen GNN version {GNN_VERSION}")
+    source = Path(source_pin["directory"])
+    manifest = gnn_manifest(bot.command, source)
+    observed = compute_gnn_identity(source, manifest, GNN_VERSION)
+    if observed != source_pin:
+        raise ValueError("GNN identity, source digest or git HEAD differs from the frozen plan")
+    return observed
+
+
+def pin_gnn_files(files, bot, source_pin):
+    """Carry the identity's exact source bytes through guard, preflight and worker checks."""
+    source = Path(source_pin["directory"])
+    expected = {source / name: sha for name, sha in source_pin["identity"]["identity"]["source_sha256"].items()}
+    expected[gnn_manifest(bot.command, source).resolve()] = GNN_RELEASE_SHA256
+    already_pinned = {file.path: file.sha256 for file in files}
+    extra = tuple(EngineFile(index, path.name, sha, path.stat().st_size, path)
+                  for index, (path, sha) in enumerate(expected.items(), len(files))
+                  if already_pinned.get(path) != sha)
+    verify_files(extra)
+    return (*files, *extra)
 
 
 def kit_evidence_roots(config):
@@ -562,12 +699,17 @@ def guarded_batch(root, plan, plan_sha, name, placement, *, qualify_only):
     cpu = cpu_facts()
     check_host(cpu, plan)
     secret = batch_secret(root, plan, name)
-    values = definition.placeholder_values(_placeholders(config), definition.load_local_values(ROOT / "benchmarks"),
-                                           os.environ)
-    resolve = partial(definition.substitute, values=values)
+    has_gnn = any(bot.name == GNN for bot in config.bots)
+    source_pin = plan.get("gnn_source")
+    source = Path(source_pin["directory"]) if has_gnn and source_pin else None
+    resolve = placeholder_resolver(_placeholders(config), gnn_placeholders(source) if source is not None else None)
     executed = runner.executed_config(config, resolve)
-    validate_launch(executed)
+    validate_launch(executed, source)
+    gnn = next((bot for bot in executed.bots if bot.name == GNN), None)
+    identity = check_gnn_launch(gnn, source_pin) if gnn is not None else None
     files = run_files(executed)
+    if gnn is not None:
+        files = pin_gnn_files(files, gnn, source_pin)
     with screen_lock(root):
         if (root / INVALID_SCREEN).exists():
             raise ValueError("screen setup failed; declare and confirm a fresh screen plan before playing again")
@@ -588,9 +730,13 @@ def guarded_batch(root, plan, plan_sha, name, placement, *, qualify_only):
         output = receipt_dir(root, name)
         wave = output / WAVE_EVIDENCE
         heavy = name in (GNN, MCTS, f"{MCTS}-even", f"{MCTS}-odd")
+        if gnn is not None:
+            identity = check_gnn_launch(gnn, source_pin)
         if heavy:
             binding = {"plan_sha256": plan_sha, "config_sha256": plan["batches"][name]["config_sha256"],
                        "workload": allocation.workload}
+            if identity is not None:
+                binding["gnn_identity"] = identity
             if qualify_only:
                 qualify_wave(executed, root, wave, binding, files, cpu)
                 return wave
@@ -608,6 +754,8 @@ def guarded_batch(root, plan, plan_sha, name, placement, *, qualify_only):
                                   launch_files=files, record_timing=True, required_workers=WORKERS, guard=slots.guard)
         finally:
             if (directory / store.MANIFEST_NAME).is_file():
+                if identity is not None:
+                    store.write_json_atomic(output / GNN_EVIDENCE, identity)
                 store.write_json_atomic(output / SLOTS_EVIDENCE, slots.finish())
                 roots = kit_evidence_roots(executed)
                 if roots:
@@ -703,6 +851,11 @@ def summarize_batch(directory, plan, plan_sha, name, cpu):
     }
     if kit_sha is not None:
         receipt.update(kit_front=kit, kit_front_sha256=kit_sha)
+    if GNN in spec["bots"]:
+        observed, observed_sha = read_hashed(output / GNN_EVIDENCE)
+        if observed != plan["gnn_source"]:
+            raise ValueError(f"{name}: GNN evidence differs from the frozen plan")
+        receipt.update(gnn_identity=observed, gnn_identity_sha256=observed_sha)
     return receipt
 
 
@@ -759,6 +912,8 @@ def stage2_report(root, plan, plan_sha):
     check_schedule(earlier, 1, stage1_batches(earlier["gate"]), opponent=BASELINE)
     if plan["screen_secret_sha256"] != earlier["screen_secret_sha256"] or plan["host"] != earlier["host"]:
         raise ValueError("Stage-2 screen secret or host differs from Stage 1")
+    if plan["gnn_source"] != earlier["gnn_source"]:
+        raise ValueError("Stage-2 GNN source differs from Stage 1")
     receipts = {}
     missing = []
     for name in plan["batches"]:
@@ -811,6 +966,7 @@ def main(argv=None):
     planning.add_argument("--gate", choices=("host_hour", "gnn_relative"), default="host_hour")
     planning.add_argument("--probe-sha256", type=sha_arg, required=True)
     planning.add_argument("--query-plan-sha256", type=sha_arg, required=True)
+    planning.add_argument("--gnn-source", type=Path, required=True, help="pinned GNN checkout's python/tools directory")
     planning.add_argument("--cpu-model", required=True)
     planning.add_argument("--physical-cores", type=int, required=True)
     planning.add_argument("--logical-cpus", type=int, required=True)
@@ -829,7 +985,8 @@ def main(argv=None):
     try:
         if args.command == "plan":
             path = plan_stage1(args.out, args.roster, args.deck_pool, args.gate, args.probe_sha256,
-                               args.query_plan_sha256, {key: getattr(args, key) for key in HOST_FIELDS})
+                               args.query_plan_sha256, {key: getattr(args, key) for key in HOST_FIELDS},
+                               gnn_source=args.gnn_source)
         else:
             root, plan = load_plan(args.plan, args.plan_sha256)
             if args.command in ("run", "qualify"):

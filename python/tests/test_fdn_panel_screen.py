@@ -3,6 +3,7 @@
 from pathlib import Path
 from dataclasses import replace
 import signal
+import subprocess
 import sys
 
 import pytest
@@ -31,27 +32,73 @@ PLACEMENT = "main-pc=unavailable: test; computehost=used: test; runpod=not_autho
 
 
 @pytest.fixture(autouse=True)
-def screen_cpu_capacity(monkeypatch):
+def screen_cpu_capacity(monkeypatch, gnn_checkout):
     # Tests declare the 32-CPU screen host even on CI runners with fewer than 12 CPUs.
     monkeypatch.setattr(runner, "usable_cpus", lambda: CPU["usable_cpus"])
     monkeypatch.setattr(qualification, "usable_cpus", lambda value=None: CPU["usable_cpus"] if value is None else value)
+    monkeypatch.setattr(screen, "GNN_SOURCE_REVISION", gnn_checkout[1])
 
 
-def make_plan(tmp_path, gate="host_hour", entries=None):
+@pytest.fixture(scope="module")
+def gnn_checkout(tmp_path_factory):
+    root = tmp_path_factory.mktemp("external-gnn")
+    source = root / "python" / "tools"
+    source.mkdir(parents=True)
+    manifest = root / "engines" / "xmage" / "releases.json"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_bytes((screen.ROOT / "engines" / "xmage" / "releases.json").read_bytes())
+    (source / screen.GNN_RUNTIME).write_text(
+        f"""import hashlib
+import os
+from pathlib import Path
+
+def identity(*, simulations, build_sha256, image, manifest_bytes):
+    assert simulations == 100 and build_sha256 == {screen.OVERLAY_MANIFEST!r} and image == {screen.GNN_IMAGE!r}
+    checksum = hashlib.sha256(manifest_bytes).hexdigest()
+    assert checksum == {screen.GNN_RELEASE_SHA256!r}
+    name = {screen.GNN!r}
+    version = {screen.GNN_VERSION!r}
+    if os.environ.get("FDN_TEST_GNN_WRONG_IDENTITY"):
+        version = "wrong-identity"
+    return {{"name": name, "version": version, "identity": {{
+        "source_sha256": {{Path(__file__).name: hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}},
+        "model_build_sha256": build_sha256, "image": image, "manifest_sha256": checksum,
+    }}}}
+
+if __name__ == "__main__":
+    from spellbench.bot import serve
+    raise SystemExit(serve(choose=lambda _: 0, name={screen.GNN!r}, version={screen.GNN_VERSION!r}))
+""", encoding="utf-8",
+    )
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(root), "-c", "user.name=Screen Test", "-c", "user.email=screen@test.invalid",
+                    "-c", "commit.gpgsign=false", "commit", "-qm", "Fixture GNN source"], check=True)
+    revision = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
+    return source, revision
+
+
+def make_plan(tmp_path, gnn_checkout, gate="host_hour", entries=None):
     roster = tmp_path / "roster.json"
     store.write_json_atomic(roster, {"bots": entries or [
         {"name": name, "version": version, "type": "subprocess", "owner": "spellbench",
-         "command": ["${PYTHON}", "${RUN_HOST_BOT}"]}
+         "command": (["${PYTHON}", "${XMAGE_GNN_RUNTIME}",
+                      *(arg for pair in screen.GNN_PINS.items() for arg in pair)]
+                     if name == screen.GNN else ["${PYTHON}", "${RUN_HOST_BOT}"])}
         for name, version in {**screen.VERSIONS, screen.GNN: screen.GNN_VERSION}.items()
     ]})
-    path = screen.plan_stage1(tmp_path / "screen", roster, screen.SOURCE_BOARD, gate, *PINS, HOST)
+    path = screen.plan_stage1(tmp_path / "screen", roster, screen.SOURCE_BOARD, gate, *PINS, HOST,
+                              gnn_source=gnn_checkout[0])
     plan_sha = screen.digest(path)
     root, plan = screen.load_plan(path, plan_sha)
     return root, plan, plan_sha
 
 
-def test_stage1_batch_order_and_seat_order(tmp_path):
-    root, plan, _ = make_plan(tmp_path)
+def test_stage1_batch_order_and_seat_order(tmp_path, gnn_checkout):
+    root, plan, _ = make_plan(tmp_path, gnn_checkout)
+    assert plan["gnn_source"]["directory"] == str(gnn_checkout[0])
+    assert plan["gnn_source"]["git_head"] == gnn_checkout[1]
+    assert plan["gnn_source"]["identity"]["version"] == screen.GNN_VERSION
     assert len(plan["batches"]) == 10
     for name, spec in plan["batches"].items():
         indices = screen.EVEN if name == screen.GNN else range(16)
@@ -70,8 +117,8 @@ def test_stage1_batch_order_and_seat_order(tmp_path):
     assert len(secrets) == 10
 
 
-def test_plan_and_config_hash_mismatch_are_refused(tmp_path):
-    root, plan, plan_sha = make_plan(tmp_path)
+def test_plan_and_config_hash_mismatch_are_refused(tmp_path, gnn_checkout):
+    root, plan, plan_sha = make_plan(tmp_path, gnn_checkout)
     with pytest.raises(ValueError, match="SHA-256 mismatch"):
         screen.load_plan(root / screen.PLAN, "0" * 64)
     with pytest.raises(ValueError, match="missing batch receipt"):
@@ -92,10 +139,11 @@ def test_plan_and_config_hash_mismatch_are_refused(tmp_path):
     (["xmage-mad7-fair-s8", "kit-mad-k"],
      [("xmage-mad7-fair-s8", [1, 5, 9, 13]), ("kit-mad-k", [3, 7, 11, 15])]),
 ])
-def test_stage2_deck_assignment(tmp_path, finalists, assignments):
-    root, plan, plan_sha = make_plan(tmp_path)
+def test_stage2_deck_assignment(tmp_path, gnn_checkout, finalists, assignments):
+    root, plan, plan_sha = make_plan(tmp_path, gnn_checkout)
     stage2 = screen.plan_stage2(root, plan, plan_sha, finalists)
     _, second = screen.load_plan(stage2, screen.digest(stage2))
+    assert second["gnn_source"] == plan["gnn_source"]
     assert [(batch["bots"][1], batch["decks"]) for batch in second["batches"].values()] == assignments
     for name, batch in second["batches"].items():
         config = screen.load_batch(root, second, name)
@@ -161,16 +209,13 @@ def fake_runtime(tmp_path, monkeypatch):
     entries = []
     for name, version in {**screen.VERSIONS, screen.GNN: screen.GNN_VERSION}.items():
         gnn = name == screen.GNN
-        launcher = tools / ("xmage_gnn_runtime.py" if gnn else "xmage_kit_entry.py")
-        if not launcher.exists():
+        launcher = "${XMAGE_GNN_RUNTIME}" if gnn else str(tools / "xmage_kit_entry.py")
+        if not gnn and not Path(launcher).exists():
             script = """import json, os, sys, tempfile
 from pathlib import Path
 from spellbench.bot import serve
 """
-            if gnn:
-                script += f"raise SystemExit(serve(choose=lambda _: 0, name={name!r}, version={version!r}))\n"
-            else:
-                script += f"""versions = {screen.VERSIONS!r}
+            script += f"""versions = {screen.VERSIONS!r}
 name = sys.argv[sys.argv.index('--entry') + 1]
 logs = Path(sys.argv[sys.argv.index('--runner-evidence-dir') + 1])
 def start(game):
@@ -184,7 +229,7 @@ def start(game):
         (session / 'runner-refusal-fake.json').write_bytes(b'bad json')
 raise SystemExit(serve(choose=lambda _: 0, on_game_start=start, name=name, version=versions[name]))
 """
-            launcher.write_text(script, encoding="utf-8")
+            Path(launcher).write_text(script, encoding="utf-8")
         if gnn:
             args = [*db, "--db-sha256", screen.CARD_DATABASE, "--model-build", str(paths),
                     "--model-build-sha256", screen.OVERLAY_MANIFEST, "--simulations", "100",
@@ -195,17 +240,20 @@ raise SystemExit(serve(choose=lambda _: 0, on_game_start=start, name=name, versi
                     "--engine-build", str(paths), "--engine-sha256", screen.ENGINE_MANIFEST,
                     "--runner-evidence-dir", str(paths / "logs")]
         entries.append({"name": name, "type": "subprocess", "version": version, "owner": "spellbench",
-                        "command": [sys.executable, str(launcher), *common, *args]})
+                        "command": [sys.executable, launcher, *common, *args]})
     return entries
 
 
-def test_guarded_fake_run_times_dispatch_to_final_fsync(tmp_path, monkeypatch, fake_runtime):
-    root, plan, plan_sha = make_plan(tmp_path, entries=fake_runtime)
+def test_guarded_fake_run_times_dispatch_to_final_fsync(tmp_path, monkeypatch, fake_runtime, gnn_checkout):
+    root, plan, plan_sha = make_plan(tmp_path, gnn_checkout, entries=fake_runtime)
+    monkeypatch.setenv("XMAGE_GNN_SOURCE", str(tmp_path / "wrong"))
+    monkeypatch.setenv("XMAGE_GNN_RUNTIME", str(tmp_path / "wrong.py"))
     name = screen.GNN
     evidence = screen.guarded_batch(root, plan, plan_sha, name, PLACEMENT, qualify_only=True)
     assert evidence.is_file()
     wave = store.read_json(evidence)
     assert wave["accepted"] and wave["natural"] == 4 and wave["workers"] == 4 and wave["peak_memory_bytes"] == 8 * 2**30
+    assert wave["gnn_identity"] == plan["gnn_source"]
     assert not (root / "runs").exists()
 
     events = []
@@ -252,6 +300,7 @@ def test_guarded_fake_run_times_dispatch_to_final_fsync(tmp_path, monkeypatch, f
     path = screen.guarded_batch(root, plan, plan_sha, name, PLACEMENT, qualify_only=False)
     receipt = screen.batch_receipt(root, plan, plan_sha, name)
     assert receipt == store.read_json(path)
+    assert receipt["gnn_identity"] == plan["gnn_source"]
     dispatch = events.index("dispatch timestamp")
     assert events.index("preflight") < dispatch < events.index("submit")
     assert events.count("dispatch timestamp") == 1
@@ -347,8 +396,8 @@ def test_failure_counts_and_completion(tmp_path, mode):
         assert batch["natural"] == 2 and len(batch["non_natural_endings"]) == count - 2
 
 
-def test_guard_refusals(tmp_path, monkeypatch, fake_runtime):
-    root, plan, plan_sha = make_plan(tmp_path, "gnn_relative", fake_runtime)
+def test_guard_refusals(tmp_path, monkeypatch, fake_runtime, gnn_checkout):
+    root, plan, plan_sha = make_plan(tmp_path, gnn_checkout, "gnn_relative", fake_runtime)
 
     def attempt(name=screen.GNN):
         return screen.guarded_batch(root, plan, plan_sha, name, PLACEMENT, qualify_only=False)
@@ -394,8 +443,8 @@ def test_slots_refuse_preflight_conflicts_and_keep_later_evidence(monkeypatch):
     assert slots.finish() == {**OBSERVED_SLOTS, "first_conflict": busy}
 
 
-def test_qualification_wave_rejects_memory_over_ceiling(tmp_path, monkeypatch, fake_runtime):
-    root, plan, plan_sha = make_plan(tmp_path, entries=fake_runtime)
+def test_qualification_wave_rejects_memory_over_ceiling(tmp_path, monkeypatch, fake_runtime, gnn_checkout):
+    root, plan, plan_sha = make_plan(tmp_path, gnn_checkout, entries=fake_runtime)
     monkeypatch.setattr(screen, "memory_bytes", lambda: (HOST["ram_bytes"], 4 * 2**30))
     monkeypatch.setattr(screen, "plan_for", lambda config, **_: fake_allocation(2 * config.pairs_per_matchup))
     with pytest.raises(ValueError, match="four-worker qualification failed"):
@@ -406,8 +455,8 @@ def test_qualification_wave_rejects_memory_over_ceiling(tmp_path, monkeypatch, f
 
 
 @pytest.mark.parametrize("mode", ["refused", "missing"])
-def test_kit_setup_evidence_invalidates_screen(tmp_path, monkeypatch, fake_runtime, mode):
-    planned, plan, _ = make_plan(tmp_path, entries=fake_runtime)
+def test_kit_setup_evidence_invalidates_screen(tmp_path, monkeypatch, fake_runtime, gnn_checkout, mode):
+    planned, plan, _ = make_plan(tmp_path, gnn_checkout, entries=fake_runtime)
     source = screen.load_batch(planned, plan, screen.MCTS)
     values = screen.definition.placeholder_values(screen._placeholders(source), {}, screen.os.environ)
     command = runner.executed_config(source, lambda x: screen.definition.substitute(x, values)).engine_command
@@ -423,14 +472,15 @@ def test_kit_setup_evidence_invalidates_screen(tmp_path, monkeypatch, fake_runti
     assert receipt["kit_front"][screen.MCTS]["runner_refusal_sessions"] == (4 if mode == "refused" else 0)
 
 
-def test_real_launcher_shapes_and_bypass_refusals(tmp_path, fake_runtime):
-    root, plan, plan_sha = make_plan(tmp_path, entries=fake_runtime)
+def test_real_launcher_shapes_and_bypass_refusals(tmp_path, fake_runtime, gnn_checkout):
+    root, plan, plan_sha = make_plan(tmp_path, gnn_checkout, entries=fake_runtime)
     stage2 = screen.plan_stage2(root, plan, plan_sha, [screen.MCTS])
     _, second = screen.load_plan(stage2, screen.digest(stage2))
     config = screen.load_batch(root, second, "stage2-slot1")
-    values = screen.definition.placeholder_values(screen._placeholders(config), {}, screen.os.environ)
-    config = runner.executed_config(config, lambda x: screen.definition.substitute(x, values))
-    screen.validate_launch(config)
+    source = gnn_checkout[0]
+    config = runner.executed_config(config, screen.placeholder_resolver(
+        screen._placeholders(config), screen.gnn_placeholders(source)))
+    screen.validate_launch(config, source)
 
     def no_option(command, flag, count=1):
         index = command.index(flag)
@@ -442,7 +492,7 @@ def test_real_launcher_shapes_and_bypass_refusals(tmp_path, fake_runtime):
         no_option(config.engine_command, "--work"),
     ):
         with pytest.raises(ValueError):
-            screen.validate_launch(replace(config, engine_command=command))
+            screen.validate_launch(replace(config, engine_command=command), source)
     gnn, kit = config.bots
     bad_gnn = no_option(gnn.command, "--db-sha256")
     index = bad_gnn.index("--db-file")
@@ -451,15 +501,20 @@ def test_real_launcher_shapes_and_bypass_refusals(tmp_path, fake_runtime):
                          (kit, (*kit.command[:2], "runner", *kit.command[2:])),
                          (kit, no_option(kit.command, "--work"))):
         with pytest.raises(ValueError):
-            screen.validate_launch(replace(config, bots=(replace(bot, command=command),)))
+            screen.validate_launch(replace(config, bots=(replace(bot, command=command),)), source)
+    outside = (gnn.command[0], str(tmp_path / screen.GNN_RUNTIME), *gnn.command[2:])
+    with pytest.raises(ValueError, match="inside its declared GNN source"):
+        screen.validate_launch(replace(config, bots=(replace(gnn, command=outside), kit)), source)
+    with pytest.raises(ValueError, match="no declared GNN source"):
+        screen.validate_launch(config)
     java = Path(config.engine_command[config.engine_command.index("--java") + 1])
     java.write_bytes(b"wrong Java")
     with pytest.raises(ValueError, match="frozen Java"):
-        screen.validate_launch(config)
+        screen.validate_launch(config, source)
 
 
-def test_round_trip_through_probe_score_and_stage2_report(tmp_path, monkeypatch, fake_runtime):
-    root, plan, plan_sha = make_plan(tmp_path, entries=fake_runtime)
+def test_round_trip_through_probe_score_and_stage2_report(tmp_path, monkeypatch, fake_runtime, gnn_checkout):
+    root, plan, plan_sha = make_plan(tmp_path, gnn_checkout, entries=fake_runtime)
     # Test the full screen with fake peers; the separate GNN test exercises plan_for with real guard evidence.
     monkeypatch.setattr(screen, "plan_for", lambda config, **_: fake_allocation(2 * config.pairs_per_matchup))
     for name in plan["batches"]:
@@ -500,6 +555,7 @@ def test_round_trip_through_probe_score_and_stage2_report(tmp_path, monkeypatch,
     screen.guarded_batch(root, second, stage2_sha, name, PLACEMENT, qualify_only=False)
     report = screen.stage2_report(root, second, stage2_sha)
     assert report["hold_launch"] and report["attribution_pending"]
+    assert report["batches"][name]["gnn_identity"] == plan["gnn_source"]
     assert report["missing_batches"] == ["stage2-slot2"] and report["disqualified_finalists"] == []
 
     current = root / "runs" / screen.MCTS
@@ -547,8 +603,8 @@ def test_unmeasured_and_invalid_worker_argument(tmp_path):
         screen.summarize_batch(Path(config.tournament_dir), plan, PINS[0], "fake", CPU)
 
 
-def test_bad_plan_inputs(tmp_path):
-    _, frozen, _ = make_plan(tmp_path)
+def test_bad_plan_inputs(tmp_path, gnn_checkout):
+    _, frozen, _ = make_plan(tmp_path, gnn_checkout)
     roster = tmp_path / "roster.json"
     good = store.read_json(roster)
     deck = tmp_path / "bad-decks.json"
@@ -560,7 +616,7 @@ def test_bad_plan_inputs(tmp_path):
         (tmp_path / "wrong-gate", screen.SOURCE_BOARD, "other", "unknown predeclared"),
     ):
         with pytest.raises(ValueError, match=match):
-            screen.plan_stage1(path, roster, pool, gate, *PINS, HOST)
+            screen.plan_stage1(path, roster, pool, gate, *PINS, HOST, gnn_source=gnn_checkout[0])
     bots = good["bots"]
     version = bots[0]["version"]
     bots[0]["version"] = "fake"
@@ -571,4 +627,64 @@ def test_bad_plan_inputs(tmp_path):
     bots[0]["resources"] = {"cpus": 1, "engine_cpus": 1, "memory_mb": 4096, "gpu": False}
     store.write_json_atomic(roster, good)
     with pytest.raises(ValueError, match="shared 3-core"):
-        screen.plan_stage1(tmp_path / "bad-resources", roster, screen.SOURCE_BOARD, "host_hour", *PINS, HOST)
+        screen.plan_stage1(tmp_path / "bad-resources", roster, screen.SOURCE_BOARD, "host_hour", *PINS, HOST,
+                           gnn_source=gnn_checkout[0])
+
+
+def test_plan_requires_source_and_frozen_identity(tmp_path, monkeypatch, gnn_checkout):
+    make_plan(tmp_path, gnn_checkout)
+    roster = tmp_path / "roster.json"
+
+    with pytest.raises(ValueError, match="requires --gnn-source"):
+        screen.plan_stage1(tmp_path / "absent-source", roster, screen.SOURCE_BOARD, "host_hour", *PINS, HOST)
+    assert not (tmp_path / "absent-source").exists()
+
+    original = roster.read_bytes()
+    modified = store.read_json(roster)
+    gnn = next(bot for bot in modified["bots"] if bot["name"] == screen.GNN)
+    gnn["command"][1] = str(tmp_path / screen.GNN_RUNTIME)
+    store.write_json_atomic(roster, modified)
+    with pytest.raises(ValueError, match="inside its declared GNN source"):
+        screen.plan_stage1(tmp_path / "outside-source", roster, screen.SOURCE_BOARD, "host_hour", *PINS, HOST,
+                           gnn_source=gnn_checkout[0])
+    roster.write_bytes(original)
+
+    monkeypatch.setenv("FDN_TEST_GNN_WRONG_IDENTITY", "1")
+    with pytest.raises(ValueError, match="GNN identity .* differs from frozen"):
+        screen.plan_stage1(tmp_path / "bad-identity", roster, screen.SOURCE_BOARD, "host_hour", *PINS, HOST,
+                           gnn_source=gnn_checkout[0])
+    assert not (tmp_path / "bad-identity").exists()
+
+
+def test_gnn_identity_drift_refused_before_any_guard_games(tmp_path, monkeypatch, fake_runtime, gnn_checkout):
+    root, plan, plan_sha = make_plan(tmp_path, gnn_checkout, entries=fake_runtime)
+    stage2 = screen.plan_stage2(root, plan, plan_sha, [])
+    stage2_sha = screen.digest(stage2)
+    _, second = screen.load_plan(stage2, stage2_sha)
+    monkeypatch.setenv("FDN_TEST_GNN_WRONG_IDENTITY", "1")
+
+    def should_not_qualify(*args, **kwargs):
+        pytest.fail("launch guard was reached with a mismatching GNN identity")
+
+    monkeypatch.setattr(screen, "plan_for", should_not_qualify)
+    for batch_plan, sha, name, qualify_only in (
+        (plan, plan_sha, screen.GNN, True),
+        (plan, plan_sha, screen.GNN, False),
+        (second, stage2_sha, "stage2-slot1", False),
+    ):
+        with pytest.raises(ValueError, match="GNN identity .* differs from frozen"):
+            screen.guarded_batch(root, batch_plan, sha, name, PLACEMENT, qualify_only=qualify_only)
+    assert not (root / "runs").exists()
+
+
+def test_gnn_identity_rechecked_before_four_worker_wave(tmp_path, monkeypatch, fake_runtime, gnn_checkout):
+    root, plan, plan_sha = make_plan(tmp_path, gnn_checkout, entries=fake_runtime)
+
+    def guard(*args, **kwargs):
+        monkeypatch.setenv("FDN_TEST_GNN_WRONG_IDENTITY", "1")
+        return fake_allocation(16)
+
+    monkeypatch.setattr(screen, "plan_for", guard)
+    with pytest.raises(ValueError, match="GNN identity .* differs from frozen"):
+        screen.guarded_batch(root, plan, plan_sha, screen.GNN, PLACEMENT, qualify_only=True)
+    assert not (screen.receipt_dir(root, screen.GNN) / screen.WAVE_EVIDENCE).exists()
