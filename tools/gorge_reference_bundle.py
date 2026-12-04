@@ -8,7 +8,7 @@ from pathlib import Path
 import shutil
 import zipfile
 
-from gorge_ci_exchange import extract_pinned, sha
+from gorge_ci_exchange import extract_pinned, is_link, sha
 from gorge_native_gate import NativeAuditGateError, evidence_layout, verify_native_audit
 from gorge_reference_pool import portable_native_verdict
 from gorge_reference_worker import write_new
@@ -21,7 +21,7 @@ EXTRACTED_CAP = 512*2**20
 
 def _pin(base, index, name):
     path = base/name
-    if (not path.resolve().is_relative_to(base) or path.is_symlink() or path.is_junction() or
+    if (not path.resolve().is_relative_to(base) or is_link(path) or
             name not in index['files']):
         raise NativeAuditGateError('Bundle input is absent or escapes its declared seal: '+name)
     value = index['files'][name]

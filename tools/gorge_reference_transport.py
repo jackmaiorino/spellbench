@@ -9,7 +9,7 @@ import re
 import time
 import zipfile
 
-from gorge_ci_exchange import NAME, sha
+from gorge_ci_exchange import NAME, is_link, sha
 
 
 def read_json(client, asset):
@@ -66,7 +66,7 @@ def snapshot_worker(worker, client, *, cap_bytes=256*2**20):
         raise RuntimeError('Worker recovery must be outside the archived stage')
     files = {}
     for path in sorted(stage.rglob('*')):
-        if path.is_symlink() or path.is_junction():
+        if is_link(path):
             raise RuntimeError('Worker recovery contains a link outside its owned stage')
         if path.is_file():
             files[path.relative_to(stage).as_posix()] = dict(bytes=path.stat().st_size, sha256=sha(path))

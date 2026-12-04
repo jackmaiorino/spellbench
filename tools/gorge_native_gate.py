@@ -9,6 +9,8 @@ import json
 from pathlib import Path
 import re
 
+from gorge_ci_exchange import is_link
+
 POLICIES = ['bot', 'bot-auto-pay', 'lethal-pressure', 'lethal-pressure-auto-pay', 'ar8', 'blocks',
             'explore', 'legacy', 'search', 'search-mana', 'search-redeal', 'search-mana-redeal']
 DECKS = ['Wildfire', 'Rally', 'Spy', 'Burn', 'CawGates']
@@ -72,7 +74,7 @@ def verify_native_audit(root, runtime, *, seal_sha256, runtime_seal_sha256, clea
 
     def sealed(base, index, relative):
         path = base / relative
-        if (not path.resolve().is_relative_to(base) or path.is_symlink() or path.is_junction()
+        if (not path.resolve().is_relative_to(base) or is_link(path)
                 or relative not in index['files']):
             raise NativeAuditGateError('Evidence is absent or escapes its sealed root: ' + relative)
         pin = index['files'][relative]
@@ -88,8 +90,8 @@ def verify_native_audit(root, runtime, *, seal_sha256, runtime_seal_sha256, clea
 
     layout = evidence_layout(root)
     cleanup_path = root / layout['cleanup']
-    if (not cleanup_path.resolve().is_relative_to(root) or cleanup_path.is_symlink() or
-            cleanup_path.is_junction() or not cleanup_path.is_file() or sha(cleanup_path) != cleanup_sha256):
+    if (not cleanup_path.resolve().is_relative_to(root) or is_link(cleanup_path)
+            or not cleanup_path.is_file() or sha(cleanup_path) != cleanup_sha256):
         raise NativeAuditGateError('Terminal cleanup receipt is absent or differs')
     cleanup = json.loads(cleanup_path.read_bytes())
     closed = json.loads(evidence('RECOVERY.json').read_bytes())

@@ -17,6 +17,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -25,6 +26,32 @@ from pathlib import Path
 
 BUSY_PATTERN = r"^(?:java|bo3_.*|native_.*|mtg_kernel.*)\.exe$"
 NEVER_MATCHES = r"(?!)"
+
+
+# The pinned launcher runs under the base interpreter without the package.
+def is_link(path: Path) -> bool:
+    """Detect symlinks and junctions, including on Windows with Python 3.11."""
+    if path.is_symlink():
+        return True
+    is_junction = getattr(path, "is_junction", None)
+    if is_junction is not None:
+        return is_junction()
+    isjunction = getattr(os.path, "isjunction", None)
+    if isjunction is not None:
+        return isjunction(path)
+    if os.name != "nt":
+        return False
+    try:
+        info = os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError, ValueError):
+        return False
+    except OSError as exc:
+        # Match pathlib's ignored Windows lookup errors.
+        if getattr(exc, "winerror", None) in (21, 123, 1921):
+            return False
+        raise
+    return (bool(info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+            and info.st_reparse_tag == stat.IO_REPARSE_TAG_MOUNT_POINT)
 
 
 def below_normal() -> None:
@@ -65,7 +92,7 @@ def container_roots(record: dict) -> tuple[Path, ...]:
     """Only explicitly declared owned work directories can supply cleanup records."""
     hot = Path(record["hot_root"]).resolve()
     declared = tuple(Path(value) for value in record.get("container_work_roots", ()))
-    if any(root.is_symlink() or root.is_junction() for root in declared):
+    if any(is_link(root) for root in declared):
         raise ValueError("container work directory redirects through a link")
     roots = tuple(root.resolve() for root in declared)
     if any(root == hot or not root.is_relative_to(hot) for root in roots):
@@ -78,7 +105,7 @@ def container_records(roots: tuple[Path, ...]) -> dict[Path, str]:
     for root in roots:
         for directory, dirs, files in os.walk(root, followlinks=False):
             here = Path(directory)
-            dirs[:] = [d for d in dirs if not (here/d).is_symlink() and not (here/d).is_junction()]
+            dirs[:] = [d for d in dirs if not is_link(here / d)]
             for name in files:
                 if not name.endswith(".owned.json"):
                     continue
@@ -208,7 +235,7 @@ def tree_bytes(root: Path) -> int:
     total = 0
     for directory, dirs, files in os.walk(root, followlinks=False):
         here = Path(directory)
-        dirs[:] = [d for d in dirs if not (here/d).is_symlink() and not (here/d).is_junction()]
+        dirs[:] = [d for d in dirs if not is_link(here / d)]
         for name in files:
             path = here / name
             try:

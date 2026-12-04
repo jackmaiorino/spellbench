@@ -50,7 +50,7 @@ def build_config(*, benchmark_dir: Path, local: dict[str, str], opponent: str, g
                                     evaluation_matchups=None)
     doc = benchmark.tournament_config(str(run_dir))
     for key in ("opponent_panel", "evaluation_version", "evaluation_engine_identity", "evaluation_engine_inputs",
-                "export_blocks"):
+                "export_blocks", "bootstrap_unit"):
         doc.pop(key, None)
     names = {bot["name"] for bot in doc["bots"]}
     if opponent not in names:
@@ -297,6 +297,7 @@ def picked_game_config(base: dict[str, Any], *, human_deck: str, bot_deck: str, 
     doc["tournament_dir"] = str(run_dir)
     doc.pop("deck_pool", None)
     doc.pop("deck_pairing", None)
+    doc.pop("bootstrap_unit", None)
     if human_first:
         doc["matchups"] = [[HUMAN, opponent]]
         doc["decks"] = [{"catalog_id": human_deck}, {"catalog_id": bot_deck}]

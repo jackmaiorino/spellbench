@@ -80,6 +80,12 @@ Bradley-Terry fit over complete pairs (draws count half, plus one virtual
 draw per matchup) with paired-bootstrap 95% intervals, on an Elo scale with
 the anchor at 1000.
 
+Those intervals describe the decks played. A `rotating_pool` board with at
+least two decks may set `"bootstrap_unit": "deck"` for deck-resampled intervals.
+Each replicate draws whole decks with replacement and shares the draw across
+matchups. These intervals measure sensitivity to the deck mix within the pool.
+Deck slices keep the paired bootstrap.
+
 Exact sign-test p-values use rational num and den fields. When either
 component exceeds JSON's safe integer range, both are decimal strings so the
 published value remains exact. Smaller values retain integer fields.
