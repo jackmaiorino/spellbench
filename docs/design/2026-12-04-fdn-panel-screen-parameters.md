@@ -20,8 +20,8 @@ revise it.
 | Probe unit and eligibility | Whole combat declaration group (`declare_attack` or `declare_block`) from a natural, violation-free recorded game, with **two distinct witnessed legal final pair sets** (`S_0 != S_1`) |
 | Deduplication and clustering cap | Board-feature projection deduplication per deck plus a cap of at most 1 probe group per `(recorded_game, seat)` (at most 2 per recorded game), picking the lower-median eligible unseen group (`floor((L - 1) / 2)`), alternating preferred attacking seat by seat-swapped pair (`pair_index % 2`) |
 | Probe set size | `N = 256` combat groups: exactly 16 per deck (8 `declare_attack` + 8 `declare_block` per deck) |
-| Query protocol | One isolated fresh `EngineServer` and fresh candidate per `(candidate, probe_group)`; validate and hash every original engine decision through group entry; feed the candidate a separate singleton copy of earlier own-seat decisions while advancing the engine only with original recorded selections; live-step all substeps of `G` under identical `agent_seed` and fixed probe clock (`bank_ms = 3,600,000`, `max_decision_ms = 600,000`) |
-| Combat answer equality & scoring | Canonical unordered set equality of non-null `(attacker_id, tagged_defender)` pairs (attack) or `(blocker_id, attacker_id)` pairs (block); score every validated substep's actual `semantic`; report `wrapper` and `cap` counts separately |
+| Query protocol | One isolated fresh `EngineServer` and fresh candidate per `(candidate, probe_group)`; validate and hash every original engine decision through group entry (halt/invalidate on the first prefix or group-entry hash mismatch); feed the candidate a separate singleton copy of earlier own-seat decisions while advancing the engine only with original recorded selections; live-step all substeps of `G` under identical `agent_seed` and fixed probe clock (`bank_ms = 3,600,000`, `max_decision_ms = 600,000`); capture `Front`'s per-session decision log before cleanup |
+| Combat answer equality & scoring | Canonical unordered set equality of non-null `(attacker_id, tagged_defender)` pairs (attack) or `(blocker_id, attacker_id)` pairs (block); score every validated substep's actual `semantic`; report wire `wrapper`/`cap` tag counts and Front-log watchdog counts (`deadline_interrupt`, `runner_killed`, etc.) separately |
 | Behavioral metric `d(x, y)` | Equal-weight 16-deck mean of group disagreement `I(x, y; G) in {0, 1}`, identically `m(x, y) / 256` using exact integer count `m` |
 | Minimum behavioral difference `delta_min` | Practical threshold `0.15`, evaluated by exact integer `m >= 39` of `256` groups (`39 / 256 = 0.1523`) |
 | Candidate tie-break (score-blind strict total order) | (1) Higher measured throughput `R_wall` (smaller 32-game Stage-1 batch `wall_ms`), (2) larger `m(c, heuristic)` (when not already primary), (3) lexicographically smaller canonical bot `name` (ASCII code-point order) |
@@ -106,11 +106,14 @@ least two distinct legal final pair sets `S_0 != S_1`** (defined in Section 3):
      completion, any alternative offered choice for single-slot creature `u` necessarily completes to an engine-accepted
      final pair set differing on `u`'s assignment, witnessing `S_1 != S_0`.
   2. **Explicit completion witness (multi-slot blockers)**: if every substep with `len(candidates) >= 2` belongs to a
-     creature appearing in two or more substeps of `G`, replay the engine prefix to `G` during `record`, choose an
-     alternative offered candidate at the first such substep, complete the remaining substeps greedily (preferring
-     offered candidates not yet selected in `S_0`, else lowest `candidate_id`), and check that the resulting
-     engine-accepted final pair set satisfies `S_1 != S_0`. Groups without two distinct witnessed final pair sets are
-     excluded as unwitnessed/ineligible.
+     creature appearing in two or more substeps of `G`, let `i` be the smallest substep index of `G` with
+     `len(candidates) >= 2`. During `record`, replay the engine prefix through substep `i - 1` using the recorded
+     selections, choose at substep `i` the **lowest `candidate_id`** among offered candidates that differs from the
+     recorded choice at substep `i`, and for each remaining substep `j > i` prefer offered candidates that do not add a
+     pair in `S_0` (that is, a non-null pair not in `S_0` or a declining `null` candidate), breaking ties by **lowest
+     `candidate_id`** (or, if every offered candidate adds a pair in `S_0`, choose the **lowest `candidate_id`**
+     offered at substep `j`). Check that this single prescribed completion is engine-accepted and yields a final pair
+     set `S_1 != S_0`; if not, **exclude the group** as unwitnessed/ineligible (no further backtracking or search).
 
 No subjective board-complexity filter (such as "must have blockers present") is added, avoiding bias toward or against
 particular strategies. Equal representation of attacking and blocking is enforced structurally by splitting each deck's
@@ -262,14 +265,23 @@ bots**, by running **one isolated fresh `(EngineServer, candidate)` pair per `(c
    - Step `EngineServer` live with candidate `c`'s own answers across substeps `0..n-1`, validating every decision and
      answer with `LiveValidator`. Later substep offers (`1..n-1`) correctly depend on candidate `c`'s own earlier picks
      via `CombatOracle.completable`.
-   - Record candidate `c`'s validated combat answers, close both processes cleanly (`game_over` / confirmed exit and
-     owned work-directory cleanup), and discard the isolated session.
+   - Record candidate `c`'s validated combat answers, close both processes cleanly (`game_over` / confirmed exit),
+     capture and join `Front`'s per-session decision log by `seat_step` before owned work-directory cleanup, and discard
+     the isolated session.
 
-**Wall-clock watchdog caveat**: Even under identical `agent_seed`, fixed world seeds and identical `clock` payload
-values, **elapsed-time watchdogs** (`Front.Clock` and `Runner.Watchdog`, especially under clock-paced `kit-mcts` where
-`pace_moves = 20`) can still interrupt a slow search if host load varies. Probe queries therefore run under bounded
-concurrency (`W = 4` on idle `computehost`), and every answer logs its `x_kit` `tag`/`path` so any `cap` or
-`deadline_interrupt` event is explicitly surfaced.
+**Wall-clock watchdog caveat and Front decision-log capture**: Even under identical `agent_seed`, fixed world seeds and
+identical `clock` payload values, **elapsed-time watchdogs** (`Front.Clock` and `Runner.Watchdog`, especially under
+clock-paced `kit-mcts` where `pace_moves = 20`) can still interrupt a slow search if host load varies. Inspecting
+`Front.java` (`414-421`, `820-833`, `1046-1127`) shows that the wire `choice` message carries only
+`"x_kit": {"tag": a.tag, "path": a.path}` and omits `a.detail`: when a runner search is interrupted yet still returns a
+usable combat plan (`ok: true`, `interrupted: true`), `Front.call` records `"cap": "deadline_interrupt"` in `detail`,
+while `Front.combat` still tags the wire response `"bot"` / `"combat_anchor"`. Therefore, wire `x_kit` alone cannot
+detect `deadline_interrupt`. Probe queries run under bounded concurrency (`W = 4` on idle `computehost`), enable
+`Front`'s per-game decision log for each isolated session (via `KIT_LOG_DIR` / `--log-dir`,
+`engines/xmage/kit/scripts/agent.sh:32`), **capture and parse that per-session Front decision JSONL log before cleaning
+up the session directory**, join its `"event": "decision"` rows to the target probe group `G` by `seat_step`, and
+count watchdog events (`a.detail.cap` values such as `deadline_interrupt`, `runner_killed`, etc.) **separately** from
+wire `x_kit` `wrapper` and `cap` answer tags.
 
 **Feasibility caveat for neural frontends (not needed by this screen)**: In `python/tools/xmage_neural_agent.py`
 (lines 458-506), `NeuralAgent` dispatches `arrange_card`, `declare_attack`, `declare_block` and `mulligan` before its
@@ -308,13 +320,17 @@ Define the per-group disagreement indicator `I(x, y; G) = 0` if `C(x, G) == C(y,
 - **Score actual validated semantics (never assume `wrapper` is empty)**: A `wrapper` or `cap` fallback in
   `Front.fallback` (`Front.java:1349-1365`) picks the declining candidate when offered, else `candidate_id = 0` (which
   is a non-empty attack or block on a forced-attack or must-block substep where `null` is not offered). Every validated
-  substep is therefore scored by its actual `semantic`, and per-candidate `wrapper` and `cap` counts are reported
-  separately in the probe evidence table.
-- **Individual candidate fault vs shared replay-hash mismatch**: If an individual candidate produces a `SeatFailure`
-  (transport error, timeout, malformed response, or invalid selection) on any probe group `G` while the engine replay
-  hashes match, that candidate fails probe validity and is ineligible (never silently dropped or substituted). By
-  contrast, a **replay-hash mismatch (or engine prefix divergence) common to all candidates invalidates the probe
-  measurement** and halts the probe for diagnosis rather than disqualifying any candidate.
+  substep is therefore scored by its actual `semantic`, and per-candidate wire `wrapper`/`cap` tag counts and
+  Front-log watchdog counts (`deadline_interrupt`, `runner_killed`, etc., joined by `seat_step`) are reported separately
+  in the probe evidence table.
+- **Individual candidate fault vs replay-hash mismatch (harness/engine integrity)**: Candidates never control engine
+  selections before group entry, so any original-prefix or group-entry hash mismatch (or original engine decision
+  validation failure) in **even a single isolated session** indicates harness or engine non-determinism rather than a
+  candidate fault. **`query` and `score` therefore halt and invalidate the probe run on the first original-prefix or
+  group-entry hash mismatch (or engine prefix validation failure), however many candidates reproduce it**, rather than
+  attributing it to any candidate. Individual candidate disqualification is reserved strictly for a `SeatFailure`
+  (transport error, timeout, malformed response, or invalid selection) occurring on a **verified** original prefix and
+  group-entry state (never silently dropped or substituted).
 
 ### Aggregation across decks
 
@@ -464,9 +480,9 @@ All measurements below come directly from checked-in repository evidence:
     `pair_slot = 1` (`p0 = heuristic, p1 = candidate`) for each deck (8 full waves of 4 workers). If a GNN-relative
     gate is used instead, the 16-game Stage-1 half runs first as a dedicated contiguous sub-batch in even `deck_pool`
     order (`d = 0, 2, ..., 14`, `pair_slot = 0` then `1`).
-  - **Timing boundaries**: `wall_ms(c)` starts when the first scheduled game of candidate `c`'s batch is dispatched to
-    the worker pool (strictly **after** preflight and qualification complete) and stops when the final game's ledger
-    row is durably written and flushed (matching `qualification.py` `_trial` wall time). No unrelated workload shares
+  - **Timing boundaries**: `wall_ms(c)` is measured directly by the screen runner: it starts when the first scheduled
+    game of candidate `c`'s batch is dispatched to the worker pool (strictly **after** preflight and qualification
+    complete) and stops when the final game's ledger row is durably written and flushed. No unrelated workload shares
     the host during the timed batch.
 - **Proposed ceiling**: **`H_max = 8.0` host-hours per 128-game block**, equivalently:
   - **`R_min = 16.0` completed games per host-hour** (`R_wall(c) = 32 * 3,600,000 / wall_ms(c) >= 16.0`),
@@ -489,8 +505,9 @@ Why `8.0` host-hours (`16.0 games/host-hour`):
    ~11 to 18 host-hours per block.
 
 Each candidate's screen table will report `R_wall` (gating), steady-state `R_busy = 4 * 32 * 3,600,000 / busy_ms`
-(diagnostic), per-game wall-time percentiles (`p50`, `p90`, `p99`, `max`), decisions per game, and kit `cap_rate` /
-`deadline_interrupt` counts (critical for verifying that clock-paced `kit-mcts` is not degrading under `W = 4`).
+(diagnostic), per-game wall-time percentiles (`p50`, `p90`, `p99`, `max`), decisions per game, and kit wire `cap_rate`
+plus Front-log `deadline_interrupt` / watchdog counts (critical for verifying that clock-paced `kit-mcts` is not
+degrading under `W = 4`).
 
 ## 6. Stage-1 and Stage-2 8-deck split of the GNN's pairs
 
@@ -559,11 +576,14 @@ Three subcommands reusing existing Spellbench primitives (`EngineProcess`, `Live
    decision through group entry, feeds a separate synthetic singleton copy of earlier own-seat decisions to the bot
    while stepping the engine only with original recorded selections, live-steps the probe combat group `G` under the
    fixed probe clock, validates every substep through `LiveValidator`, canonicalizes `A(x, G)` / `B(x, G)` from actual
-   validated semantics, distinguishes shared replay-hash mismatches (measurement invalidation) from per-candidate
-   `SeatFailure`s, enforces process/work-dir cleanup, and writes `answers/<bot>.jsonl` with per-probe timings,
-   `wrapper`/`cap` counts, and status.
-3. **`score`**: Verifies probe-manifest hashes across all candidate answer files and `heuristic`, computes exact
-   integer `m(x, y) / 256` matrices (overall, per-deck, attack-only, block-only), per-candidate `wrapper`/`cap`
+   validated semantics, halts and invalidates the probe run on the first original-prefix or group-entry hash mismatch
+   (however many candidates reproduce it) while recording per-candidate `SeatFailure`s only on verified prefixes,
+   captures `Front`'s per-session decision JSONL log (via `KIT_LOG_DIR`) before session cleanup and joins it to `G` by
+   `seat_step`, enforces process/work-dir cleanup, and writes `answers/<bot>.jsonl` with per-probe timings, wire
+   `wrapper`/`cap` tag counts, Front-log watchdog counts (`deadline_interrupt`, `runner_killed`, etc.), and status.
+3. **`score`**: Verifies probe-manifest hashes across all candidate answer files and `heuristic`, refuses to score if
+   any session recorded a prefix or group-entry hash mismatch, computes exact integer `m(x, y) / 256` matrices
+   (overall, per-deck, attack-only, block-only), per-candidate wire `wrapper`/`cap` tag summaries, Front-log watchdog
    summaries, and diagnostic 16-deck block-bootstrap 95% CIs, merges Stage-1 reliability and throughput JSON receipts,
    evaluates eligibility (`m(c, heuristic) >= 39`, and `m(kit-mcts, m) >= 39` for slot 2 when `kit-mcts` qualifies) and
    selection with the Section 4 score-blind tie-breaks, and writes `SELECTION.json` plus a Markdown table for the board
@@ -575,19 +595,23 @@ Using `python/tests/fake_v2_engine.py` (which already implements multi-substep `
 groups in `fake_v2_scenario_kinds.py`) plus a small scripted coupled-combat/rename fake scenario:
 
 1. **Witnessed-distinct eligibility, projection dedup and overflow**: forced 1-candidate combat groups and multi-block
-   order-only duplicates (two candidates encoding one unordered set) are excluded; genuine two-set groups pass;
-   board-feature projection duplicates are skipped; alternating-pair seat traversal balances `p0`/`p1` and
-   `heuristic`/`uniform`; deterministic `game_index` formula has no collisions; exhausting `Q_max` fails cleanly as an
-   incomplete corpus.
+   order-only duplicates (two candidates encoding one unordered set) are excluded; genuine two-set groups pass; the
+   deterministic multi-slot witness rule selects the lowest differing `candidate_id` at the first multi-candidate
+   substep `i`, breaks suffix ties by lowest `candidate_id`, and excludes a group if that single prescribed attempt
+   fails to witness `S_1 != S_0`; board-feature projection duplicates are skipped; alternating-pair seat traversal
+   balances `p0`/`p1` and `heuristic`/`uniform`; deterministic `game_index` formula has no collisions; exhausting
+   `Q_max` fails cleanly as an incomplete corpus.
 2. **Validated prefix replay with separate synthetic singleton history**: a stateful test bot mirroring `Front`
    (`VisibleNames` + `len == 1` fast path) records zero searches during the prefix, recovers a renamed permanent's
    original name identically to live play, and receives the exact `seat_step` and `agent_seed`, while `LiveValidator`
    validates every original engine decision including non-pass priority steps and group entry.
-3. **Coupled multi-substep live engine and fallback scoring**: a Menace / multi-block scenario where the candidate
-   diverges from the recorded bot at substep 0 succeeds under live engine replay; slot-order permutations produce
-   identical unordered sets (`I = 0`); a non-declining `wrapper` fallback is scored by its actual validated semantic
-   while incrementing the `wrapper` count; a shared replay-hash mismatch invalidates the run instead of disqualifying
-   one candidate.
+3. **Coupled multi-substep live engine, watchdog capture and replay integrity**: a Menace / multi-block scenario where
+   the candidate diverges from the recorded bot at substep 0 succeeds under live engine replay; slot-order permutations
+   produce identical unordered sets (`I = 0`); a non-declining `wrapper` fallback is scored by its actual validated
+   semantic while incrementing the wire `wrapper` tag count; an interrupted `bot`/`combat_anchor` response whose local
+   Front decision log records `"cap": "deadline_interrupt"` at the group's `seat_step` is captured before cleanup and
+   counted separately from wire `wrapper`/`cap` tags; even a single isolated original-prefix or group-entry replay-hash
+   mismatch halts and invalidates the probe run instead of disqualifying that candidate.
 4. **Metric, threshold, tie-breaks and selection**: exact integer threshold boundaries (`38/256` fails, `39/256`
    passes), `kit-mcts` priority only when eligible and slot-2 MAD requires `m(kit-mcts, m) >= 39`, score-blind
    candidate and pair tie-break total orders, zero-qualifier (`k = 0`) outcome, GNN-relative `10 * T_c <= 11 * T_GNN`
