@@ -642,3 +642,7 @@ one focused engineering PR with no XMage games required to test.
 3. **Explicit ceiling vs GNN-relative gate**: Confirm `H_max = 8.0` host-hours per 128-game block (`R_wall >= 16.0`
    completed games/host-hour at `W = 4` on `computehost`) as the primary gate rather than the GNN-relative
    `10 * T_candidate^(16) <= 11 * T_GNN^(16)` gate.
+
+## Addendum (2026-12-04): runner refusals during probe queries
+
+Ruling confirmed by the independent research check (GPT-6.2 Astra) when the probe tool's implementation reached it. The kit launcher writes a runner refusal marker only from setup failures (build-manifest validation, private `core`/`kit` verification, engine manifest or jar checks, classpath construction, Java resolution or hashing, process launch, Windows job containment); no refusal path examines a candidate's move. A refusal therefore never disqualifies a candidate. When either refusal signal (a marker or the launcher's stderr diagnostic) is matched to a probe session, `query` halts, the probe run is invalidated, and `score` rejects it; an unreadable marker counts as a refusal. Missing session evidence or an unmatched signal leaves the evidence incomplete and holds scoring. After the cause is corrected, a newly declared run starts against the frozen corpus. Ordinary `wrapper`, `cap` and watchdog fallbacks in a verified session remain scoreable by their actual semantics.
