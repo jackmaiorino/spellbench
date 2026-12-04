@@ -11,8 +11,8 @@ The frozen directory supplies XMAGE_GNN_SOURCE and XMAGE_GNN_RUNTIME.
 Qualify and run use the normal arena launch guard. The operator must reserve
 computehost exclusively for the screen, with its runtime inputs and local
 placeholder values available. Qualification games use independent secrets
-and are outside the 320-game measurement. Qualify the GNN and kit-mcts
-batches to measure one four-worker wave before playing them. Freeze the
+and are outside the 320-game measurement. Qualify each batch containing GNN
+or kit-mcts, including Stage 2, to measure one four-worker wave before play. Freeze the
 OS-reported CPU model, physical and logical core counts, and physical RAM
 bytes at planning. Stage 2 takes finalists in the
 order emitted by fdn_combat_probe score. Run its batches against the new
@@ -53,6 +53,7 @@ from spellbench.bench import definition
 from spellbench.bench.run import EVIDENCE_NAME, _placeholders, plan_for, qualification_play, run_files
 from spellbench.errors import SpellbenchError
 from spellbench.file_pins import PinningError, sha256_file, verify_files
+from spellbench.paths import is_link
 from spellbench.run_secret import RunSecret
 from spellbench.wire import strict_json_loads
 
@@ -249,11 +250,7 @@ def stage1_batches(gate):
 
 
 def plan_stage1(root, roster_path, deck_path, gate, probe_sha256, query_plan_sha256, host, *, gnn_source=None):
-    if (set(host) != set(HOST_FIELDS) or not host["cpu_model"].strip()
-            or any(type(host[key]) is not int or host[key] <= 0 for key in HOST_FIELDS[1:])
-            or not host["physical_cores"] <= host["logical_cpus"]
-            or host["logical_cpus"] < WORKERS * CORES):
-        raise ValueError("declare the computehost CPU model, physical and logical CPU counts, and physical RAM bytes")
+    validate_host_declaration(host)
     schedule = list(stage1_batches(gate))
     roster, roster_sha = read_hashed(roster_path)
     pool, pool_sha = read_hashed(deck_path)
@@ -349,6 +346,8 @@ def plan_stage2(root, plan, stage1_sha, finalists):
         bots[name] = config.bots[0].to_json()
     board = {**gnn.to_json(), "deck_pool": plan["deck_pool"]}
     with screen_lock(root):
+        if (root / INVALID_SCREEN).exists():
+            raise ValueError("screen setup failed; declare and confirm a fresh screen plan")
         if path.exists():
             raise ValueError(f"Stage 2 is already planned in {path}")
         batches = {name: write_batch(root, name, board, bots, GNN, other, decks) for name, other, decks in schedule}
@@ -458,7 +457,7 @@ def kit_telemetry(rows, roots):
         sessions = {(row.game_id, seat.seat) for row in rows for seat in row.seats if seat.name == bot}
         seen, duplicates = set(), set()
         tags, caps = Counter(), Counter()
-        decisions, refusals, refusal_markers, refusal_stderr_lines = 0, 0, 0, 0
+        decisions, refusals, refusal_markers, refusal_stderr_lines, incomplete_stderr = 0, 0, 0, 0, 0
         for path in sorted(root.glob("*/front.jsonl")):
             try:
                 log = [json.loads(line) for line in path.read_bytes().splitlines() if line.strip()]
@@ -473,12 +472,14 @@ def kit_telemetry(rows, roots):
             if key not in sessions:
                 continue
             markers = len(list(path.parent.glob("runner-refusal-*.json")))
+            stderr_path = path.parent / "runner-stderr.log"
             try:
-                stderr = (path.parent / "runner-stderr.log").read_text(encoding="utf-8", errors="replace")
-            except FileNotFoundError:
+                if not stderr_path.is_file() or is_link(stderr_path):
+                    raise ValueError("runner stderr is missing or is not a regular file")
+                stderr = stderr_path.read_text(encoding="utf-8", errors="replace")
+            except (OSError, ValueError):
+                incomplete_stderr += 1
                 stderr = ""
-            except OSError:
-                stderr = REFUSAL
             lines = sum(REFUSAL in line for line in stderr.splitlines())
             refusal_markers += markers
             refusal_stderr_lines += lines
@@ -497,6 +498,7 @@ def kit_telemetry(rows, roots):
         telemetry[bot] = {"sessions_expected": len(sessions), "sessions_found": len(seen),
                           "runner_refusal_sessions": refusals, "runner_refusal_markers": refusal_markers,
                           "runner_refusal_stderr_lines": refusal_stderr_lines,
+                          "incomplete_runner_stderr": incomplete_stderr,
                           "duplicate_sessions": len(duplicates), "logged_decisions": decisions,
                           "wire_tags": dict(tags), "front_cap_reasons": dict(caps)}
     return telemetry
@@ -504,6 +506,7 @@ def kit_telemetry(rows, roots):
 
 def setup_failed(telemetry):
     return any(row["runner_refusal_sessions"] or row["duplicate_sessions"]
+               or row["incomplete_runner_stderr"]
                or row["sessions_expected"] != row["sessions_found"] for row in telemetry.values())
 
 
@@ -543,26 +546,46 @@ def cpu_facts():
         physical = len(host_slots_v1.topology())
     else:
         raise ValueError("physical CPU topology is unavailable")
+    if type(model) is not str:
+        raise ValueError("physical CPU model is unavailable")
     return {"host": machine.host_name(), "cpu_model": model.strip(), "logical_cpus": os.cpu_count(),
             "physical_cores": physical, "ram_bytes": memory_bytes()[0], "usable_cpus": machine.usable_cpus()}
 
 
+def validate_host_declaration(host):
+    if (not isinstance(host, dict) or set(host) != set(HOST_FIELDS)
+            or type(host["cpu_model"]) is not str or not host["cpu_model"].strip()
+            or any(type(host[key]) is not int or host[key] <= 0 for key in HOST_FIELDS[1:])
+            or host["physical_cores"] > host["logical_cpus"] or host["logical_cpus"] < WORKERS * CORES):
+        raise ValueError("declare the computehost CPU model, physical and logical CPU counts, and physical RAM bytes")
+
+
 def check_host(cpu, plan):
+    validate_host_declaration(plan["host"])
     if cpu["host"] != "computehost":
         raise ValueError("screen requires SPELLBENCH_HOST_ALIAS=computehost")
-    if {key: cpu[key] for key in HOST_FIELDS} != plan["host"]:
+    if type(cpu["cpu_model"]) is not str or {key: cpu[key] for key in HOST_FIELDS} != plan["host"]:
         raise ValueError(f"measured CPU/RAM facts differ from the frozen plan: {cpu}")
-    if type(cpu["usable_cpus"]) is not int or cpu["usable_cpus"] < WORKERS * CORES:
-        raise ValueError(f"screen requires at least {WORKERS * CORES} usable CPUs")
+    if type(cpu["usable_cpus"]) is not int or not WORKERS * CORES <= cpu["usable_cpus"] <= cpu["logical_cpus"]:
+        raise ValueError(f"screen requires {WORKERS * CORES} to {cpu['logical_cpus']} usable CPUs")
+
+
+def valid_slots(status):
+    return (isinstance(status, dict) and isinstance(status.get("claims"), list)
+            and isinstance(status.get("queue"), list) and isinstance(status.get("timed"), dict)
+            and type(status["timed"].get("held")) is bool)
+
+
+def slots_conflicted(observed):
+    return (not isinstance(observed, dict) or bool(observed.get("first_conflict") or observed.get("error"))
+            or any(not valid_slots(observed.get(boundary)) for boundary in ("start", "end")))
 
 
 def host_slots_status():
-    script = ROOT / "python/tools/host_slots_v1.py"
-    if not script.is_file():
-        return None
-    result = subprocess.run([sys.executable, str(script), "status"], check=True, capture_output=True, timeout=15)
-    status = json.loads(result.stdout)
-    timed = status["timed"]
+    status = host_slots_v1.status()
+    if not valid_slots(status):
+        raise ValueError("host_slots returned incomplete status")
+    timed = dict(status["timed"])
     token = os.environ.get(host_slots_v1.TOKEN_ENV)
     if timed["held"] and token:
         timed["ours"] = host_slots_v1.timed_state().get("token_sha256") == host_slots_v1.token_hash(token)
@@ -571,8 +594,9 @@ def host_slots_status():
 
 
 def other_work(status):
-    return status is not None and (
-        any(claim != os.environ.get(host_slots_v1.CLAIM_ENV) for claim in status["claims"])
+    own_claim = os.environ.get(host_slots_v1.CLAIM_ENV)
+    return (
+        any(not own_claim or claim != own_claim for claim in status["claims"])
         or bool(status["queue"]) or (status["timed"]["held"] and not status["timed"].get("ours")))
 
 
@@ -581,6 +605,8 @@ class SlotObservation:
 
     def __init__(self):
         self.start = host_slots_status()
+        if not valid_slots(self.start):
+            raise ValueError("host_slots returned incomplete start status")
         if other_work(self.start):
             raise ValueError(f"computehost has other claims, queued work or a timed hold: {self.start}")
         self.next_check = monotonic() + 5
@@ -594,12 +620,12 @@ class SlotObservation:
         self.next_check = monotonic() + 5
         try:
             status = host_slots_status()
-            if (status is None) != (self.start is None):
-                self.error = "host_slots availability changed during the batch"
+            if not valid_slots(status):
+                raise ValueError("host_slots returned incomplete status")
             if other_work(status) and self.conflict is None:
                 self.conflict = status
             return status
-        except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+        except (OSError, ValueError, KeyError, TypeError) as exc:
             self.error = f"{type(exc).__name__}: {exc}"
             return None
 
@@ -654,7 +680,8 @@ def qualify_wave(config, root, path, binding, files, cpu):
     indices = tuple(range(WORKERS))
     rows = []
     slots = SlotObservation()
-    play = qualification_play(config, games=indices, files=files, storage_dir=root, on_game=rows.append)
+    play = qualification_play(config, games=indices, files=files, storage_dir=root, on_game=rows.append,
+                              guard=slots.guard)
     error = None
     with memory_peak() as memory:
         try:
@@ -670,7 +697,7 @@ def qualify_wave(config, root, path, binding, files, cpu):
     natural = sum(row.classification == "natural" for row in rows)
     accepted = (error is None and natural == WORKERS and not setup_failed(kit)
                 and memory["memory_error"] is None and memory["peak_memory_bytes"] * 100 <= cpu["ram_bytes"] * 85
-                and not observed["first_conflict"] and not observed["error"])
+                and not slots_conflicted(observed))
     store.write_json_atomic(path, {**binding, **memory, "cpu": cpu, "accepted": accepted, "natural": natural,
                                   "workers": WORKERS, "game_ids": [row.game_id for row in rows],
                                   "kit_front": kit, "host_slots": observed,
@@ -722,14 +749,16 @@ def guarded_batch(root, plan, plan_sha, name, placement, *, qualify_only):
             even = batch_receipt(root, plan, plan_sha, name.removesuffix("-odd") + "-even")
             if not even["complete"]:
                 raise ValueError(f"{name}: the matched even half must finish first")
+        output = receipt_dir(root, name)
+        wave = output / WAVE_EVIDENCE
+        heavy = bool({GNN, MCTS} & {bot.name for bot in config.bots})
+        if heavy and not qualify_only and not wave.is_file():
+            raise ValueError(f"{name}: run qualify to measure a four-worker wave first")
         SlotObservation()  # Refuse conflicts before qualification can play.
         evidence = artifact_directory(root / EVIDENCE_NAME)
         allocation = plan_for(executed, placement=placement, evidence=evidence, volumes={"run_dir": root}, files=files)
         if allocation.workers != WORKERS:
             raise ValueError(f"guard selected {allocation.workers} workers; frozen screen requires {WORKERS}")
-        output = receipt_dir(root, name)
-        wave = output / WAVE_EVIDENCE
-        heavy = name in (GNN, MCTS, f"{MCTS}-even", f"{MCTS}-odd")
         if gnn is not None:
             identity = check_gnn_launch(gnn, source_pin)
         if heavy:
@@ -740,10 +769,8 @@ def guarded_batch(root, plan, plan_sha, name, placement, *, qualify_only):
             if qualify_only:
                 qualify_wave(executed, root, wave, binding, files, cpu)
                 return wave
-            if not wave.is_file():
-                raise ValueError(f"{name}: run qualify to measure a four-worker wave first")
             prior = store.read_json(wave)
-            if (prior["accepted"] is not True or prior["cpu"] != cpu
+            if (prior["accepted"] is not True or prior["cpu"] != cpu or slots_conflicted(prior.get("host_slots"))
                     or any(prior[key] != value for key, value in binding.items())):
                 raise ValueError(f"{name}: four-worker qualification differs from the batch or host")
         elif qualify_only:
@@ -797,6 +824,9 @@ def summarize_batch(directory, plan, plan_sha, name, cpu):
         raise ValueError(f"{name}: game timings differ from the ledger length")
     spec = plan["batches"][name]
     scheduled = 2 * len(spec["decks"])
+    if (allocation["host"] != cpu["host"] or allocation["cpu_count"] != cpu["usable_cpus"]
+            or allocation["games_total"] != scheduled):
+        raise ValueError(f"{name}: allocation host, usable CPU count or game count differs from the receipt")
     if len(rows) > scheduled or manifest["games"]["scheduled"] != scheduled or manifest["games"]["total"] != len(rows):
         raise ValueError(f"{name}: manifest game counts differ from the plan or ledger")
     failures, seat_failures, outcomes = [], Counter(), Counter()
@@ -829,8 +859,10 @@ def summarize_batch(directory, plan, plan_sha, name, cpu):
     kit, kit_sha = read_hashed(telemetry) if expected_kit else ({}, None)
     if expected_kit != set(kit):
         raise ValueError(f"{name}: Front telemetry bots differ from the batch")
+    if any(type(row["sessions_expected"]) is not int or row["sessions_expected"] != len(rows) for row in kit.values()):
+        raise ValueError(f"{name}: Front telemetry expected sessions differ from the recorded games")
     setup_invalid = setup_failed(kit)
-    host_conflict = bool(slots["first_conflict"] or slots["error"])
+    host_conflict = slots_conflicted(slots)
     complete = (len(rows) == scheduled and elapsed is not None and manifest["run"]["status"] == "complete"
                 and timing["completed_without_error"] is True and not setup_invalid and not host_conflict)
     receipt = {
@@ -892,6 +924,8 @@ def assemble_stage1(root, plan, plan_sha):
         if not receipt["complete"]:
             raise ValueError(f"{name}: incomplete Stage-1 batch")
         if first == GNN:
+            if plan["gate"] == "gnn_relative" and (receipt["natural"] != 16 or receipt["violations"]):
+                raise ValueError(f"{name}: the GNN-relative gate requires 16 natural games and no violations")
             gnn_wall_ms = receipt["wall_ms"]
             continue
         candidate = candidates[first]
@@ -914,6 +948,9 @@ def stage2_report(root, plan, plan_sha):
         raise ValueError("Stage-2 screen secret or host differs from Stage 1")
     if plan["gnn_source"] != earlier["gnn_source"]:
         raise ValueError("Stage-2 GNN source differs from Stage 1")
+    for key in ("roster_sha256", "deck_pool_sha256", "probe_sha256", "query_plan_sha256"):
+        if plan[key] != earlier[key]:
+            raise ValueError(f"Stage-2 {key} differs from Stage 1")
     receipts = {}
     missing = []
     for name in plan["batches"]:

@@ -225,9 +225,13 @@ def start(game):
     logs.mkdir(parents=True, exist_ok=True)
     session = Path(tempfile.mkdtemp(dir=logs))
     (session / 'front.jsonl').write_text(json.dumps({{'event': 'game_start', 'game_id': game.game_id, 'seat': game.seat}}) + '\\n')
+    if mode != 'missing-stderr':
+        (session / 'runner-stderr.log').write_bytes(b'')
     if mode == 'refused':
         (session / 'runner-refusal-fake.json').write_bytes(b'bad json')
-raise SystemExit(serve(choose=lambda _: 0, on_game_start=start, name=name, version=versions[name]))
+def choose(_):
+    return 999 if os.environ.get('SCREEN_FAKE_KIT_FORFEIT') == name else 0
+raise SystemExit(serve(choose=choose, on_game_start=start, name=name, version=versions[name]))
 """
             Path(launcher).write_text(script, encoding="utf-8")
         if gnn:
@@ -329,6 +333,7 @@ def test_guarded_fake_run_times_dispatch_to_final_fsync(tmp_path, monkeypatch, f
     assert telemetry == {"sessions_expected": 16, "sessions_found": 1, "duplicate_sessions": 0,
                          "logged_decisions": 1, "wire_tags": {"cap": 1},
                          "runner_refusal_sessions": 1, "runner_refusal_markers": 1, "runner_refusal_stderr_lines": 1,
+                         "incomplete_runner_stderr": 0,
                          "front_cap_reasons": {"deadline_interrupt": 1}}
     store.write_json_atomic(path, {**receipt, "config_sha256": "0" * 64})
     with pytest.raises(ValueError, match="receipt differs"):
@@ -399,8 +404,8 @@ def test_failure_counts_and_completion(tmp_path, mode):
 def test_guard_refusals(tmp_path, monkeypatch, fake_runtime, gnn_checkout):
     root, plan, plan_sha = make_plan(tmp_path, gnn_checkout, "gnn_relative", fake_runtime)
 
-    def attempt(name=screen.GNN):
-        return screen.guarded_batch(root, plan, plan_sha, name, PLACEMENT, qualify_only=False)
+    def attempt(name=screen.GNN, qualify_only=False):
+        return screen.guarded_batch(root, plan, plan_sha, name, PLACEMENT, qualify_only=qualify_only)
 
     with monkeypatch.context() as patch:
         patch.setattr(screen, "cpu_facts", lambda: {**CPU, "host": "main-pc"})
@@ -418,10 +423,10 @@ def test_guard_refusals(tmp_path, monkeypatch, fake_runtime, gnn_checkout):
     with monkeypatch.context() as patch:
         patch.setattr(screen, "host_slots_status", lambda: {**SLOTS, "queue": ["other"]})
         with pytest.raises(ValueError, match="other claims"):
-            attempt()
+            attempt(qualify_only=True)
     monkeypatch.setattr(screen, "plan_for", lambda *args, **kwargs: fake_allocation(16, workers=3))
     with pytest.raises(ValueError, match="guard selected 3 workers"):
-        attempt()
+        attempt(qualify_only=True)
     (root / "runs" / screen.GNN).mkdir(parents=True)
     with pytest.raises(ValueError, match="already started"):
         attempt()
@@ -443,33 +448,80 @@ def test_slots_refuse_preflight_conflicts_and_keep_later_evidence(monkeypatch):
     assert slots.finish() == {**OBSERVED_SLOTS, "first_conflict": busy}
 
 
+def test_slots_require_valid_snapshots_and_nonempty_own_claim(monkeypatch):
+    monkeypatch.setattr(screen.host_slots_v1, "status", lambda: None)
+    with pytest.raises(ValueError, match="incomplete status"):
+        screen.SlotObservation()
+    monkeypatch.delenv(screen.host_slots_v1.CLAIM_ENV, raising=False)
+    monkeypatch.setattr(screen.host_slots_v1, "status", lambda: {**SLOTS, "claims": [{"id": None}]})
+    with pytest.raises(ValueError, match="other claims"):
+        screen.SlotObservation()
+    statuses = iter([SLOTS, SLOTS, {"claims": [], "queue": []}])
+    monkeypatch.setattr(screen.host_slots_v1, "status", lambda: next(statuses))
+    slots = screen.SlotObservation()
+    slots.guard()
+    observed = slots.finish()
+    assert observed["end"] is None and "incomplete status" in observed["error"]
+    assert screen.slots_conflicted(observed)
+    assert screen.slots_conflicted({**OBSERVED_SLOTS, "start": None})
+
+
+def test_host_declaration_rechecked_at_launch():
+    for host in ({**HOST, "cpu_model": False}, {**HOST, "physical_cores": 33}, {**HOST, "ram_bytes": 0}):
+        with pytest.raises(ValueError, match="declare the computehost"):
+            screen.check_host({**CPU, **host}, {"host": host})
+    with pytest.raises(ValueError, match="12 to 32 usable CPUs"):
+        screen.check_host({**CPU, "usable_cpus": 33}, {"host": HOST})
+
+
+def test_stage2_planning_refuses_invalidated_screen(tmp_path, gnn_checkout):
+    root, plan, plan_sha = make_plan(tmp_path, gnn_checkout)
+    store.write_json_atomic(root / screen.INVALID_SCREEN, {"reason": "invalid kit setup"})
+    with pytest.raises(ValueError, match="declare and confirm a fresh screen plan"):
+        screen.plan_stage2(root, plan, plan_sha, [])
+    assert not (root / screen.STAGE2_PLAN).exists()
+
+
 def test_qualification_wave_rejects_memory_over_ceiling(tmp_path, monkeypatch, fake_runtime, gnn_checkout):
     root, plan, plan_sha = make_plan(tmp_path, gnn_checkout, entries=fake_runtime)
     monkeypatch.setattr(screen, "memory_bytes", lambda: (HOST["ram_bytes"], 4 * 2**30))
     monkeypatch.setattr(screen, "plan_for", lambda config, **_: fake_allocation(2 * config.pairs_per_matchup))
+    statuses = []
+    clock = iter(range(0, 1000, 6))
+
+    def slots():
+        statuses.append(SLOTS)
+        return SLOTS
+
+    monkeypatch.setattr(screen, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(screen, "host_slots_status", slots)
     with pytest.raises(ValueError, match="four-worker qualification failed"):
         screen.guarded_batch(root, plan, plan_sha, screen.MCTS, PLACEMENT, qualify_only=True)
     receipt = store.read_json(screen.receipt_dir(root, screen.MCTS) / screen.WAVE_EVIDENCE)
     assert not receipt["accepted"] and receipt["natural"] == 4 and receipt["peak_memory_bytes"] == 28 * 2**30
+    assert len(statuses) > 4  # admission, wave start, dispatch and end alone would make four observations
     assert not (root / "runs").exists()
 
 
-@pytest.mark.parametrize("mode", ["refused", "missing"])
+@pytest.mark.parametrize("mode", ["refused", "missing", "missing-stderr"])
 def test_kit_setup_evidence_invalidates_screen(tmp_path, monkeypatch, fake_runtime, gnn_checkout, mode):
     planned, plan, _ = make_plan(tmp_path, gnn_checkout, entries=fake_runtime)
-    source = screen.load_batch(planned, plan, screen.MCTS)
+    source = screen.load_batch(planned, plan, "kit-mad-k")
     values = screen.definition.placeholder_values(screen._placeholders(source), {}, screen.os.environ)
     command = runner.executed_config(source, lambda x: screen.definition.substitute(x, values)).engine_command
     mini = tmp_path / "mini"
     plan = fake_plan(mini, source.bots[0].to_json(), command[1], command[2:])
     monkeypatch.setenv("SCREEN_FAKE_KIT_SETUP", mode)
     monkeypatch.setattr(screen, "plan_for", lambda *args, **kwargs: fake_allocation(4))
+    config = screen.load_batch(mini, plan, "fake")
     path = screen.guarded_batch(mini, plan, PINS[0], "fake", PLACEMENT, qualify_only=False)
     receipt = store.read_json(path)
     assert receipt["natural"] == 4 and receipt["violations"] == 0 and receipt["seat_failures"] == {}
     assert receipt["setup_invalid"] and receipt["wall_ms"] is None and not receipt["complete"]
     assert (mini / screen.INVALID_SCREEN).is_file()
-    assert receipt["kit_front"][screen.MCTS]["runner_refusal_sessions"] == (4 if mode == "refused" else 0)
+    telemetry = receipt["kit_front"][config.bots[0].name]
+    assert telemetry["runner_refusal_sessions"] == (4 if mode == "refused" else 0)
+    assert telemetry["incomplete_runner_stderr"] == (4 if mode == "missing-stderr" else 0)
 
 
 def test_real_launcher_shapes_and_bypass_refusals(tmp_path, fake_runtime, gnn_checkout):
@@ -514,11 +566,15 @@ def test_real_launcher_shapes_and_bypass_refusals(tmp_path, fake_runtime, gnn_ch
 
 
 def test_round_trip_through_probe_score_and_stage2_report(tmp_path, monkeypatch, fake_runtime, gnn_checkout):
-    root, plan, plan_sha = make_plan(tmp_path, gnn_checkout, entries=fake_runtime)
+    root, plan, plan_sha = make_plan(tmp_path, gnn_checkout, gate="gnn_relative", entries=fake_runtime)
     # Test the full screen with fake peers; the separate GNN test exercises plan_for with real guard evidence.
     monkeypatch.setattr(screen, "plan_for", lambda config, **_: fake_allocation(2 * config.pairs_per_matchup))
-    for name in plan["batches"]:
-        if name in (screen.GNN, screen.MCTS):
+    # Patch measured boundaries so the relative threshold is stable across CI hosts.
+    monkeypatch.setattr(runner.time, "monotonic_ns", lambda: 10_000_000_000)
+    monkeypatch.setattr(store, "monotonic_ns", lambda: 10_000_000_000 + wall_ns)
+    for name, first, _ in screen.stage1_batches(plan["gate"]):
+        wall_ns = 4_000_000_000 if first == screen.GNN else 2_000_000_000
+        if first in (screen.GNN, screen.MCTS):
             screen.guarded_batch(root, plan, plan_sha, name, PLACEMENT, qualify_only=True)
         screen.guarded_batch(root, plan, plan_sha, name, PLACEMENT, qualify_only=False)
 
@@ -526,7 +582,9 @@ def test_round_trip_through_probe_score_and_stage2_report(tmp_path, monkeypatch,
     receipt = root / "stage1-receipt.json"
     doc = store.read_json(receipt)
     assert (doc["probe_sha256"], doc["query_plan_sha256"]) == PINS
-    assert all(row["natural"] == 32 and row["wall_ms"] > 0 for row in doc["candidates"].values())
+    assert doc["gnn_wall_ms_16"] == 4000
+    assert all(row["natural"] == 32 and row["wall_ms"] == 4000 and row["wall_ms_16"] == 2000
+               for row in doc["candidates"].values())
 
     pins = {"probe_sha256": PINS[0], "query_plan_sha256": PINS[1]}
     groups = [{"deck_index": deck, "kind": kind}
@@ -543,13 +601,20 @@ def test_round_trip_through_probe_score_and_stage2_report(tmp_path, monkeypatch,
         path.write_bytes(b"".join(canonical_json_line(row) for row in rows))
         store.write_json_atomic(path.with_suffix(".json"), {**pins, "bot": bot, "sha256": screen.digest(path)})
     finalists = probe.score({"groups": groups}, tmp_path, pins=pins, stage1=doc,
-                            stage1_sha256=screen.digest(receipt), gate=plan["gate"])
+                            stage1_sha256=screen.digest(receipt), gate="gnn_relative")
     assert finalists == [screen.MCTS, mad]
 
     stage2 = screen.plan_stage2(root, plan, plan_sha, finalists)
     stage2_sha = screen.digest(stage2)
     _, second = screen.load_plan(stage2, stage2_sha)
     name = "stage2-slot1"
+    with monkeypatch.context() as patch:
+        def no_guard(*args, **kwargs):
+            pytest.fail("unqualified Stage-2 batch reached the launch guard")
+        patch.setattr(screen, "plan_for", no_guard)
+        with pytest.raises(ValueError, match="run qualify"):
+            screen.guarded_batch(root, second, stage2_sha, name, PLACEMENT, qualify_only=False)
+    screen.guarded_batch(root, second, stage2_sha, name, PLACEMENT, qualify_only=True)
     target = screen.batch_secret(root, second, name).game_id(7)
     monkeypatch.setenv("SCREEN_FAKE_VIOLATION_ID", target)
     screen.guarded_batch(root, second, stage2_sha, name, PLACEMENT, qualify_only=False)
@@ -558,31 +623,52 @@ def test_round_trip_through_probe_score_and_stage2_report(tmp_path, monkeypatch,
     assert report["batches"][name]["gnn_identity"] == plan["gnn_source"]
     assert report["missing_batches"] == ["stage2-slot2"] and report["disqualified_finalists"] == []
 
-    current = root / "runs" / screen.MCTS
-    evidence = screen.receipt_dir(root, screen.MCTS)
+    name = "stage2-slot2"
+    screen.guarded_batch(root, second, stage2_sha, name, PLACEMENT, qualify_only=True)
+    monkeypatch.setenv("SCREEN_FAKE_KIT_FORFEIT", mad)
+    screen.guarded_batch(root, second, stage2_sha, name, PLACEMENT, qualify_only=False)
+    report = screen.stage2_report(root, second, stage2_sha)
+    assert report["hold_launch"] and report["disqualified_finalists"] == [mad]
+    assert report["missing_batches"] == []
+    evidence = screen.receipt_dir(root, name)
+    kit = store.read_json(evidence / screen.KIT_TELEMETRY)
+    kit[mad]["incomplete_runner_stderr"] = 1
+    store.write_json_atomic(evidence / screen.KIT_TELEMETRY, kit)
+    invalid = screen.summarize_batch(root / "runs" / name, second, stage2_sha, name, CPU)
+    assert invalid["setup_invalid"] and invalid["seat_failures"][mad] > 0
+    store.write_json_atomic(evidence / screen.RECEIPT, invalid)
+    report = screen.stage2_report(root, second, stage2_sha)
+    assert report["hold_launch"] and report["setup_invalid"] and report["disqualified_finalists"] == []
+    for key in ("roster_sha256", "deck_pool_sha256", "probe_sha256", "query_plan_sha256"):
+        with pytest.raises(ValueError, match=key):
+            screen.stage2_report(root, {**second, key: "f" * 64}, stage2_sha)
+
+    candidate_batch = f"{screen.MCTS}-even"
+    current = root / "runs" / candidate_batch
+    evidence = screen.receipt_dir(root, candidate_batch)
     receipt = evidence / screen.RECEIPT
     secret_path = root / screen.SECRET
     secret = secret_path.read_bytes()
     store.write_json_atomic(secret_path, {"screen_secret": screen.RunSecret.generate().hex()})
     with pytest.raises(ValueError, match="screen secret differs"):
-        screen.batch_receipt(root, plan, plan_sha, screen.MCTS)
+        screen.batch_receipt(root, plan, plan_sha, candidate_batch)
     secret_path.write_bytes(secret)
     for path in (current / store.LEDGER_NAME, current / runner.TIMING_NAME,
                  current / store.CONFIG_NAME, evidence / screen.KIT_TELEMETRY):
         raw = path.read_bytes()
         path.write_bytes(raw.replace(b"\n", b" \n", 1))
         with pytest.raises((ValueError, store.StoreError)):
-            screen.batch_receipt(root, plan, plan_sha, screen.MCTS)
+            screen.batch_receipt(root, plan, plan_sha, candidate_batch)
         path.write_bytes(raw)
     intact = store.read_json(receipt)
     store.write_json_atomic(receipt, {**intact, "cpu": {**CPU, "ram_bytes": 16 * 2**30}})
     with pytest.raises(ValueError, match="facts differ"):
-        screen.batch_receipt(root, plan, plan_sha, screen.MCTS)
+        screen.batch_receipt(root, plan, plan_sha, candidate_batch)
     store.write_json_atomic(receipt, intact)
     kit = store.read_json(evidence / screen.KIT_TELEMETRY)
     kit[screen.MCTS]["runner_refusal_sessions"] = 1
     store.write_json_atomic(evidence / screen.KIT_TELEMETRY, kit)
-    invalid = screen.summarize_batch(current, plan, plan_sha, screen.MCTS, CPU)
+    invalid = screen.summarize_batch(current, plan, plan_sha, candidate_batch, CPU)
     assert invalid["setup_invalid"] and not invalid["complete"] and invalid["wall_ms"] is None
     store.write_json_atomic(receipt, invalid)
     with pytest.raises(ValueError, match="incomplete Stage-1 batch"):
