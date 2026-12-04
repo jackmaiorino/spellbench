@@ -46,6 +46,7 @@ import host_slots_v1
 from spellbench.arena import machine, runner, store
 from spellbench.arena.allocation import ThroughputError
 from spellbench.arena.config import CONFIG_SCHEMA, TournamentConfig, TournamentError
+from spellbench.arena.engine_records import plain_path
 from spellbench.arena.ledger import parse_ledger
 from spellbench.arena.manifest import EngineFile, revealed_secret
 from spellbench.arena.validate import validate_tournament_dir
@@ -139,7 +140,7 @@ def placeholder_resolver(names, overrides=None):
 
 def gnn_runtime_path(command, source):
     runtime = source / GNN_RUNTIME
-    if len(command) < 2 or Path(command[1]).resolve() != runtime or runtime.resolve(strict=True) != runtime:
+    if len(command) < 2 or plain_path(Path(command[1]).absolute()) != runtime or not runtime.is_file():
         raise ValueError(f"screen requires {GNN_RUNTIME} inside its declared GNN source directory {source}")
 
 
@@ -164,6 +165,13 @@ def compute_gnn_identity(source, manifest, version):
         raise ValueError("GNN source must be in a Git checkout") from exc
     if git_root == ROOT.resolve() or source != git_root / "python" / "tools" or revision != GNN_SOURCE_REVISION:
         raise ValueError(f"GNN source must be the python/tools directory in a separate {GNN_SOURCE_REVISION} checkout")
+    git = ["git", "-C", str(git_root)]
+    status = subprocess.check_output([*git, "status", "--porcelain", "--untracked-files=all", "--", "python/tools"])
+    if status:
+        raise ValueError("GNN checkout has modified or untracked files under python/tools")
+    tracked = subprocess.check_output(
+        [*git, "ls-files", "-z", "--", "python/tools"], encoding="utf-8"
+    ).split("\0")
     gnn_runtime_path((sys.executable, str(source / GNN_RUNTIME)), source)
     try:
         result = subprocess.run(
@@ -182,16 +190,25 @@ def compute_gnn_identity(source, manifest, version):
         for name, sha in source_hashes.items()
     ):
         raise ValueError("invalid source hashes in the GNN identity")
+    tracked_python = {}
+    for name in tracked:
+        if name.endswith(".py"):
+            path = plain_path(git_root / name)
+            tracked_python[path.relative_to(source).as_posix()] = sha256_file(path)[0]
+    for name, sha in source_hashes.items():
+        if tracked_python.get(name) != sha:
+            raise ValueError(f"GNN identity source hash differs from the tracked file on disk: {name}")
     return {
         "directory": str(source), "git_head": revision,
         "source_digest": store.sha256_hex(store.canonical_bytes(source_hashes)), "identity": identity,
+        "tracked_python_sha256": tracked_python,
     }
 
 
 def freeze_gnn_source(bot, source):
     if source is None:
         raise ValueError("a roster with the GNN requires --gnn-source")
-    source = Path(source).resolve(strict=True)
+    source = plain_path(Path(source).absolute()).resolve(strict=True)
     command = bot["command"]
     if len(command) < 2:
         raise ValueError("GNN roster entry requires a runtime command")
@@ -427,7 +444,7 @@ def check_gnn_launch(bot, source_pin):
 def pin_gnn_files(files, bot, source_pin):
     """Carry the identity's exact source bytes through guard, preflight and worker checks."""
     source = Path(source_pin["directory"])
-    expected = {source / name: sha for name, sha in source_pin["identity"]["identity"]["source_sha256"].items()}
+    expected = {source / name: sha for name, sha in source_pin["tracked_python_sha256"].items()}
     expected[gnn_manifest(bot.command, source).resolve()] = GNN_RELEASE_SHA256
     already_pinned = {file.path: file.sha256 for file in files}
     extra = tuple(EngineFile(index, path.name, sha, path.stat().st_size, path)
@@ -564,7 +581,9 @@ def check_host(cpu, plan):
     validate_host_declaration(plan["host"])
     if cpu["host"] != "computehost":
         raise ValueError("screen requires SPELLBENCH_HOST_ALIAS=computehost")
-    if type(cpu["cpu_model"]) is not str or {key: cpu[key] for key in HOST_FIELDS} != plan["host"]:
+    measured = {key: cpu[key] for key in HOST_FIELDS}
+    validate_host_declaration(measured)
+    if measured != plan["host"]:
         raise ValueError(f"measured CPU/RAM facts differ from the frozen plan: {cpu}")
     if type(cpu["usable_cpus"]) is not int or not WORKERS * CORES <= cpu["usable_cpus"] <= cpu["logical_cpus"]:
         raise ValueError(f"screen requires {WORKERS * CORES} to {cpu['logical_cpus']} usable CPUs")
@@ -752,8 +771,17 @@ def guarded_batch(root, plan, plan_sha, name, placement, *, qualify_only):
         output = receipt_dir(root, name)
         wave = output / WAVE_EVIDENCE
         heavy = bool({GNN, MCTS} & {bot.name for bot in config.bots})
-        if heavy and not qualify_only and not wave.is_file():
-            raise ValueError(f"{name}: run qualify to measure a four-worker wave first")
+        binding = {"plan_sha256": plan_sha, "config_sha256": plan["batches"][name]["config_sha256"]}
+        if identity is not None:
+            binding["gnn_identity"] = identity
+        if heavy and not qualify_only:
+            if not wave.is_file():
+                raise ValueError(f"{name}: run qualify to measure a four-worker wave first")
+            prior = store.read_json(wave)
+            if (prior.get("accepted") is not True or prior.get("cpu") != cpu or "workload" not in prior
+                    or slots_conflicted(prior.get("host_slots"))
+                    or any(prior.get(key) != value for key, value in binding.items())):
+                raise ValueError(f"{name}: four-worker qualification differs from the batch or host")
         SlotObservation()  # Refuse conflicts before qualification can play.
         evidence = artifact_directory(root / EVIDENCE_NAME)
         allocation = plan_for(executed, placement=placement, evidence=evidence, volumes={"run_dir": root}, files=files)
@@ -762,17 +790,11 @@ def guarded_batch(root, plan, plan_sha, name, placement, *, qualify_only):
         if gnn is not None:
             identity = check_gnn_launch(gnn, source_pin)
         if heavy:
-            binding = {"plan_sha256": plan_sha, "config_sha256": plan["batches"][name]["config_sha256"],
-                       "workload": allocation.workload}
-            if identity is not None:
-                binding["gnn_identity"] = identity
             if qualify_only:
-                qualify_wave(executed, root, wave, binding, files, cpu)
+                qualify_wave(executed, root, wave, {**binding, "workload": allocation.workload}, files, cpu)
                 return wave
-            prior = store.read_json(wave)
-            if (prior["accepted"] is not True or prior["cpu"] != cpu or slots_conflicted(prior.get("host_slots"))
-                    or any(prior[key] != value for key, value in binding.items())):
-                raise ValueError(f"{name}: four-worker qualification differs from the batch or host")
+            if prior["workload"] != allocation.workload:
+                raise ValueError(f"{name}: four-worker qualification differs from the current workload")
         elif qualify_only:
             return evidence
         slots = SlotObservation()

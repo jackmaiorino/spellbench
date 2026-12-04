@@ -44,6 +44,9 @@ def gnn_checkout(tmp_path_factory):
     root = tmp_path_factory.mktemp("external-gnn")
     source = root / "python" / "tools"
     source.mkdir(parents=True)
+    (root / ".gitignore").write_text("__pycache__/\n*.py[cod]\n", encoding="utf-8")
+    (source / "xmage_verified_entry.py").write_text("# Tracked dependency outside the identity source list.\n",
+                                                  encoding="utf-8")
     manifest = root / "engines" / "xmage" / "releases.json"
     manifest.parent.mkdir(parents=True)
     manifest.write_bytes((screen.ROOT / "engines" / "xmage" / "releases.json").read_bytes())
@@ -60,14 +63,18 @@ def identity(*, simulations, build_sha256, image, manifest_bytes):
     version = {screen.GNN_VERSION!r}
     if os.environ.get("FDN_TEST_GNN_WRONG_IDENTITY"):
         version = "wrong-identity"
+    source_hash = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    if os.environ.get("FDN_TEST_GNN_WRONG_SOURCE_HASH"):
+        source_hash = "0" * 64
     return {{"name": name, "version": version, "identity": {{
-        "source_sha256": {{Path(__file__).name: hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}},
+        "source_sha256": {{Path(__file__).name: source_hash}},
         "model_build_sha256": build_sha256, "image": image, "manifest_sha256": checksum,
     }}}}
 
 if __name__ == "__main__":
     from spellbench.bot import serve
-    raise SystemExit(serve(choose=lambda _: 0, name={screen.GNN!r}, version={screen.GNN_VERSION!r}))
+    raise SystemExit(serve(choose=lambda _: 999 if os.environ.get("FDN_TEST_GNN_FORFEIT") else 0,
+                           name={screen.GNN!r}, version={screen.GNN_VERSION!r}))
 """, encoding="utf-8",
     )
     subprocess.run(["git", "init", "-q", str(root)], check=True)
@@ -99,6 +106,8 @@ def test_stage1_batch_order_and_seat_order(tmp_path, gnn_checkout):
     assert plan["gnn_source"]["directory"] == str(gnn_checkout[0])
     assert plan["gnn_source"]["git_head"] == gnn_checkout[1]
     assert plan["gnn_source"]["identity"]["version"] == screen.GNN_VERSION
+    dependency = gnn_checkout[0] / "xmage_verified_entry.py"
+    assert plan["gnn_source"]["tracked_python_sha256"][dependency.name] == screen.digest(dependency)
     assert len(plan["batches"]) == 10
     for name, spec in plan["batches"].items():
         indices = screen.EVEN if name == screen.GNN else range(16)
@@ -259,6 +268,19 @@ def test_guarded_fake_run_times_dispatch_to_final_fsync(tmp_path, monkeypatch, f
     assert wave["accepted"] and wave["natural"] == 4 and wave["workers"] == 4 and wave["peak_memory_bytes"] == 8 * 2**30
     assert wave["gnn_identity"] == plan["gnn_source"]
     assert not (root / "runs").exists()
+    with monkeypatch.context() as patch:
+        def no_guard(*args, **kwargs):
+            pytest.fail("invalid qualification reached the launch guard")
+        patch.setattr(screen, "plan_for", no_guard)
+        for field, value in (("accepted", False), ("cpu", {}), ("host_slots", {}),
+                             ("plan_sha256", "0" * 64), ("config_sha256", "0" * 64), ("gnn_identity", {})):
+            store.write_json_atomic(evidence, {**wave, field: value})
+            with pytest.raises(ValueError, match="qualification differs from the batch or host"):
+                screen.guarded_batch(root, plan, plan_sha, name, PLACEMENT, qualify_only=False)
+    store.write_json_atomic(evidence, {**wave, "workload": "sha256:" + "0" * 64})
+    with pytest.raises(ValueError, match="qualification differs from the current workload"):
+        screen.guarded_batch(root, plan, plan_sha, name, PLACEMENT, qualify_only=False)
+    store.write_json_atomic(evidence, wave)
 
     events = []
     preflight = runner.preflight
@@ -313,9 +335,16 @@ def test_guarded_fake_run_times_dispatch_to_final_fsync(tmp_path, monkeypatch, f
     assert receipt["complete"] and receipt["natural"] == 16 and receipt["violations"] == 0
     assert receipt["seat_failures"] == {} and len(receipt["decisions_per_game"]) == 16
     directory = root / "runs" / name
-    assert store.read_json(directory / store.MANIFEST_NAME)["allocation"]["reused"]
+    manifest_path = directory / store.MANIFEST_NAME
+    manifest = store.read_json(manifest_path)
+    assert manifest["allocation"]["reused"]
     assert set(wave["game_ids"]).isdisjoint({row.game_id for row in screen.read_ledger(directory)})
     assert not validate_tournament_dir(directory)
+    for field, value in (("host", "main-pc"), ("cpu_count", 16), ("games_total", 32)):
+        store.write_json_atomic(manifest_path, {**manifest, "allocation": {**manifest["allocation"], field: value}})
+        with pytest.raises(ValueError, match="allocation host, usable CPU count or game count"):
+            screen.summarize_batch(directory, plan, plan_sha, name, CPU)
+    store.write_json_atomic(manifest_path, manifest)
 
     rows = screen.read_ledger(directory)
     game_id = rows[0].game_id
@@ -472,6 +501,8 @@ def test_host_declaration_rechecked_at_launch():
             screen.check_host({**CPU, **host}, {"host": host})
     with pytest.raises(ValueError, match="12 to 32 usable CPUs"):
         screen.check_host({**CPU, "usable_cpus": 33}, {"host": HOST})
+    with pytest.raises(ValueError, match="physical and logical CPU counts"):
+        screen.check_host({**CPU, "physical_cores": True}, {"host": {**HOST, "physical_cores": 1}})
 
 
 def test_stage2_planning_refuses_invalidated_screen(tmp_path, gnn_checkout):
@@ -632,6 +663,11 @@ def test_round_trip_through_probe_score_and_stage2_report(tmp_path, monkeypatch,
     assert report["missing_batches"] == []
     evidence = screen.receipt_dir(root, name)
     kit = store.read_json(evidence / screen.KIT_TELEMETRY)
+    kit[mad]["sessions_expected"] -= 1
+    store.write_json_atomic(evidence / screen.KIT_TELEMETRY, kit)
+    with pytest.raises(ValueError, match="expected sessions differ from the recorded games"):
+        screen.summarize_batch(root / "runs" / name, second, stage2_sha, name, CPU)
+    kit[mad]["sessions_expected"] += 1
     kit[mad]["incomplete_runner_stderr"] = 1
     store.write_json_atomic(evidence / screen.KIT_TELEMETRY, kit)
     invalid = screen.summarize_batch(root / "runs" / name, second, stage2_sha, name, CPU)
@@ -642,6 +678,15 @@ def test_round_trip_through_probe_score_and_stage2_report(tmp_path, monkeypatch,
     for key in ("roster_sha256", "deck_pool_sha256", "probe_sha256", "query_plan_sha256"):
         with pytest.raises(ValueError, match=key):
             screen.stage2_report(root, {**second, key: "f" * 64}, stage2_sha)
+
+    # Exercise the relative gate against a real fake-engine ledger with GNN forfeits.
+    (root / "runs" / screen.GNN).rename(tmp_path / "original-gnn-run")
+    monkeypatch.setenv("FDN_TEST_GNN_FORFEIT", "1")
+    screen.guarded_batch(root, plan, plan_sha, screen.GNN, PLACEMENT, qualify_only=False)
+    gnn = screen.batch_receipt(root, plan, plan_sha, screen.GNN)
+    assert gnn["complete"] and gnn["natural"] < 16
+    with pytest.raises(ValueError, match="GNN-relative gate requires 16 natural games"):
+        screen.assemble_stage1(root, plan, plan_sha)
 
     candidate_batch = f"{screen.MCTS}-even"
     current = root / "runs" / candidate_batch
@@ -774,3 +819,64 @@ def test_gnn_identity_rechecked_before_four_worker_wave(tmp_path, monkeypatch, f
     with pytest.raises(ValueError, match="GNN identity .* differs from frozen"):
         screen.guarded_batch(root, plan, plan_sha, screen.GNN, PLACEMENT, qualify_only=True)
     assert not (screen.receipt_dir(root, screen.GNN) / screen.WAVE_EVIDENCE).exists()
+
+
+@pytest.mark.parametrize("filename", [screen.GNN_RUNTIME, "xmage_verified_entry.py", "untracked.py"])
+def test_dirty_gnn_checkout_refused_at_plan_and_launch(tmp_path, monkeypatch, fake_runtime, gnn_checkout, filename):
+    root, plan, plan_sha = make_plan(tmp_path, gnn_checkout, entries=fake_runtime)
+    source = gnn_checkout[0]
+    changed = source / filename
+    original = changed.read_bytes() if changed.is_file() else None
+
+    def no_guard(*args, **kwargs):
+        pytest.fail("dirty GNN source reached the launch guard")
+
+    monkeypatch.setattr(screen, "plan_for", no_guard)
+    changed.write_bytes((original or b"") + b"\n# local edit\n")
+    try:
+        with pytest.raises(ValueError, match="modified or untracked"):
+            screen.plan_stage1(tmp_path / "dirty-plan", tmp_path / "roster.json", screen.SOURCE_BOARD,
+                               "host_hour", *PINS, HOST, gnn_source=source)
+        for qualify_only in (True, False):
+            with pytest.raises(ValueError, match="modified or untracked"):
+                screen.guarded_batch(root, plan, plan_sha, screen.GNN, PLACEMENT, qualify_only=qualify_only)
+    finally:
+        if original is None:
+            changed.unlink()
+        else:
+            changed.write_bytes(original)
+
+
+def test_gnn_source_hashes_checked_and_dependencies_pinned(tmp_path, monkeypatch, gnn_checkout):
+    source = gnn_checkout[0]
+    root, plan, _ = make_plan(tmp_path, gnn_checkout)
+    with monkeypatch.context() as patch:
+        patch.setenv("FDN_TEST_GNN_WRONG_SOURCE_HASH", "1")
+        with pytest.raises(ValueError, match="source hash differs from the tracked file"):
+            screen.plan_stage1(tmp_path / "bad-hash", tmp_path / "roster.json", screen.SOURCE_BOARD,
+                               "host_hour", *PINS, HOST, gnn_source=source)
+    bot = screen.load_batch(root, plan, screen.GNN).bots[0]
+    files = screen.pin_gnn_files((), bot, plan["gnn_source"])
+    dependency = source / "xmage_verified_entry.py"
+    original = dependency.read_bytes()
+    dependency.write_bytes(original + b"\n# edit after launch files were pinned\n")
+    try:
+        with pytest.raises(screen.PinningError, match="xmage_verified_entry.py changed"):
+            screen.verify_files(files)
+    finally:
+        dependency.write_bytes(original)
+
+
+def test_gnn_runtime_refuses_links(tmp_path, gnn_checkout):
+    source = gnn_checkout[0]
+    runtime = source / screen.GNN_RUNTIME
+    alias = tmp_path / screen.GNN_RUNTIME
+    parent_alias = tmp_path / "source-link"
+    try:
+        alias.symlink_to(runtime)
+        parent_alias.symlink_to(source, target_is_directory=True)
+    except OSError as exc:
+        pytest.skip(f"symlinks unavailable: {exc}")
+    for path in (alias, parent_alias / screen.GNN_RUNTIME):
+        with pytest.raises(ValueError, match="redirects through a link"):
+            screen.gnn_runtime_path((sys.executable, str(path)), source)
