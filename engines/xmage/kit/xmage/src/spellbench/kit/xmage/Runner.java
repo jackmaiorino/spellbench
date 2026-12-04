@@ -268,7 +268,9 @@ public final class Runner {
         res.put("index", (long) k);
         long t0 = System.nanoTime();
         KitRandom random = KitRandom.install(worldSeed, idSeed);
-        Sampler.Sample sample = Sampler.sample(gameStart, obs, random.stream("sampler"));
+        List<Object> candidates = decision.containsKey(Sampler.DECK_CANDIDATES_KEY)
+                ? Json.arr(decision, Sampler.DECK_CANDIDATES_KEY) : null;
+        Sampler.Sample sample = Sampler.sample(gameStart, obs, random.stream("sampler"), candidates);
         WorldBuilder.Spec spec = new WorldBuilder.Spec();
         spec.gameStart = gameStart;
         spec.observation = obs;

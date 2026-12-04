@@ -321,9 +321,10 @@ def play_one(
             return _unstarted(config, setup, context, entries, game, exc)
         seats = {}
         for seat, spec in context.seat_specs:
-            if capture is not None and spec.command:
+            if capture is not None and "--work" in spec.command:
+                parent = spec.command[spec.command.index("--work") + 1]
                 spec = dataclasses.replace(spec, command=tuple(engine_records.work_command(
-                    spec.command, capture.directory / f"agent-work-{seat}")))
+                    spec.command, capture.agent_work(seat, parent))))
             driver = make_driver(spec, config.time_control, launch_files=launch_files)
             stack.callback(driver.close)
             seats[seat] = driver
@@ -746,7 +747,7 @@ def _publish(
         rows, entries, anchor_bot_id=anchor_bot_id, base_seed=config.stats_seed,
         bootstrap_replicates=config.bootstrap_replicates, format=config.format,
         schema=leaderboard.LEADERBOARD_SCHEMA_V2, withheld=validity.withheld_reason(record),
-        deck_slices=config.deck_slices,
+        deck_slices=config.deck_slices, bootstrap_unit=config.bootstrap_unit,
     )
     store.write_json_atomic(directory / store.LEADERBOARD_JSON_NAME, document)
     store.write_bytes_atomic(directory / store.LEADERBOARD_MD_NAME, markdown.encode("utf-8"))

@@ -162,6 +162,15 @@ def test_run_writes_games_and_matches(tmp_path: Path) -> None:
                   source="test", play=script)
 
 
+def test_a_deck_resampled_source_still_makes_a_one_deck_match(tmp_path: Path) -> None:
+    source = make_config(tmp_path / "src", [builtin("uniform", seed=3), builtin("first")], deck_pool=("Burn", "Elves"),
+                         pairs=2)
+    source["bootstrap_unit"] = "deck"
+    doc, decks = match.match_config(source, players=("uniform", "first"), bank_ms=BANK, run_dir=tmp_path / "run",
+                                    decks=["Burn"])
+    assert decks == ["Burn"] and "bootstrap_unit" not in doc
+
+
 def test_after_game_sees_every_record(tmp_path: Path) -> None:
     seen = []
     match.run(tmp_path, {}, players=PLAYERS, decks=["Burn"], matches=1, bank_ms=BANK, run_secret=TEST_RUN_SECRET,

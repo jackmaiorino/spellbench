@@ -27,6 +27,8 @@ uv run spellbench validate benchmarks/my-benchmark/snapshots/2026-10-02
 uv run spellbench site benchmarks site
 ```
 
+A board's `bootstrap_unit` (`"deck"` resamples pool decks, see the README's Ratings section) is an analysis setting, not an evaluation condition: a snapshot fits with the board's current unit, and blocks from runs with either unit can be composed.
+
 Composing and publishing play zero games. Snapshots keep references to complete source matchup blocks, including halts and truncations. Both seat slots stay together; duplicate blocks cannot be counted twice. Selection uses the latest compatible completed source for each required matchup, independent of its outcomes. Snapshots do not overwrite the original runs or secrets.
 
 A roster entry outside the panel with no compatible block at all, including one not yet fingerprinted by `bench prepare`, is listed as pending: the snapshot leaves it out of the fit, records it under `pending` in its manifest and leaderboard, and the site lists it beside the panel. An entry with some but not all of its required blocks still fails composition, so a partial evaluation never reaches the board. Panel references and the rating anchor are never pending.

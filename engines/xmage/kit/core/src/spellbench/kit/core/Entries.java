@@ -112,8 +112,12 @@ public final class Entries {
      * The entry's configuration with the command-line overrides applied: {@code worlds}, {@code skill} and the budgets
      * {@code nodes}, {@code options}, {@code operations}, {@code iterations}, {@code rollout}.
      */
-    @SuppressWarnings("unchecked")
     public static Map<String, Object> configure(String entry, Map<String, String> opts) {
+        return configure(entry, opts, opts.containsKey("deck-pool") ? loadDeckPool(opts.get("deck-pool")) : null);
+    }
+
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> configure(String entry, Map<String, String> opts, List<Object> pool) {
         Map<String, Object> c = frozen(entry);
         List<String> overridden = new ArrayList<>();
         if (opts.containsKey("worlds") && Long.parseLong(opts.get("worlds")) != Json.num(c, "worlds", 1)) {
@@ -154,11 +158,79 @@ public final class Entries {
             c.put("search_flagged", true); // measurement mode (E4): flagged worlds are searched up to the horizon
             overridden.add("search_flagged");
         }
+        if (pool != null) {
+            // the hidden-list prior (spec 12.2): not an override of a frozen value, but part of the identity
+            c.put("hidden_list", Json.map("prior", "uniform over decks of the observed size that fit the other seat's "
+                    + "observed card counts across decisions; used only when hidden", "deck_pool_sha256", sha256(Json.canonicalBytes(pool)),
+                    "decks", (long) pool.size()));
+        }
         if (!overridden.isEmpty()) {
             c.put("name", c.get("name") + "-custom");
             c.put("overridden", overridden);
         }
         return c;
+    }
+
+    /**
+     * The public deck pool in a {@code --deck-pool} file ({@code {"schema": "spellbench-kit-deck-pool/v1", "decks":
+     * [{name, decklist: [{name, count}]}, ...]}}, written by {@code python/tools/xmage_kit_deck_pool.py}): the decks,
+     * each reduced to {@code {name, decklist}}. A malformed file is an error, never an empty pool.
+     */
+    public static List<Object> loadDeckPool(String path) {
+        Map<String, Object> doc;
+        try {
+            doc = Json.parseObject(new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(path)),
+                    java.nio.charset.StandardCharsets.UTF_8));
+        } catch (java.io.IOException e) {
+            throw new IllegalArgumentException("--deck-pool: cannot read " + path + ": " + e);
+        } catch (Json.Malformed e) {
+            throw new IllegalArgumentException("--deck-pool: invalid JSON in " + path, e);
+        }
+        if (!"spellbench-kit-deck-pool/v1".equals(Json.str(doc, "schema")) || !(doc.get("decks") instanceof List)
+                || Json.arr(doc, "decks").isEmpty()) {
+            throw new IllegalArgumentException("--deck-pool: " + path + " is not a spellbench-kit-deck-pool/v1 file with decks");
+        }
+        List<Object> out = new ArrayList<>();
+        for (Object d : Json.arr(doc, "decks")) {
+            if (!(d instanceof Map)) {
+                throw new IllegalArgumentException("--deck-pool: each deck must be an object");
+            }
+            Map<String, Object> deck = Json.obj(d);
+            Object name = deck.get("name");
+            if (!validName(name) || !(deck.get("decklist") instanceof List) || Json.arr(deck, "decklist").isEmpty()) {
+                throw new IllegalArgumentException("--deck-pool: a deck needs a name and a nonempty decklist");
+            }
+            List<Object> rows = new ArrayList<>();
+            long size = 0;
+            for (Object r : Json.arr(deck, "decklist")) {
+                if (!(r instanceof Map)) {
+                    throw new IllegalArgumentException("--deck-pool: deck " + name + " has a malformed row");
+                }
+                Map<String, Object> row = Json.obj(r);
+                Object cardName = row.get("name");
+                Object count = row.get("count");
+                if (!validName(cardName) || !(count instanceof Long)
+                        || (long) count < 1 || (long) count > Integer.MAX_VALUE - size) {
+                    throw new IllegalArgumentException("--deck-pool: deck " + name + " has a malformed row");
+                }
+                size += (long) count;
+                rows.add(Json.map("name", cardName, "count", count));
+            }
+            out.add(Json.map("name", name, "decklist", rows));
+        }
+        return out;
+    }
+
+    private static boolean validName(Object name) {
+        return name instanceof String && !((String) name).trim().isEmpty();
+    }
+
+    static String sha256(byte[] data) {
+        try {
+            return Seeds.hex(java.security.MessageDigest.getInstance("SHA-256").digest(data));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /** Twelve hex digits of the configuration's canonical JSON. */
