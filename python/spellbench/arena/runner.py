@@ -117,7 +117,7 @@ from .manifest import (
 from .registry import RegistryEntry
 from .schedule import EnginePin, GameContext, RunSetup, game_setup, preflight, schedule
 from .throughput import Allocation, CpuSampler, IdleMonitor, resource_bound, warning_sink
-from .validate import THROUGHPUT_NAME
+from .validate import THROUGHPUT_NAME, TIMING_NAME
 
 __all__ = [
     "BotSpec",
@@ -136,7 +136,6 @@ __all__ = [
 
 # A key one of two documents lacks.
 _ABSENT = object()
-TIMING_NAME = "timing.json"
 
 
 @dataclass(frozen=True)
@@ -636,8 +635,11 @@ def run_tournament(
     entries_list = registry_entries(config, executed)
     entries = {entry.name: entry for entry in entries_list}
     allocation = _run_allocation(allocation, config)
-    if required_workers is not None and allocation.workers != required_workers:
-        raise TournamentError(f"requires {required_workers} workers, guard allocated {allocation.workers}")
+    if required_workers is not None:
+        if type(required_workers) is not int or required_workers <= 0:
+            raise TournamentError("required_workers must be a positive integer")
+        if allocation.workers != required_workers:
+            raise TournamentError(f"requires {required_workers} workers, guard allocated {allocation.workers}")
     pin = EnginePin()
     verify_files(launch_files)
     setup = preflight(executed, run_secret, pin=pin)
@@ -734,20 +736,23 @@ def run_tournament(
                 verify_files(launch_files)
             except BaseException as exc:  # noqa: BLE001 - published as aborted below, then raised again
                 error = exc
-            if record_timing:
-                store.write_json_atomic(directory / TIMING_NAME, {
-                    "first_dispatch_ns": None if first_dispatch_ns is None else str(first_dispatch_ns),
-                    "final_ledger_flush_ns": None if final_ledger_flush_ns is None else str(final_ledger_flush_ns),
-                    "game_wall_ms": game_wall_ms,
-                    "completed_without_error": error is None,
-                })
             summary = _publish(
                 directory, config=config, entries=entries_list, setup=setup, rows=rows, violations=violations,
                 scheduled=len(contexts), run_secret=run_secret, commitment_proof=commitment_proof,
                 allocation=allocation, engine_files=() if isinstance(error, PinningError) else engine_files,
                 benchmark_id=benchmark_id, run_label=run_label,
             )
+    except BaseException as exc:
+        error = error if error is not None else exc
     finally:
+        if record_timing and ledger_path.is_file():
+            finish = final_ledger_flush_ns if error is None and not violations else None
+            store.write_json_atomic(directory / TIMING_NAME, {
+                "first_dispatch_ns": None if first_dispatch_ns is None else str(first_dispatch_ns),
+                "final_ledger_flush_ns": None if finish is None else str(finish),
+                "game_wall_ms": game_wall_ms,
+                "completed_without_error": error is None,
+            })
         if error is not None:
             raise error  # after the manifest: an aborting error, KeyboardInterrupt included
     return summary

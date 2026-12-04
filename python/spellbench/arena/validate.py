@@ -15,7 +15,7 @@ read once, so the bytes whose digest is checked are the bytes that are parsed. T
 2. ``tournament.arena_version`` is this package's version. A run made by another version gets that one line and
    nothing more: its recomputation would only report differences that read like tampering.
 3. The directory holds the manifest, ``COMMITMENT.json`` and ``store.DATA_FILE_NAMES`` as regular files (no
-   symbolic links), and nothing else but the local, unhashed ``diagnostics.jsonl`` and ``throughput.jsonl``;
+   symbolic links), and nothing else but local diagnostics, throughput and timing files;
    ``files`` lists the commitment, then the data files, and every digest matches.
 4. Every JSON file is canonical (spec 4.3). ``config.json`` is a normalized v2 config, ``registry.json`` holds
    exactly the configured bots (every field recomputed, the bot id too unless it hashes a checkpoint, whose bytes
@@ -87,7 +87,8 @@ HASHED_NAMES = (store.COMMITMENT_NAME, *store.DATA_FILE_NAMES)
 # Task 43's throughput warnings, beside the runner's per-game diagnostics: local, unhashed, git-ignored files that
 # no record cites, so a run directory may hold them.
 THROUGHPUT_NAME = "throughput.jsonl"
-LOCAL_NAMES = (store.DIAGNOSTICS_NAME, THROUGHPUT_NAME)
+TIMING_NAME = "timing.json"
+LOCAL_NAMES = (store.DIAGNOSTICS_NAME, THROUGHPUT_NAME, TIMING_NAME)
 # A committed run that stopped before its manifest publishes its secret in this file (spec 11.6, Decision 9).
 REVEAL_NAME = "REVEAL.json"
 REVEAL_SCHEMA = "spellbench-run-reveal/v1"

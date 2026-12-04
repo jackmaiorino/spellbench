@@ -43,6 +43,7 @@ from typing import Any, Callable, Iterator, Mapping, Sequence
 from .. import __version__
 from ..arena import machine, runner, store
 from ..arena.config import TournamentConfig
+from ..arena.ledger import LedgerRow
 from ..arena.machine import DEFAULT_HOST_ALIAS, HOST_ALIAS_ENV, usable_cpus
 from ..arena.manifest import CommitmentProof, EngineFile, isolation_refusals, revealed_secret
 from ..arena.schedule import RunSetup, preflight, schedule
@@ -111,7 +112,8 @@ class QualificationPlay:
 def qualification_play(config: TournamentConfig, *, games: Sequence[int] | None = None,
                        storage_dir: Path | None = None, files: Sequence[EngineFile] | None = None,
                        job_storage: JobStorageGuard | None = None,
-                       recording: dict | None = engine_records.FROM_ENV) -> QualificationPlay:
+                       recording: dict | None = engine_records.FROM_ENV,
+                       on_game: Callable[[LedgerRow], None] | None = None) -> QualificationPlay:
     """The ``play`` a qualification calls (``throughput.plan_allocation``).
 
     ``play(workers, positions)`` plays the scheduled games at those positions of the schedule (of ``games``, the
@@ -125,6 +127,7 @@ def qualification_play(config: TournamentConfig, *, games: Sequence[int] | None 
     during measured games. An aborted pool leaves an explicit suppression record without a secret.
     ``REPLAY.json`` and the per-trial diagnostics are operator artifacts, outside prompts and primary digests.
     A hard process kill can prevent this final reveal; it cannot recover secrets from older qualifications.
+    ``on_game``, when supplied, sees each ledger row after its durable write and artifact collection.
     """
     secret = RunSecret.generate()
     from ..arena import engine_records
@@ -174,6 +177,8 @@ def qualification_play(config: TournamentConfig, *, games: Sequence[int] | None 
             engine_records.collect(getattr(outcome, "record_directory", None), outcome.row,
                                    guard=None if job_storage is None else job_storage.check)
             write_seconds[outcome.row.game_index] = time.perf_counter() - started_write
+            if on_game is not None:
+                on_game(outcome.row)
             _hosted_budget_guard(config, allow_pending=True)
             if job_storage is not None:
                 qualification_completed += 1
