@@ -25,8 +25,21 @@ import java.util.TreeMap;
  * Physical total of a seat = U + pinned + public. The pool for U is the decklist minus public cards minus pins; a
  * pool smaller than U is a deficit (filled from the name domain, flagged), a larger one a surplus (a uniform subset,
  * flagged). Both are reported per decision and expected to be zero on admitted pools.
+ * <p>
+ * Hidden lists ({@code opponent_decklist: hidden}, spec 12.2): the other seat's list is not an input. When the agent
+ * was given the benchmark's public deck pool (kit-private key {@link #DECK_POOL_KEY} in its copy of
+ * {@code game_start}, never on the wire), each world first draws that seat's list uniformly from the pool decks that
+ * can hold every card the viewer has seen of that seat (public cards and {@code known} pins), then fills its hidden
+ * slots from the drawn list as for a visible one. Without a pool, or when no pool deck fits, names are uniform over
+ * the card-name domain (flagged).
  */
 public final class Sampler {
+
+    /**
+     * Kit-private {@code game_start} key: the benchmark's public deck pool ({@code [{name, decklist}, ...]}), added by
+     * the agent's front from its {@code --deck-pool} file when the opponent's list is hidden. The host never sends it.
+     */
+    public static final String DECK_POOL_KEY = "kit_deck_pool";
 
     /** One hidden slot: the card name chosen for it and, for a looked-at or searched card, its object id. */
     public static final class Slot {
@@ -60,6 +73,9 @@ public final class Sampler {
         public int poolSize;
         public int deficit;
         public int surplus;
+        /** For a hidden list drawn from the deck pool: the drawn deck's name, and how many pool decks fit. */
+        public String sampledList;
+        public int listCandidates;
 
         public SeatSample(String seat) {
             this.seat = seat;
@@ -74,9 +90,14 @@ public final class Sampler {
             for (Slot s : hand) {
                 hd.add(s.json());
             }
-            return Json.map("seat", seat, "library", lib, "hand", hd, "face_down", new LinkedHashMap<>(faceDown),
+            Map<String, Object> m = Json.map("seat", seat, "library", lib, "hand", hd, "face_down", new LinkedHashMap<>(faceDown),
                     "unknown_slots", unknownSlots, "pinned", pinned, "public_cards", publicCards,
                     "pool_size", poolSize, "deficit", deficit, "surplus", surplus);
+            if (sampledList != null) {
+                m.put("sampled_list", sampledList);
+                m.put("list_candidates", listCandidates);
+            }
+            return m;
         }
     }
 
@@ -134,6 +155,46 @@ public final class Sampler {
         return name;
     }
 
+    /** The deck pool the agent was given ({@link #DECK_POOL_KEY}), or an empty list. */
+    static List<Map<String, Object>> deckPool(Map<String, Object> gameStart) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        Object pool = gameStart.get(DECK_POOL_KEY);
+        if (pool instanceof List) {
+            for (Object d : (List<?>) pool) {
+                out.add(Json.obj(d));
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Whether {@code deck} can hold every card the viewer has seen of {@code seat}: its nontoken, noncopy public cards
+     * (matched to the list as {@link #listName} does) and its {@code known} pins.
+     */
+    static boolean fits(Map<String, Object> deck, String seat, List<Map<String, Object>> visible, List<Object> known) {
+        TreeMap<String, Integer> list = counts(deck);
+        TreeMap<String, Integer> seen = new TreeMap<>();
+        for (Map<String, Object> rec : visible) {
+            String name = Json.str(rec, "card_name");
+            if (Json.bool(rec, "token") || Json.bool(rec, "copy") || name == null || !seat.equals(Json.str(rec, "owner_seat"))) {
+                continue;
+            }
+            seen.merge(listName(name, Json.str(rec, "full_name"), list), 1, Integer::sum);
+        }
+        for (Object o : known) {
+            Map<String, Object> k = Json.obj(o);
+            if (seat.equals(Json.str(k, "owner_seat"))) {
+                seen.merge(Json.str(k, "card_name"), 1, Integer::sum);
+            }
+        }
+        for (Map.Entry<String, Integer> e : seen.entrySet()) {
+            if (list.getOrDefault(e.getKey(), 0) < e.getValue()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /**
      * Samples one world. {@code gameStart} is the {@code game_start} request, {@code observation} the current
      * decision's observation; {@code rng} the world's sampler stream.
@@ -180,6 +241,21 @@ public final class Sampler {
                 visible.add(e);
             }
         }
+        // a hidden list: draw it from the pool decks that fit what the viewer has seen (only rng use before the fill)
+        Map<String, Object> drawnList = null;
+        List<Map<String, Object>> poolDecks = oppHidden ? deckPool(gameStart) : new ArrayList<Map<String, Object>>();
+        List<Map<String, Object>> fitting = new ArrayList<>();
+        for (Map<String, Object> d : poolDecks) {
+            if (fits(d, opp, visible, Json.arr(observation, "known"))) {
+                fitting.add(d);
+            }
+        }
+        if (!fitting.isEmpty()) {
+            drawnList = fitting.get(rng.nextInt(fitting.size()));
+            out.flags.add("approximate:hidden_list_pool:" + opp + ":" + fitting.size() + "/" + poolDecks.size());
+        } else if (!poolDecks.isEmpty()) {
+            out.flags.add("approximate:hidden_list_pool_none_fit:" + opp);
+        }
         boolean copies = false;
         for (Map<String, Object> rec : visible) {
             if (Json.bool(rec, "token")) {
@@ -194,7 +270,8 @@ public final class Sampler {
             if (name == null) {
                 hiddenObjects.get(owner).add(Json.str(rec, "object_id"));
             } else {
-                Map<String, Object> deck = Json.obj(gameStart, owner.equals(viewer) ? "own_deck" : "opponent_deck");
+                Map<String, Object> deck = owner.equals(viewer) ? Json.obj(gameStart, "own_deck")
+                        : drawnList != null ? drawnList : Json.obj(gameStart, "opponent_deck");
                 publicCards.get(owner).merge(listName(name, Json.str(rec, "full_name"), counts(deck)), 1,
                         Integer::sum);
             }
@@ -245,9 +322,14 @@ public final class Sampler {
             ss.publicCards = pub;
 
             // the pool: decklist minus public cards minus pins
-            boolean listHidden = !isViewer && oppHidden;
-            TreeMap<String, Integer> pool = listHidden ? new TreeMap<String, Integer>()
-                    : counts(Json.obj(gameStart, isViewer ? "own_deck" : "opponent_deck"));
+            boolean listHidden = !isViewer && oppHidden && drawnList == null;
+            Map<String, Object> list = isViewer ? Json.obj(gameStart, "own_deck")
+                    : drawnList != null ? drawnList : Json.obj(gameStart, "opponent_deck");
+            if (!isViewer && drawnList != null) {
+                ss.sampledList = Json.str(drawnList, "name");
+                ss.listCandidates = fitting.size();
+            }
+            TreeMap<String, Integer> pool = listHidden ? new TreeMap<String, Integer>() : counts(list);
             if (!listHidden) {
                 for (Map.Entry<String, Integer> e : publicCards.get(seat).entrySet()) {
                     pool.merge(e.getKey(), -e.getValue(), Integer::sum);

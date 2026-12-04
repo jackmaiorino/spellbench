@@ -239,6 +239,29 @@ def test_a_hidden_opponent_decklist_is_sent_as_null() -> None:
         assert "opponent_deck" in start and start["opponent_deck"] is None           # spec 10.2 (R1-19)
 
 
+def _p0_inputs(opponent: tuple[DeckRow, ...], decklist: str) -> list:
+    """Everything seat p0 receives in a scripted game where p1 plays ``opponent``: the engine's answers are fixed."""
+    wire_deck = WireDeck(deck_id=deck_id([row.to_json() for row in opponent]), catalog_id=None, decklist=opponent)
+    own = OwnDeck(deck_id=wire_deck.deck_id, name="Opponent", decklist=opponent)
+    engine, _ = scripted(FIRST, PeerTimeoutError("stop here"))
+    p0 = Seat()
+    play_game(setup(rules=Rules.from_json({**RULES, "opponent_decklist": decklist}), wire_decks=(BURN, wire_deck),
+                    own_decks=(OWN, own)), engine=engine, seats={"p0": p0, "p1": Seat()})
+    return [[kind, payload] for kind, payload in p0.received]
+
+
+def test_a_hidden_true_opponent_list_changes_nothing_a_seat_receives() -> None:
+    """Counterfactual invariance (spellbench#349): with the engine's observations held fixed, changing the true
+    opposing list leaves the pilot's whole input (game_start, every choose, game_over) byte-identical when the list is
+    hidden; the control shows the same change is visible when the list is."""
+    other = (DeckRow("Llanowar Elves", 4), DeckRow("Forest", 18))
+    hidden = [_p0_inputs(deck, "hidden") for deck in (ROWS, other)]
+    assert [kind for kind, _ in hidden[0]] == ["game_start", "choose", "game_over"]
+    assert wire.canonical_json_dumps(hidden[0]) == wire.canonical_json_dumps(hidden[1])
+    visible = [_p0_inputs(deck, "visible") for deck in (ROWS, other)]
+    assert wire.canonical_json_dumps(visible[0]) != wire.canonical_json_dumps(visible[1])
+
+
 def test_a_game_setup_never_prints_its_secret() -> None:
     assert SECRET.game_secret(0).hex() not in repr(setup())                           # R3-28
 

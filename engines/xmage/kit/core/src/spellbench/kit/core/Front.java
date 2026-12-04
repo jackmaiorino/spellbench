@@ -99,6 +99,8 @@ public final class Front {
      */
     final List<Map<String, Object>> ownActivations = new ArrayList<>();
     final Map<String, String> cardOrigins = new LinkedHashMap<>();
+    /** The benchmark's public deck pool ({@code --deck-pool}), the prior for a hidden opponent list; null without one. */
+    final List<Object> deckPool;
     /** Fixture hook: the next priority decision at this seat step executes this semantic instead of searching. */
     Map<String, Object> forced;
     long forcedAt = -1;
@@ -113,6 +115,7 @@ public final class Front {
             // the identity is always the configuration's (second review, item 4): no override can advertise it
             throw new IllegalArgumentException("--name and --version are not accepted: the identity follows the configuration");
         }
+        deckPool = opts.containsKey("deck-pool") ? Entries.loadDeckPool(opts.get("deck-pool")) : null;
         botName = Json.str(config, "name");
         botVersion = Entries.version(config);
         Map<String, Object> clockPolicy = Json.obj(config, "clock");
@@ -249,7 +252,7 @@ public final class Front {
         }
         long agentSeed = Json.num(req, "agent_seed", 0);
         gameKey = Seeds.gameKey(agentSeed);
-        Map<String, Object> game = Json.map("op", "game", "game_start", stripEnvelope(req),
+        Map<String, Object> game = Json.map("op", "game", "game_start", runnerGameStart(req, deckPool),
                 "id_seed", Seeds.hex(Seeds.hmac(gameKey, "ids")));
         runner.setGame(game);
         // boot the runner now (inside game_start_ms), so the first decision does not pay for it
@@ -306,6 +309,18 @@ public final class Front {
         }
         Map<String, Object> m = new LinkedHashMap<>(d);
         m.remove("extensions");
+        return m;
+    }
+
+    /**
+     * The runner's copy of {@code game_start}: the request without its envelope, plus the deck pool under
+     * {@link Sampler#DECK_POOL_KEY} when the opponent's list is hidden (the only case the sampler reads it).
+     */
+    static Map<String, Object> runnerGameStart(Map<String, Object> req, List<Object> deckPool) {
+        Map<String, Object> m = stripEnvelope(req);
+        if (deckPool != null && req.get("opponent_deck") == null) {
+            m.put(Sampler.DECK_POOL_KEY, Json.copy(deckPool));
+        }
         return m;
     }
 

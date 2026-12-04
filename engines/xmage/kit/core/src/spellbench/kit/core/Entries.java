@@ -154,11 +154,62 @@ public final class Entries {
             c.put("search_flagged", true); // measurement mode (E4): flagged worlds are searched up to the horizon
             overridden.add("search_flagged");
         }
+        if (opts.containsKey("deck-pool")) {
+            // the hidden-list prior (spec 12.2): not an override of a frozen value, but part of the identity
+            List<Object> pool = loadDeckPool(opts.get("deck-pool"));
+            c.put("hidden_list", Json.map("prior", "uniform over the deck-pool decks that hold every card seen of the "
+                    + "other seat; used only when its list is hidden", "deck_pool_sha256", sha256(Json.canonicalBytes(pool)),
+                    "decks", (long) pool.size()));
+        }
         if (!overridden.isEmpty()) {
             c.put("name", c.get("name") + "-custom");
             c.put("overridden", overridden);
         }
         return c;
+    }
+
+    /**
+     * The public deck pool in a {@code --deck-pool} file ({@code {"schema": "spellbench-kit-deck-pool/v1", "decks":
+     * [{name, decklist: [{name, count}]}, ...]}}, written by {@code python/tools/xmage_kit_deck_pool.py}): the decks,
+     * each reduced to {@code {name, decklist}}. A malformed file is an error, never an empty pool.
+     */
+    public static List<Object> loadDeckPool(String path) {
+        Map<String, Object> doc;
+        try {
+            doc = Json.parseObject(new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(path)),
+                    java.nio.charset.StandardCharsets.UTF_8));
+        } catch (java.io.IOException e) {
+            throw new IllegalArgumentException("--deck-pool: cannot read " + path + ": " + e);
+        }
+        if (!"spellbench-kit-deck-pool/v1".equals(Json.str(doc, "schema")) || !(doc.get("decks") instanceof List)
+                || Json.arr(doc, "decks").isEmpty()) {
+            throw new IllegalArgumentException("--deck-pool: " + path + " is not a spellbench-kit-deck-pool/v1 file with decks");
+        }
+        List<Object> out = new ArrayList<>();
+        for (Object d : Json.arr(doc, "decks")) {
+            Map<String, Object> deck = Json.obj(d);
+            List<Object> rows = new ArrayList<>();
+            for (Object r : Json.arr(deck, "decklist")) {
+                Map<String, Object> row = Json.obj(r);
+                if (Json.str(row, "name") == null || Json.num(row, "count", 0) < 1) {
+                    throw new IllegalArgumentException("--deck-pool: deck " + Json.str(deck, "name") + " has a malformed row");
+                }
+                rows.add(Json.map("name", Json.str(row, "name"), "count", Json.num(row, "count", 0)));
+            }
+            if (Json.str(deck, "name") == null || rows.isEmpty()) {
+                throw new IllegalArgumentException("--deck-pool: a deck needs a name and a nonempty decklist");
+            }
+            out.add(Json.map("name", Json.str(deck, "name"), "decklist", rows));
+        }
+        return out;
+    }
+
+    static String sha256(byte[] data) {
+        try {
+            return Seeds.hex(java.security.MessageDigest.getInstance("SHA-256").digest(data));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /** Twelve hex digits of the configuration's canonical JSON. */

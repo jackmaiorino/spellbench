@@ -10,8 +10,9 @@ latest published run.
 
 Benchmarks fix their information rules (spec 12.2): the opponent's decklist
 is visible, since both seats of a rotating pool play the same list (an
-``all_pairs`` benchmark, which plays every pool deck pairing, shows it too:
-its pool is public); the
+``all_pairs`` benchmark, which plays every pool deck pairing, shows it too
+unless it declares ``opponent_decklist: "hidden"``, the one rule a
+definition may change, and only with ``all_pairs``); the
 mulligan is ``auto``, London where the engine supports it and none
 otherwise; and the host assigns the start to seat ``p0``, since
 seat-swapped pairs already balance play and draw. The probe stays off (spec
@@ -141,6 +142,7 @@ _OPTIONAL_FIELDS = (
     "excluded_runs",
     "ladder",
     "pairing",
+    "opponent_decklist",
     "validity",
     "deck_slices",
     "deferred_entrants",
@@ -233,6 +235,7 @@ class Benchmark:
     ladder: Ladder | None = None
     excluded_runs: tuple[tuple[str, str], ...] = ()  # (run name, reason)
     pairing: str = _ROTATING_POOL  # rotating_pool plays pool mirrors; all_pairs plays every pool deck pairing
+    opponent_decklist: str = "visible"  # "hidden" only with all_pairs (spec 12.2): game_start.opponent_deck is null
     validity: ValidityUnit | None = None  # the board's validity unit (arena/validity.py); None names none
     deck_slices: bool = True  # False publishes no per-deck ratings
     deferred_entrants: tuple[str, ...] = ()  # ladder entrants bench prepare does not schedule yet
@@ -267,7 +270,7 @@ class Benchmark:
             "bots": [copy.deepcopy(bot.entry) for bot in self.bots],
             "pairs_per_matchup": self.pairs_per_deck * len(self.deck_pool),
             "stats_seed": self.stats_seed,
-            "rules": dict(_RULES),
+            "rules": {**_RULES, "opponent_decklist": self.opponent_decklist},
             "extensions": list(self.extensions),
             "native_id_audits": dict(self.native_id_audits),
             "time_control": self.time_control.to_json(),
@@ -455,6 +458,20 @@ def _refuse_fixed_deck(document: dict[str, Any], context: str) -> None:
         raise BenchmarkError(f"{context}.entries: {reserved}; a benchmark rotates its deck_pool")
     if pairing not in (_ROTATING_POOL, _ALL_PAIRS):
         raise BenchmarkError(f'{context}.pairing: must be "{_ROTATING_POOL}" or "{_ALL_PAIRS}"; {reserved}')
+
+
+def _opponent_decklist(document: dict[str, Any], context: str) -> str:
+    """``opponent_decklist`` (spec 12.2): ``visible`` by default; ``hidden`` only on an ``all_pairs`` board.
+
+    A rotating pool plays mirrors, so hiding the list there would hide nothing
+    a seat does not already hold.
+    """
+    value = document.get("opponent_decklist", "visible")
+    if value not in ("visible", "hidden"):
+        raise BenchmarkError(f'{context}.opponent_decklist: must be "visible" or "hidden"')
+    if value == "hidden" and document.get("pairing", _ROTATING_POOL) != _ALL_PAIRS:
+        raise BenchmarkError(f'{context}.opponent_decklist: "hidden" needs pairing "{_ALL_PAIRS}" (a rotating pool plays mirrors)')
+    return value
 
 
 def _refuse_v1(document: dict[str, Any], context: str) -> None:
@@ -774,6 +791,7 @@ def parse_benchmark(value: Any) -> Benchmark:
         ladder=ladder,
         excluded_runs=tuple((item["run"], item["reason"]) for item in excluded),
         pairing=document.get("pairing", _ROTATING_POOL),
+        opponent_decklist=_opponent_decklist(document, context),
         validity=unit,
         deck_slices=document.get("deck_slices", True),
         deferred_entrants=tuple(deferred),

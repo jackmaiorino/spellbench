@@ -729,3 +729,28 @@ def test_the_committed_placeholders_resolve_from_the_environment_or_local_json(t
     del local["G115_CHECKPOINT"]
     with pytest.raises(BenchmarkError, match="G115_CHECKPOINT"):
         definition.placeholder_values(definition.placeholder_names(benchmark), local, {})
+
+
+def test_an_all_pairs_board_may_hide_the_opponent_decklist() -> None:
+    """spellbench#349: ``opponent_decklist: "hidden"`` reaches the arena rules, only with all_pairs."""
+    assert definition.parse_benchmark(_value()).opponent_decklist == "visible"
+    assert definition.parse_benchmark(_value()).tournament_config("runs/x")["rules"]["opponent_decklist"] == "visible"
+    hidden = definition.parse_benchmark(_value(pairing="all_pairs", opponent_decklist="hidden"))
+    config = hidden.tournament_config("runs/x")
+    assert config["rules"] == {"opponent_decklist": "hidden", "mulligan": "auto", "starting_player": "host_assigned",
+                               "starting_seat": "p0"}
+    assert config["deck_pairing"] == "all_pairs"
+    assert TournamentConfig.from_json(config).rules.opponent_decklist == "hidden"
+    visible = definition.parse_benchmark(_value(pairing="all_pairs", opponent_decklist="visible"))
+    assert visible == definition.parse_benchmark(_value(pairing="all_pairs"))
+
+
+@pytest.mark.parametrize("value", ["secret", "", None, 1, ["hidden"]])
+def test_opponent_decklist_is_visible_or_hidden(value: Any) -> None:
+    assert _refused(_value(pairing="all_pairs", opponent_decklist=value)) == \
+        'benchmark.opponent_decklist: must be "visible" or "hidden"'
+
+
+def test_a_rotating_pool_cannot_hide_the_opponent_decklist() -> None:
+    assert _refused(_value(opponent_decklist="hidden")).startswith(
+        'benchmark.opponent_decklist: "hidden" needs pairing "all_pairs"')

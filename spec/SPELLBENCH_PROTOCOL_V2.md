@@ -1269,7 +1269,7 @@ The `rules` object, sent in `reset` and `game_start`:
 
 | Field | Values and rule |
 |---|---|
-| `opponent_decklist` | `visible` or `hidden`. Rotating deck pools use `visible`, since both seats play the same list. Fixed-deck benchmarks default to `hidden` and may choose `visible`. |
+| `opponent_decklist` | `visible` or `hidden`. Mirror-only rotating pools (`rotating_pool`) use `visible`, since both seats play the same list. An `all_pairs` pool, where the seats can play different lists, may use either; with `hidden`, a seat's prior for the other list is the benchmark's public deck pool. Fixed-deck benchmarks default to `hidden` and may choose `visible`. |
 | `mulligan` | `london` or `none`. A benchmark uses `london` wherever its engine supports it, and `none` only as the engine's declared default. The benchmark page shows the rule, because it changes deck balance. |
 | `starting_player` | `host_assigned` or `toss_winner_chooses`. Benchmarks use `host_assigned` with `starting_seat` `p0`, since seat-swapped pairs already balance play and draw. |
 | `starting_seat` | `p0` or `p1` with `host_assigned`; `null` with `toss_winner_chooses` |
