@@ -16,6 +16,10 @@ private ``_SplitMix64``), with the maintainer's attribution.
 Elo-scale display conversion: ``rating * 400 / ln(10) + 1000``; the anchor
 displays at exactly 1000.0. Artifacts store fixed-point integers: log-unit
 ratings times 1e6 (``*_e6``) and Elo displays times 1e3 (``*_milli``).
+
+The deck-block bootstrap (``deck_block_*``) is spellbench's own: on a
+rotating-pool mirror board it resamples the pool's decks, each with all its
+pairs, through the same SplitMix64 stream and unbiased index.
 """
 
 from __future__ import annotations
@@ -23,7 +27,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from fractions import Fraction
-from typing import Any, Callable, Iterable, Mapping, Sequence, Set
+from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence, Set
 
 # ---------------------------------------------------------------------------
 # Anchored Bradley-Terry MM fit (ported from bt_rating_v1.py)
@@ -418,26 +422,71 @@ class MatchupPairs:
 
     ``pair_totals[i]`` is ``a_id``'s half-point sum over the two seat-swapped
     games of pair ``i``; only pairs whose two games both terminated naturally
-    enter (the CRN unit is the pair).
+    enter (the CRN unit is the pair). ``pair_blocks[i]``, when given, is the
+    index of the pool deck pair ``i`` was played on (the deck-block
+    bootstrap's unit); the pair bootstrap ignores it.
     """
 
     a_id: str
     b_id: str
     pair_totals: tuple[int, ...]
+    pair_blocks: tuple[int, ...] = ()
 
     def __post_init__(self) -> None:
         if self.a_id == self.b_id:
             raise BtRatingError("MatchupPairs must join distinct identities")
         _validate_pair_half_points(self.pair_totals)
+        if self.pair_blocks and (
+            len(self.pair_blocks) != len(self.pair_totals)
+            or any(type(block) is not int or block < 0 for block in self.pair_blocks)
+        ):
+            raise BtRatingError("pair_blocks must give one nonnegative deck index per pair")
 
 
 @dataclass(frozen=True)
 class RatingBootstrap:
-    """Per-bot paired-bootstrap 95% CI over refitted anchored BT ratings."""
+    """Per-bot bootstrap 95% CI over refitted anchored BT ratings."""
 
     replicates: int
     failed_replicates: int
     intervals: tuple[tuple[str, float, float], ...]  # (bot_id, lower, upper), sorted
+
+
+def _refit_intervals(
+    replicate_pairs: Iterable[list[_ScorePair]],
+    reference_id: str,
+    bootstrap_replicates: int,
+    center: bool,
+    label: str,
+) -> RatingBootstrap:
+    """Refit every replicate, skip and count failed fits, and take percentile CIs."""
+    samples: dict[str, list[float]] = {}
+    failed = 0
+    for score_pairs in replicate_pairs:
+        try:
+            fit = _fit_score_pairs(score_pairs, reference_id)
+        except BtRatingError:
+            failed += 1
+            continue
+        shift = math.fsum(rating for _, rating in fit.ratings_log_units) / len(fit.ratings_log_units) if center else 0.0
+        for model_id, rating in fit.ratings_log_units:
+            samples.setdefault(model_id, []).append(rating - shift)
+    if failed * 2 > bootstrap_replicates:
+        raise BtRatingError(f"{label} degenerate: {failed}/{bootstrap_replicates} replicate fits failed")
+    successful = bootstrap_replicates - failed
+    lower_index = (successful - 1) // 40
+    upper_index = (39 * (successful - 1) + 39) // 40
+    intervals = []
+    for model_id in sorted(samples):
+        ordered = sorted(samples[model_id])
+        if len(ordered) != successful:
+            raise BtRatingError(f"bootstrap produced no fit covering {model_id!r}")
+        intervals.append((model_id, ordered[lower_index], ordered[upper_index]))
+    return RatingBootstrap(
+        replicates=bootstrap_replicates,
+        failed_replicates=failed,
+        intervals=tuple(intervals),
+    )
 
 
 def paired_rating_bootstrap(
@@ -467,47 +516,142 @@ def paired_rating_bootstrap(
     total_pairs = sum(len(matchup.pair_totals) for matchup in matchups)
     _validate_bootstrap_replicates(bootstrap_replicates, max(total_pairs, 1))
     rng = _SplitMix64(bootstrap_seed)
-    samples: dict[str, list[float]] = {}
-    failed = 0
-    for _ in range(bootstrap_replicates):
-        score_pairs: list[_ScorePair] = []
-        for matchup in matchups:
-            totals = matchup.pair_totals
-            a_score = 0.0
-            for _ in range(len(totals)):
-                a_score += totals[_unbiased_index(len(totals), rng.next_u64)]
-            # Half-point units: a drawn game is one half-point per side.
-            score_pairs.append(
-                _ScorePair(
-                    a_id=matchup.a_id,
-                    b_id=matchup.b_id,
-                    a_score=a_score + virtual_draws,
-                    b_score=4.0 * len(totals) - a_score + virtual_draws,
+
+    def replicates() -> Iterator[list[_ScorePair]]:
+        for _ in range(bootstrap_replicates):
+            score_pairs: list[_ScorePair] = []
+            for matchup in matchups:
+                totals = matchup.pair_totals
+                a_score = 0.0
+                for _ in range(len(totals)):
+                    a_score += totals[_unbiased_index(len(totals), rng.next_u64)]
+                # Half-point units: a drawn game is one half-point per side.
+                score_pairs.append(
+                    _ScorePair(
+                        a_id=matchup.a_id,
+                        b_id=matchup.b_id,
+                        a_score=a_score + virtual_draws,
+                        b_score=4.0 * len(totals) - a_score + virtual_draws,
+                    )
                 )
-            )
-        try:
-            fit = _fit_score_pairs(score_pairs, reference_id)
-        except BtRatingError:
-            failed += 1
-            continue
-        shift = math.fsum(rating for _, rating in fit.ratings_log_units) / len(fit.ratings_log_units) if center else 0.0
-        for model_id, rating in fit.ratings_log_units:
-            samples.setdefault(model_id, []).append(rating - shift)
-    if failed * 2 > bootstrap_replicates:
-        raise BtRatingError(
-            f"paired rating bootstrap degenerate: {failed}/{bootstrap_replicates} replicate fits failed"
-        )
-    successful = bootstrap_replicates - failed
-    lower_index = (successful - 1) // 40
-    upper_index = (39 * (successful - 1) + 39) // 40
-    intervals = []
-    for model_id in sorted(samples):
-        ordered = sorted(samples[model_id])
-        if len(ordered) != successful:
-            raise BtRatingError(f"bootstrap produced no fit covering {model_id!r}")
-        intervals.append((model_id, ordered[lower_index], ordered[upper_index]))
-    return RatingBootstrap(
-        replicates=bootstrap_replicates,
-        failed_replicates=failed,
-        intervals=tuple(intervals),
+            yield score_pairs
+
+    return _refit_intervals(replicates(), reference_id, bootstrap_replicates, center, "paired rating bootstrap")
+
+
+# ---------------------------------------------------------------------------
+# Deck-block bootstrap (rotating-pool mirror boards)
+# ---------------------------------------------------------------------------
+
+
+def deck_block_draws(deck_count: int, bootstrap_seed: int, bootstrap_replicates: int) -> tuple[tuple[int, ...], ...]:
+    """Each replicate's deck draw: ``deck_count`` pool decks, with replacement.
+
+    One SplitMix64 stream from ``bootstrap_seed``, replicate by replicate,
+    each index from :func:`_unbiased_index`. A board uses one draw per
+    replicate for every matchup's refit and every matchup score interval, so
+    decks resample as whole blocks across the board.
+    """
+    if type(deck_count) is not int or deck_count <= 0 or deck_count > _MAX_PAIR_COUNT:
+        raise ValueError("deck_count out of range")
+    rng = _SplitMix64(_validate_uint64(bootstrap_seed, "bootstrap_seed"))
+    _validate_bootstrap_replicates(bootstrap_replicates, deck_count)
+    return tuple(
+        tuple(_unbiased_index(deck_count, rng.next_u64) for _ in range(deck_count))
+        for _ in range(bootstrap_replicates)
     )
+
+
+def _block_sums(matchup: MatchupPairs, deck_count: int) -> tuple[list[int], list[int]]:
+    """A matchup's half-point sum and complete-pair count on each pool deck."""
+    if len(matchup.pair_blocks) != len(matchup.pair_totals):
+        raise BtRatingError(f"{matchup.a_id} vs {matchup.b_id}: the deck-block bootstrap needs pair_blocks")
+    sums = [0] * deck_count
+    counts = [0] * deck_count
+    for total, block in zip(matchup.pair_totals, matchup.pair_blocks):
+        if block >= deck_count:
+            raise BtRatingError(f"pair deck index {block} is outside the {deck_count} decks")
+        sums[block] += total
+        counts[block] += 1
+    return sums, counts
+
+
+@dataclass(frozen=True)
+class BlockScoreInterval:
+    """A matchup score's deck-block 95% interval, as exact fractions of the half-points.
+
+    A replicate that drew no deck holding a complete pair of the matchup has
+    no score and counts in ``empty_replicates``; the percentiles are taken
+    over the rest, and ``lower``/``upper`` are None when more than half are
+    empty.
+    """
+
+    replicates: int
+    empty_replicates: int
+    lower: Fraction | None
+    upper: Fraction | None
+
+
+def deck_block_score_interval(
+    matchup: MatchupPairs, draws: Sequence[Sequence[int]], deck_count: int
+) -> BlockScoreInterval:
+    """Percentile 95% interval of one matchup's score over the board's deck draws."""
+    sums, counts = _block_sums(matchup, deck_count)
+    scores: list[Fraction] = []
+    empty = 0
+    for draw in draws:
+        pairs = sum(counts[deck] for deck in draw)
+        if pairs == 0:
+            empty += 1
+            continue
+        scores.append(Fraction(sum(sums[deck] for deck in draw), 4 * pairs))
+    if empty * 2 > len(draws):
+        return BlockScoreInterval(replicates=len(draws), empty_replicates=empty, lower=None, upper=None)
+    scores.sort()
+    lower_index = (len(scores) - 1) // 40
+    upper_index = (39 * (len(scores) - 1) + 39) // 40
+    return BlockScoreInterval(replicates=len(draws), empty_replicates=empty,
+                              lower=scores[lower_index], upper=scores[upper_index])
+
+
+def deck_block_rating_bootstrap(
+    matchups: Sequence[MatchupPairs],
+    reference_id: str,
+    *,
+    draws: Sequence[Sequence[int]],
+    deck_count: int,
+    virtual_draws: int = 0,
+    center: bool = False,
+) -> RatingBootstrap:
+    """Resample whole pool decks, refit BT, and take percentile CIs.
+
+    Replicate ``r`` takes, in every matchup, all its complete pairs on each
+    deck of ``draws[r]``, with multiplicity (a deck drawn twice counts its
+    pairs twice). A matchup with no pair in the resample is left out of that
+    refit, as a matchup with no complete pair is left out of the point fit.
+    The refit, the virtual draws, failed-fit counting and the percentiles
+    are those of :func:`paired_rating_bootstrap`.
+    """
+    if type(virtual_draws) is not int or virtual_draws < 0:
+        raise ValueError("virtual_draws must be a nonnegative integer")
+    blocks = [(matchup, *_block_sums(matchup, deck_count)) for matchup in matchups]
+
+    def replicates() -> Iterator[list[_ScorePair]]:
+        for draw in draws:
+            score_pairs: list[_ScorePair] = []
+            for matchup, sums, counts in blocks:
+                pairs = sum(counts[deck] for deck in draw)
+                if pairs == 0:
+                    continue
+                a_score = float(sum(sums[deck] for deck in draw))
+                score_pairs.append(
+                    _ScorePair(
+                        a_id=matchup.a_id,
+                        b_id=matchup.b_id,
+                        a_score=a_score + virtual_draws,
+                        b_score=4.0 * pairs - a_score + virtual_draws,
+                    )
+                )
+            yield score_pairs
+
+    return _refit_intervals(replicates(), reference_id, len(draws), center, "deck-block rating bootstrap")

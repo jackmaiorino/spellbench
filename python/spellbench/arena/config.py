@@ -41,6 +41,7 @@ DEFAULT_WORKERS = 1
 # How a game's declared cores add up (spec 11.4): "concurrent" reserves the engine's and both seats' cores at once;
 # "sequential" reserves the larger share, since the engine and the seats take turns.
 CORE_ACCOUNTING = ("concurrent", "sequential")
+BOOTSTRAP_UNITS = ("pair", "deck")  # bootstrap_unit: what the leaderboard intervals resample
 DECK_PAIRINGS = ("mirror", "all_pairs")  # deck_pairing: pool decks in both seats, or every pool deck pairing
 VALIDITY_UNIT_V1 = "spellbench-validity/v1"  # the validity unit a board may name (arena/validity.py)
 _VALIDITY_THRESHOLDS = (
@@ -512,6 +513,7 @@ class TournamentConfig:
     deck_pairing: str = "mirror"
     validity: ValidityUnit | None = None  # the board's validity unit; None for boards that name none
     deck_slices: bool = True  # False: the leaderboard publishes no per-deck ratings (too few pairs per deck)
+    bootstrap_unit: str = "pair"  # "deck": intervals resample pool decks (a deck_pool mirror board only)
     export_blocks: ExportBlocks | None = None  # a ladder's second set of conditions; only a whole-board config has it
 
     def form_of(self, pair: Any) -> str:
@@ -689,6 +691,8 @@ class TournamentConfig:
             doc["validity"] = self.validity.to_json()
         if not self.deck_slices:  # likewise
             doc["deck_slices"] = False
+        if self.bootstrap_unit != "pair":  # likewise
+            doc["bootstrap_unit"] = self.bootstrap_unit
         if self.export_blocks is not None:  # likewise
             doc["export_blocks"] = self.export_blocks.to_json()
         return doc
@@ -735,6 +739,7 @@ class TournamentConfig:
             "deck_pairing",
             "validity",
             "deck_slices",
+            "bootstrap_unit",
             "export_blocks",
         }
         required = {
@@ -871,6 +876,13 @@ class TournamentConfig:
         deck_slices = value.get("deck_slices", True)
         if type(deck_slices) is not bool:
             raise TournamentError(f"{context}.deck_slices: must be true or false")
+        bootstrap_unit = value.get("bootstrap_unit", "pair")
+        if bootstrap_unit not in BOOTSTRAP_UNITS:
+            raise TournamentError(f"{context}.bootstrap_unit: must be one of {', '.join(BOOTSTRAP_UNITS)}")
+        if bootstrap_unit == "deck" and (deck_pool is None or deck_pairing != "mirror"):
+            raise TournamentError(f"{context}.bootstrap_unit: deck resamples the decks of a deck_pool played as "
+                                  "mirrors (a rotating_pool board); this config plays "
+                                  + ("one fixed deck pair" if deck_pool is None else f"{deck_pairing} deck pairings"))
         stats_seed = _req_uint(value["stats_seed"], f"{context}.stats_seed")
         rules = RulesSpec.from_json(value["rules"], f"{context}.rules") if "rules" in value else RulesSpec()
         raw_extensions = value.get("extensions", [])
@@ -978,5 +990,6 @@ class TournamentConfig:
             deck_pairing=deck_pairing,
             validity=validity,
             deck_slices=deck_slices,
+            bootstrap_unit=bootstrap_unit,
             export_blocks=export_blocks,
         )
