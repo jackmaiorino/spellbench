@@ -13,6 +13,7 @@ import re
 from pathlib import Path
 
 from .. import wire
+from ..paths import is_link
 
 CONFIG_ENV = "SPELLBENCH_ENGINE_RECORDING"
 HASH_ENV = "SPELLBENCH_ENGINE_RECORDING_SHA256"
@@ -60,7 +61,7 @@ def identity(data):
     if data is None:
         return None
     package = Path(__file__).resolve().parents[1]
-    paths = [Path(__file__), package / "arena/runner.py", package / "arena/executor.py",
+    paths = [Path(__file__), package / "paths.py", package / "arena/runner.py", package / "arena/executor.py",
              package / "bench/run.py", package.parent / "tools/xmage_engine_record_collect.py"]
     return {"settings": data, "source_sha256": {str(path.relative_to(package.parent)): sha(path) for path in paths}}
 
@@ -89,7 +90,7 @@ def put(path, value):
 
 def plain_path(path):
     path = Path(path)
-    if any(parent.is_symlink() or parent.is_junction() for parent in (path, *path.parents)):
+    if any(is_link(parent) for parent in (path, *path.parents)):
         raise ValueError("operator artifact path redirects through a link")
     return path
 

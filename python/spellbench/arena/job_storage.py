@@ -6,6 +6,7 @@ import os
 import shutil
 from pathlib import Path
 
+from ..paths import is_link
 from .allocation import ThroughputError
 from .machine import RESERVE_BYTES
 
@@ -35,7 +36,7 @@ def tree_bytes(root: Path) -> int:
     for directory, folders, files in os.walk(root, followlinks=False, onerror=scan_error):
         for name in list(folders):
             path = Path(directory) / name
-            if path.is_symlink() or path.is_junction():
+            if is_link(path):
                 if not path.resolve().is_relative_to(root):
                     raise ThroughputError("job storage contains an external directory link")
                 folders.remove(name)
