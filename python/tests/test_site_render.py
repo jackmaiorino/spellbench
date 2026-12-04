@@ -1078,3 +1078,108 @@ def test_only_the_home_page_carries_a_search_console_token() -> None:
     tag = '<meta name="google-site-verification" content="token-123">'
     assert tag in render.render_home({**HOME, "site": site})
     assert tag not in render.render_join({**INFO, "site": site})
+
+
+# ---------------- forfeits apart from the score; what an interval resamples (issues 346, 347) ----------------
+
+# bot draftzero-fdn-gnn-100-fair on fdn-draftzero-v1 (run 2026-10-29-2): 200-0-56 rated, 20 forfeits, none won
+FDN_ROW = {"wins": 200, "draws": 0, "losses": 56, "games": 256, "forfeits": 20, "forfeits_won": 0,
+           "finished": {"wins": 200, "draws": 0, "losses": 36, "games": 236}}
+
+
+def _with_forfeits() -> dict[str, Any]:
+    bench = copy.deepcopy(BENCH)
+    bench["overall"][0] = {**bench["overall"][0], **FDN_ROW}
+    # against uniform: 91 wins, 37 losses of 128 rated games; the 12 forfeits come out of the 37
+    bench["grid"]["cells"][0][1] = {
+        "score": 0.711, "games": 128, "complete_pairs": 64,
+        "finished": {"wins": 91, "draws": 0, "losses": 25, "games": 116, "score": 91 / 116, "forfeits": 12,
+                     "opponent_forfeits": 0, "rated": {"wins": 91, "draws": 0, "losses": 37, "games": 128}}}
+    return bench
+
+
+def _cells(section: str, bot: str) -> list[str]:
+    return re.findall(r"<td[^>]*>(.*?)</td>", _html(section, "tr", "data-bot", bot), re.S)
+
+
+def test_forfeits_are_listed_apart_from_the_finished_record_with_their_denominators() -> None:
+    page = render.render_benchmark(_with_forfeits())
+    overall = _html(page, "div", "id", "panel-overall")
+    assert '<th scope="col" class="num">Finished W-D-L</th>' in overall
+    assert _cells(overall, "heuristic")[4:] == ["200-0-56", "256", "20", "200-0-36 of 236"]  # rated, games, forfeits, finished
+    assert 'title="Rated 200-0-56 of 256; 20 forfeits by this bot (rated as losses)"' in overall
+
+
+def test_the_finished_column_does_not_change_elo_interval_or_rank() -> None:
+    plain = _html(render.render_benchmark(BENCH), "div", "id", "panel-overall")
+    split = _html(render.render_benchmark(_with_forfeits()), "div", "id", "panel-overall")
+    for bot in ("heuristic", "uniform", "first"):
+        assert _cells(plain, bot)[:4] == _cells(split, bot)[:4]  # rank, bot, Elo and interval bar
+
+
+def test_a_leaderboard_without_forfeits_has_no_finished_column() -> None:
+    assert "Finished W-D-L" not in render.render_benchmark(BENCH)  # the fixture's rows carry no ledger split
+    clean = copy.deepcopy(BENCH)
+    for row in clean["overall"]:
+        row.update(forfeits=0, forfeits_won=0, finished={key: row[key] for key in ("wins", "draws", "losses", "games")})
+    assert "Finished W-D-L" not in render.render_benchmark(clean)
+
+
+def test_a_won_by_forfeit_game_comes_out_of_the_opponents_finished_record() -> None:
+    bench = _with_forfeits()
+    bench["overall"][1] = {**bench["overall"][1], "wins": 91, "draws": 0, "losses": 37, "games": 128, "forfeits": 0,
+                           "forfeits_won": 3, "finished": {"wins": 88, "draws": 0, "losses": 37, "games": 125}}
+    overall = _html(render.render_benchmark(bench), "div", "id", "panel-overall")
+    assert "88-0-37 of 125" in _html(overall, "tr", "data-bot", "uniform")
+    assert "0 forfeits by this bot (rated as losses) and 3 games won because an opponent forfeited" in overall
+
+
+def test_a_matchup_cell_keeps_the_rated_share_and_adds_the_finished_one() -> None:
+    page = render.render_benchmark(_with_forfeits())
+    cell = re.search(r'<td data-row="heuristic" data-col="uniform" title="([^"]*)"[^>]*>(.*?)</td>', page, re.S)
+    assert cell
+    assert html.unescape(cell.group(1)) == (
+        "heuristic vs random: 71% of the points, over 64 complete pairs (128 games); "
+        "rated 91-0-37 of 128; finished 91-0-25 of 116 (78% of the points); "
+        "12 forfeits (12 by heuristic, 0 by random)")
+    assert cell.group(2) == '71%<span class="fin"><span class="sr-only">finished games </span>78%</span>'
+    assert "the smaller figure under it is the share over finished games only" in page
+    other = re.search(r'<td data-row="uniform" data-col="first" title="([^"]*)"[^>]*>(.*?)</td>', page, re.S)
+    assert other and other.group(2) == "55%" and "finished" not in other.group(1)
+
+
+def test_a_deck_matchup_cell_shows_its_finished_share_too() -> None:
+    bench = copy.deepcopy(BENCH)
+    first = {"wins": 3, "draws": 0, "losses": 1, "games": 4, "score": 0.75, "forfeits": 1, "opponent_forfeits": 0,
+             "rated": {"wins": 3, "draws": 0, "losses": 2, "games": 5}}
+    second = {**first, "wins": 1, "losses": 3, "score": 0.25, "forfeits": 0, "opponent_forfeits": 1,
+              "rated": {"wins": 2, "draws": 0, "losses": 3, "games": 5}}
+    base = {"games": 5, "complete_pairs": 2, "low": None, "high": None}
+    bench["deck_grid"] = {"decks": ["Burn", "Elves"], "robustness": [], "reports": [{
+        "pilots": "all", "ratings": [], "residual": None,
+        "cells": [[None, {**base, "score": 0.6, "finished": first}], [{**base, "score": 0.4, "finished": second}, None]]}]}
+    page = render.render_benchmark(bench)
+    cell = re.search(r'<td data-row="Burn" data-col="Elves" title="([^"]*)"[^>]*>(.*?)</td>', page, re.S)
+    assert cell and "finished 3-0-1 of 4 (75% of the points); 1 forfeit (1 by Burn, 0 by Elves)" in cell.group(1)
+    assert cell.group(2).startswith("60%") and cell.group(2).endswith("75%</span>")
+    assert "Forfeits count as losses in that share." in page
+    assert "Cell intervals are 95% pair-resampled intervals" in page
+
+
+def test_the_page_labels_its_intervals_by_what_they_resample() -> None:
+    page = render.render_benchmark(BENCH)
+    overall = _html(page, "div", "id", "panel-overall")
+    assert '95% interval <span class="sub">pair-resampled</span>' in overall
+    assert "95% pair-resampled intervals" in overall
+    assert "pooling this board's decks, so they do not include deck-to-deck variation beyond these decks" in overall
+    assert "Elo counts each forfeit as a loss, so a bot cannot escape a lost game by crashing." in overall
+    assert "pair-resampled interval resamples that deck's pairs only" in _html(page, "div", "id", "panel-deck")
+
+
+def test_the_method_page_says_what_intervals_resample_and_where_forfeits_are_shown() -> None:
+    text = " ".join(re.sub(r"<[^>]+>", " ", render.render_method(INFO)).split())
+    assert ("The 95% intervals are pair-resampled: a bootstrap resamples whole seat-swapped pairs within each matchup, "
+            "pooling the board's own decks. They describe results on these decks and do not include deck-to-deck "
+            "variation beyond them.") in text
+    assert "so a bot cannot escape a lost game by crashing" in text
+    assert "Forfeits are also shown apart from finished-game results" in text

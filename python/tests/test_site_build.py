@@ -1494,3 +1494,101 @@ def test_a_live_card_lists_its_top_rated_bots_in_leaderboard_order(tree: Path, t
             for row in overall if not row["anchor"] and row["elo_milli"] is not None
         ][:3]
         assert card["leaders"] == expected and expected  # the anchor never appears
+
+
+# ---------------- forfeits apart from the score (issue 346) ----------------
+
+_FDN_RUN = REPO / "benchmarks/fdn-draftzero-v1/runs/2026-10-29-2"
+
+
+def _published_boards() -> list[Path]:
+    """Every published run and snapshot directory of this repository that carries a leaderboard."""
+    return sorted(path for kind in ("runs", "snapshots") for path in (REPO / "benchmarks").glob(f"*/{kind}/*")
+                  if (path / "leaderboard.json").is_file() and (path / "manifest.json").is_file())
+
+
+def _read_board(path: Path) -> build._Run:
+    return build._read_snapshot(path, ()) if path.parent.name == "snapshots" else build._read_run(path, ())
+
+
+def _views(run: build._Run) -> dict[str, Any]:
+    """The leaderboard rows, deck tables and matchup grid as the benchmark view builds them."""
+    board = run.board
+    display = {row["name"]: {"label": row["name"], "author": "", "description": "", "url": None}
+               for row in board["rows"]}
+    anchor = board["anchor"]["bot_id"]
+    return {
+        "overall": build._leader_rows(board["rows"], anchor, display, run.forfeits.by_bot()),
+        "decks": [build._deck_table(deck, anchor, display, run.forfeits) for deck in board["slices"]["deck"]],
+        "grid": build._grid(board["rows"], board["matchups"], display, run.forfeits),
+        "deck_grid": build._deck_grid(board.get("deck_grid"), display, run.forfeits),
+    }
+
+
+def test_fdn_draftzero_forfeits_are_split_from_the_ledger() -> None:
+    run = _read_board(_FDN_RUN)
+    views = _views(run)
+    bot = next(row for row in views["overall"] if row["name"] == "draftzero-fdn-gnn-100-fair")
+    assert (bot["wins"], bot["draws"], bot["losses"], bot["games"], bot["forfeits"]) == (200, 0, 56, 256, 20)
+    assert bot["finished"] == {"wins": 200, "draws": 0, "losses": 36, "games": 236} and bot["forfeits_won"] == 0
+    names = views["overall"]
+    index = {row["name"]: i for i, row in enumerate(names)}
+    mine = index["draftzero-fdn-gnn-100-fair"]
+    expected = {"heuristic": (91, 37, 12), "uniform": (109, 19, 8)}  # rated wins, rated losses, forfeits
+    for other, (wins, losses, forfeits) in expected.items():
+        cell = views["grid"]["cells"][mine][index[other]]
+        finished = cell["finished"]
+        assert finished["rated"] == {"wins": wins, "draws": 0, "losses": losses, "games": 128}
+        assert (finished["wins"], finished["losses"], finished["games"]) == (wins, losses - forfeits, 128 - forfeits)
+        assert (finished["forfeits"], finished["opponent_forfeits"]) == (forfeits, 0)
+        assert finished["score"] == wins / (128 - forfeits)
+        back = views["grid"]["cells"][index[other]][mine]["finished"]  # the other bot's view of the same games
+        assert (back["wins"], back["losses"], back["forfeits"], back["opponent_forfeits"]) == (
+            losses - forfeits, wins, 0, forfeits)
+    assert round(views["grid"]["cells"][mine][index["heuristic"]]["finished"]["score"], 3) == 0.784
+    assert round(views["grid"]["cells"][mine][index["heuristic"]]["score"], 3) == 0.711  # the rated share is unchanged
+
+
+def test_forfeit_rows_of_every_deck_slice_reconcile_with_the_leaderboard() -> None:
+    run = _read_board(_FDN_RUN)
+    table = _views(run)["decks"]
+    assert table and sum(row["forfeits"] for deck in table for row in deck["rows"]) == 20
+    for deck in table:
+        for row in deck["rows"]:
+            assert row["finished"]["games"] == row["games"] - row["forfeits"] - row["forfeits_won"]
+
+
+def test_the_split_leaves_published_numbers_alone() -> None:
+    run = _read_board(_FDN_RUN)
+    before = json.dumps(run.board, sort_keys=True)
+    views = _views(run)
+    assert json.dumps(run.board, sort_keys=True) == before
+    for shown, row in zip(views["overall"], run.board["rows"]):
+        assert (shown["elo_milli"], shown["ci_elo_milli"], shown["rank"]) == (
+            row["elo_milli"], row["ci95_elo_milli"], row["rank"])
+        assert (shown["wins"], shown["draws"], shown["losses"], shown["games"]) == (
+            row["wins"], row["draws"], row["losses"], row["games"])
+
+
+def test_every_published_board_reconciles_its_ledger_forfeits() -> None:
+    """Runs (v2 and v1), reference-panel snapshots and deck-grid boards: the ledger's forfeit rows account for every
+    leaderboard forfeit loss, so the build never raises for a published board."""
+    boards = _published_boards()
+    kinds = {("v1" if run.legacy else "snapshot" if run.snapshot else "v2") for run in map(_read_board, boards)}
+    assert kinds == {"v1", "v2", "snapshot"}
+    seen_grid = False
+    for path in boards:
+        run = _read_board(path)
+        views = _views(run)
+        seen_grid |= views["deck_grid"] is not None
+        assert sum(row["forfeits"] for row in views["overall"]) == run.board["games"]["forfeit"], path
+        for row in views["overall"]:
+            assert row["finished"]["games"] == row["games"] - row["forfeits"] - row["forfeits_won"], path
+    assert seen_grid
+
+
+def test_a_ledger_that_disagrees_with_the_leaderboard_is_refused() -> None:
+    run = _read_board(_FDN_RUN)
+    display = {row["name"]: {"label": row["name"], "author": "", "description": "", "url": None} for row in run.board["rows"]}
+    with pytest.raises(SiteError, match="forfeit losses"):
+        build._leader_rows(run.board["rows"], run.board["anchor"]["bot_id"], display, {})
