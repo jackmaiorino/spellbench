@@ -676,7 +676,12 @@ def test_refuses_linked_parent_and_python311_link_check(
         deal_swap.run_deal_swap(run_dir, out_dir=linked_parent / "nested" / "out")
     assert list(nested.iterdir()) == []
 
-    # 3. Python 3.11 compatibility: with Path.is_junction and os.path.isjunction removed, link check still works.
+    # 3. Link hidden behind a '..' traversal is refused before normalization.
+    with pytest.raises(TournamentError, match="parent-directory"):
+        deal_swap.run_deal_swap(run_dir, out_dir=linked_parent / ".." / "out-via-link")
+    assert not (tmp_path / "out-via-link").exists()
+
+    # 4. Python 3.11 compatibility: with Path.is_junction and os.path.isjunction removed, link check still works.
     for cls in type(linked_parent).__mro__:
         if "is_junction" in cls.__dict__:
             monkeypatch.delattr(cls, "is_junction")
@@ -689,6 +694,58 @@ def test_refuses_linked_parent_and_python311_link_check(
     with pytest.raises(TournamentError, match="symbolic link or junction"):
         deal_swap.run_deal_swap(run_dir, out_dir=linked_parent / "out-py311")
     assert [path.name for path in real_parent.iterdir()] == ["nested"]
+
+
+def test_refuses_dotdot_components_and_unreadable_ancestor_metadata(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_dir = tmp_path / "run"
+    run(
+        make_config(
+            run_dir,
+            [builtin("heuristic"), builtin("first")],
+            decks=("Echo", "Echo"),
+            pairs=1,
+            include_self_play=False,
+        )
+    )
+
+    # 1. Raw '..' path components are refused before normalization, including through a missing segment.
+    for bad_out in (
+        tmp_path / "missing" / ".." / "out-via-missing",
+        Path("..") / "out-relative",
+        tmp_path / "sub" / "..",
+    ):
+        with pytest.raises(TournamentError, match="parent-directory"):
+            deal_swap.run_deal_swap(run_dir, out_dir=bad_out)
+    assert not (tmp_path / "out-via-missing").exists()
+
+    # 2. Unreadable existing ancestor metadata (lstat OSError) is refused rather than treated as plain;
+    #    a missing path (FileNotFoundError) is still treated as absent.
+    guarded = tmp_path / "guarded-parent"
+    guarded.mkdir()
+    child = guarded / "child"
+    child.mkdir()
+    guarded_abs = Path(os.path.abspath(guarded))
+    real_lstat = os.lstat
+
+    def lstat_failing_on_guarded(path, *args, **kwargs):
+        if Path(os.path.abspath(path)) == guarded_abs:
+            raise PermissionError(f"simulated access denied: {path}")
+        return real_lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", lstat_failing_on_guarded)
+    assert deal_swap._is_link_or_junction(tmp_path / "absent-path") is False
+    with pytest.raises(PermissionError):
+        deal_swap._is_link_or_junction(guarded)
+
+    with pytest.raises(TournamentError, match="cannot inspect --out parent ancestry"):
+        deal_swap.run_deal_swap(run_dir, out_dir=guarded / "out")
+    assert [path.name for path in guarded.iterdir()] == ["child"]
+
+    with pytest.raises(TournamentError, match="cannot inspect --out parent ancestry"):
+        deal_swap.run_deal_swap(run_dir, out_dir=child / "out")
+    assert list(child.iterdir()) == []
 
 
 def test_exclusive_creation_never_overwrites_preexisting_output_files(

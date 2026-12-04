@@ -118,41 +118,40 @@ def _is_inside_benchmarks(path: Path) -> bool:
 
 
 def _is_link_or_junction(path: Path) -> bool:
-    """True if ``path`` is a symbolic link, directory junction, or Windows reparse point (Python 3.11+ safe)."""
-    try:
-        if path.is_symlink():
-            return True
-    except OSError:
-        pass
-    is_junction = getattr(path, "is_junction", None)
-    if is_junction is not None:
-        try:
-            if is_junction():
-                return True
-        except OSError:
-            pass
-    os_isjunction = getattr(os.path, "isjunction", None)
-    if os_isjunction is not None:
-        try:
-            if os_isjunction(path):
-                return True
-        except OSError:
-            pass
+    """True if ``path`` is a symbolic link, directory junction, or Windows reparse point (Python 3.11+ safe).
+
+    Returns ``False`` when ``path`` is absent (``FileNotFoundError`` or ``NotADirectoryError``).
+    Propagates any other :class:`OSError` from ``os.lstat`` so callers refuse unreadable existing paths.
+    """
     try:
         info = os.lstat(path)
-    except OSError:
+    except (FileNotFoundError, NotADirectoryError):
         return False
     if stat.S_ISLNK(info.st_mode):
         return True
     reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
-    return bool(reparse_flag and (getattr(info, "st_file_attributes", 0) & reparse_flag))
+    if reparse_flag and (getattr(info, "st_file_attributes", 0) & reparse_flag):
+        return True
+    is_junction = getattr(path, "is_junction", None)
+    if is_junction is not None and is_junction():
+        return True
+    os_isjunction = getattr(os.path, "isjunction", None)
+    if os_isjunction is not None and os_isjunction(path):
+        return True
+    return False
 
 
 def _check_plain_ancestry(parent: Path) -> None:
-    """Refuse ``parent`` if it or any ancestor is a symbolic link, directory junction, or reparse point."""
+    """Refuse ``parent`` if it or any ancestor is a link/junction or has unreadable metadata."""
     abs_parent = Path(os.path.abspath(parent))
     for ancestor in (abs_parent, *abs_parent.parents):
-        if _is_link_or_junction(ancestor):
+        try:
+            linked = _is_link_or_junction(ancestor)
+        except OSError as exc:
+            raise TournamentError(
+                f"cannot inspect --out parent ancestry {ancestor}: {exc}"
+            ) from exc
+        if linked:
             raise TournamentError(
                 f"--out parent must be a plain directory with no symbolic link or junction in its ancestry: {ancestor}"
             )
@@ -161,10 +160,14 @@ def _check_plain_ancestry(parent: Path) -> None:
 def _check_out_dir(out_dir: Path, run_dir: Path) -> Path:
     """Validate ``--out`` before any work starts; return its absolute path.
 
-    ``--out`` must not exist, its parent must already exist as a plain directory with no link or
-    junction anywhere in its ancestry, and it must not sit inside ``benchmarks/`` or overlap
-    ``run_dir``.
+    ``--out`` must not contain ``..`` components, must not exist, its parent must already exist as a
+    plain directory with no link or junction anywhere in its ancestry, and it must not sit inside
+    ``benchmarks/`` or overlap ``run_dir``.
     """
+    if ".." in out_dir.parts:
+        raise TournamentError(
+            f"--out must not contain parent-directory ('..') path components: {out_dir}"
+        )
     abs_out = Path(os.path.abspath(out_dir))
     parent = abs_out.parent
     if _is_inside_benchmarks(out_dir):
@@ -179,7 +182,11 @@ def _check_out_dir(out_dir: Path, run_dir: Path) -> Path:
         )
     if not parent.is_dir():
         raise store.StoreError(f"--out parent path is not a directory: {parent}")
-    if _is_link_or_junction(abs_out) or os.path.lexists(abs_out):
+    try:
+        exists = _is_link_or_junction(abs_out) or os.path.lexists(abs_out)
+    except OSError as exc:
+        raise store.StoreError(f"cannot inspect output path {out_dir}: {exc}") from exc
+    if exists:
         raise store.StoreError(f"output path already exists (refusing to reuse or overwrite): {out_dir}")
     out_resolved = abs_out.resolve()
     run_resolved = run_dir.resolve()

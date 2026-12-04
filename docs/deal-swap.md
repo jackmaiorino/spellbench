@@ -27,20 +27,20 @@ Agent seeds follow the seat (`agent_seed_policy: "seat_seed"`): each bot receive
 
 Output handling guarantees:
 
-- `--out` must not already exist, must not be inside `benchmarks/` (matched case-insensitively, so unrated output stays separate from published benchmark trees), and must not overlap the source run directory. Its parent must already exist as a plain directory with no symbolic link or junction anywhere in its ancestry; missing parent directories are not created.
-- `spellbench deal-swap` creates `--out` with a single `os.mkdir` call and writes only inside that directory. If `--out` already exists (including from a concurrent invocation), the command refuses without touching anything.
-- Every output file is created exclusively (`"x"`/`"xb"`). Streaming writers (`replays.jsonl` and optional `diagnostics.jsonl`) keep their handles open for the run and never reopen an output by name; summary files (`summary.json`, `SUMMARY.md`) are written directly under their final names with exclusive creation (no temporary file and no `os.replace`).
-- Nothing is ever deleted, on success, failure, or interrupt. Published files are never modified, and no ratings are computed or written. If a run fails or is interrupted after `--out` has been created, `spellbench deal-swap` writes `INCOMPLETE.json` (exclusive creation) recording the reason and leaves all files in place for the operator.
-- Threat model: concurrent invocations targeting the same `--out` and pre-existing symbolic links or junctions in the output path or its parent ancestry are handled; an active local process that swaps paths during the run is out of scope.
+- `--out` must not already exist, must not contain parent-directory (`..`) path components, must not be inside `benchmarks/` (matched case-insensitively, so unrated output stays separate from published benchmark trees), and must not overlap the source run directory. Its parent must already exist as a plain directory with no symbolic link or junction anywhere in its ancestry (unreadable ancestor metadata is refused rather than assumed safe); missing parent directories are not created.
+- `spellbench deal-swap` creates `--out` with a single `os.mkdir` call and writes only inside that directory. If `--out` already exists (including from a concurrent invocation), the losing invocation refuses without touching anything and never writes into the winner's directory.
+- Deal-swap's own outputs at the top level of `--out` are created exclusively (`"x"`/`"xb"`) and never replaced: streaming writers (`replays.jsonl` and optional `diagnostics.jsonl`) keep their handles open for the run and never reopen an output by name, and summary files (`summary.json`, `SUMMARY.md`) are written directly under their final names with exclusive creation (no temporary file and no `os.replace`). Files under `plan/` are written by the shared bench planner's normal file handling (including appends and temp-file replacement) inside the directory this invocation created and owns, which matters only under the out-of-scope case of another local process writing there.
+- Nothing is ever deleted, on success, failure, or interrupt. Published files are never modified, and no ratings are computed or written. Once this invocation owns `--out`, failure or interrupt makes a best-effort attempt to write `INCOMPLETE.json` (exclusive creation) recording the reason and leaves all files in place for the operator. An interrupt after `os.mkdir` succeeds but before ownership enters the guarded block can leave an empty `--out` without `INCOMPLETE.json`, and if creating `INCOMPLETE.json` itself fails, the failure is reported as a warning; a losing invocation never writes a marker into the winner's directory.
+- Threat model: concurrent invocations targeting the same `--out` and pre-existing symbolic links or junctions in the output path or its parent ancestry are handled; an active local process that swaps paths or writes into the output tree during the run is out of scope.
 
 `--out` receives:
 
-- `plan/`: launch-guard planning and qualification artifacts created inside `--out` and retained after the run.
+- `plan/`: launch-guard planning and qualification artifacts written by the shared bench planner inside `--out` and retained after the run.
 - `replays.jsonl`: one canonical JSON row per selected game, marked as an unrated diagnostic (`schema: "spellbench-deal-swap-row/v1"`, `rated: false`), carrying the original ledger row, the replay ledger row, and their comparison.
 - `summary.json`: plain counts overall, per comparison, and per deck (`schema: "spellbench-deal-swap-summary/v1"`, `rated: false`).
 - `SUMMARY.md`: a short Markdown table of those counts (totals and per deck).
 - `diagnostics.jsonl`: written only if a replayed game emits diagnostics.
-- `INCOMPLETE.json`: written only when a run fails or is interrupted after `--out` is created (`schema: "spellbench-deal-swap-incomplete/v1"`, `rated: false`, `status: "incomplete"`, `reason`).
+- `INCOMPLETE.json`: best-effort marker written on failure or interrupt once this invocation owns `--out` (`schema: "spellbench-deal-swap-incomplete/v1"`, `rated: false`, `status: "incomplete"`, `reason`).
 
 For each comparison (named by its two bots), the summary reports plain counts across all selected original games:
 
