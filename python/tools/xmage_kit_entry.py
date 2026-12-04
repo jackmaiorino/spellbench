@@ -34,7 +34,7 @@ def classpath(paths: list[Path]) -> str:
     return os.pathsep.join(map(str, paths))
 
 
-def verify_kit_classes(build: Path, digest: str, engine_digest: str) -> Path:
+def verify_kit_classes(build: Path, digest: str, engine_digest: str, *, include_model: bool) -> Path:
     from xmage_neural_runtime import checked_tree, relative_files
 
     raw = (build / "BUILD.json").read_bytes()
@@ -49,10 +49,13 @@ def verify_kit_classes(build: Path, digest: str, engine_digest: str) -> Path:
     if not required.issubset(set(classes) | resources):
         raise ValueError("combined build lacks the kit front, runner or register")
 
-    # verify_overlay checks the exact kit tree, including all its resources. The model
-    # verifier's tree check covers the remaining declared classes without build-host paths.
-    checked_tree(build, {name: pin for name, pin in classes.items() if not name.startswith("kit/")})
-    for folder in (build / "core", build / "model"):
+    # verify_overlay checks the exact kit tree, including its resources. The staged
+    # model classes are verified on the source build and never copied or loaded.
+    folders = ("core", "model") if include_model else ("core",)
+    prefixes = tuple(folder + "/" for folder in folders)
+    checked_tree(build, {name: pin for name, pin in classes.items() if name.startswith(prefixes)})
+    for name in folders:
+        folder = build / name
         for path in (folder, *folder.rglob("*")):
             if is_link(path) or (path.is_file() and path.relative_to(build).as_posix() not in classes):
                 raise ValueError(f"combined build has a linked or undeclared runtime file: {path}")
@@ -76,7 +79,8 @@ def run_java(java: Path, digest: str, arguments: list[str], *, runner: bool = Fa
 
 def contain_windows_runner() -> None:
     # Front kills the process it spawned directly. Windows has no exec to replace the
-    # verifier with Java, so put both in a job that kills the JVM if Front kills us.
+    # verifier with Java. Front confirms the wrapper exited, and the OS ends the JVM
+    # through the job object as the wrapper's handle closes. JVM exit can lag briefly.
     import host_slots_v1 as win
 
     job = win._CreateJobObjectW(None, None)
@@ -93,6 +97,15 @@ def contain_windows_runner() -> None:
     # Keep the non-inheritable handle open until this process exits.
 
 
+def record_runner_refusal(directory: Path, message: str) -> None:
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory,
+                                     prefix="runner-refusal-", suffix=".json", delete=False) as stream:
+        json.dump({"event": "runner_start_refused", "error": message}, stream)
+        stream.write("\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
 def parse_args(argv: list[str], *, runner: bool) -> tuple[argparse.Namespace, list[str]]:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--java", type=Path, required=True)
@@ -102,6 +115,9 @@ def parse_args(argv: list[str], *, runner: bool) -> tuple[argparse.Namespace, li
     parser.add_argument("--engine-build", type=Path, required=True)
     parser.add_argument("--engine-sha256", type=sha256_pin, required=True)
     parser.add_argument("--xmx", default="1536m")
+    log_default = os.environ.get("KIT_LOG_DIR") if not runner else None
+    parser.add_argument("--runner-evidence-dir", type=Path, default=log_default, required=not log_default,
+                        help="durable evidence directory (front defaults to KIT_LOG_DIR)")
     if runner:
         return parser.parse_args(argv), []
     parser.add_argument("--db", type=Path, required=True)
@@ -109,9 +125,10 @@ def parse_args(argv: list[str], *, runner: bool) -> tuple[argparse.Namespace, li
     parser.add_argument("--work", type=Path, required=True)
     args, front = parser.parse_known_args(argv)
     if (len(front) % 2 or "--" in front
-            or any(not key.startswith("--") or key in {"--work-root", "--cleanup-work"}
+            or any(not key.startswith("--") or key in {"--work-root", "--cleanup-work", "--log",
+                                                       "--log-dir", "--runner-log"}
                    for key in front[::2])):
-        parser.error("front options must be --option VALUE pairs and cannot override work ownership")
+        parser.error("front options must be --option VALUE pairs and cannot override work or evidence paths")
     return args, front
 
 
@@ -123,44 +140,55 @@ def main(argv: list[str] | None = None) -> int:
         if args.build_manifest.name != "BUILD.json":
             raise ValueError("--build-manifest must name the combined build's BUILD.json")
         build = args.build_manifest.absolute().parent
-        kit = verify_kit_classes(build, args.build_sha256, args.engine_sha256)
-        core = build / "core"
+        kit = verify_kit_classes(build, args.build_sha256, args.engine_sha256, include_model=not runner)
         engine = args.engine_build.resolve(strict=True)
         jars = verify_build(engine, engine / "BUILD-MANIFEST.json", args.engine_sha256)
         if runner:
             return run_java(args.java, args.java_sha256, [
-                f"-Xmx{args.xmx}", "-XX:+UseSerialGC", "-cp", classpath([core, kit, *jars]), RUNNER,
+                f"-Xmx{args.xmx}", "-XX:+UseSerialGC", "-cp", classpath([build / "core", kit, *jars]), RUNNER,
             ], runner=True)
 
-        # Use absolute paths because RunnerLink starts its command inside the private DB work directory.
-        runner_command = [
-            sys._base_executable if os.name == "nt" else sys.executable,
-            "-E", "-s", str(Path(__file__).resolve()), "runner",
-            "--java", str(args.java.resolve(strict=True)), "--java-sha256", args.java_sha256,
-            "--build-manifest", str(args.build_manifest.absolute()), "--build-sha256", args.build_sha256,
-            "--engine-build", str(engine), "--engine-sha256", args.engine_sha256, "--xmx", args.xmx,
-        ]
         source = args.db.resolve(strict=True)
         database = database_inputs(source, args.db_file)
         args.work.mkdir(parents=True, exist_ok=True)
         work = args.work.resolve()
         directory = Path(tempfile.mkdtemp(prefix="kit-agent-", dir=work))
-        if os.environ.get("KIT_LOG_DIR"):
-            front += ["--log-dir", os.environ["KIT_LOG_DIR"]]
         try:
+            shutil.copy2(build / "BUILD.json", directory / "BUILD.json")
+            shutil.copytree(build / "core", directory / "core", symlinks=True)
+            shutil.copytree(kit, directory / "kit", symlinks=True)
+            verify_kit_classes(directory, args.build_sha256, args.engine_sha256, include_model=False)
             shutil.copytree(source, directory / "db")
             verify_database(directory / "db", database)
+            evidence = args.runner_evidence_dir.resolve() / directory.name
+            evidence.mkdir(parents=True)
+            # RunnerLink starts this command inside the private DB work directory.
+            runner_command = [
+                sys._base_executable if os.name == "nt" else sys.executable,
+                "-E", "-s", str(Path(__file__).resolve()), "runner",
+                "--java", str(args.java.resolve(strict=True)), "--java-sha256", args.java_sha256,
+                "--build-manifest", str(directory / "BUILD.json"), "--build-sha256", args.build_sha256,
+                "--engine-build", str(engine), "--engine-sha256", args.engine_sha256, "--xmx", args.xmx,
+                "--runner-evidence-dir", str(evidence),
+            ]
             return run_java(args.java, args.java_sha256, [
-                "-Xmx128m", "-cp", classpath([core]), FRONT, *front,
+                "-Xmx128m", "-cp", classpath([directory / "core"]), FRONT, *front,
                 "--work", str(directory), "--work-root", str(work), "--cleanup-work", "1",
+                "--log", str(evidence / "front.jsonl"), "--runner-log", str(evidence / "runner-stderr.log"),
                 "--", *runner_command,
             ])
-        except (OSError, ValueError):
+        except (OSError, ValueError, TypeError, KeyError):
             # Normal cleanup belongs to Front after it confirms runner exit.
             shutil.rmtree(directory)
             raise
     except (OSError, ValueError, TypeError, KeyError) as error:
-        print(f"XMage kit launch refused: {error}", file=sys.stderr)
+        message = f"XMage kit launch refused: {error}"
+        print(message, file=sys.stderr)
+        if runner:
+            try:
+                record_runner_refusal(args.runner_evidence_dir, message)
+            except OSError as log_error:
+                print(f"XMage kit could not write runner refusal marker: {log_error}", file=sys.stderr)
         return 2
 
 

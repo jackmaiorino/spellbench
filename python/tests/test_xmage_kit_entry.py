@@ -1,9 +1,11 @@
 """The combined-build kit entry point checks its bytes before launching Java."""
 
+import json
 import os
 import shutil
 import subprocess
 import sys
+from contextlib import redirect_stderr
 from pathlib import Path
 
 import pytest
@@ -48,7 +50,8 @@ def pinned(tmp_path, monkeypatch):
               "--engine-build", str(engine), "--engine-sha256", REVIEWED_MODEL_ENGINE,
               "--java", str(java), "--java-sha256", sha(java)]
     front = [*common, "--db", str(db.parent), "--db-file", str(db), sha(db),
-             "--work", str(tmp_path / "work"), "--entry", "mad7-s4"]
+             "--work", str(tmp_path / "work"), "--runner-evidence-dir", str(tmp_path / "evidence"),
+             "--entry", "mad7-s4"]
     return combined, engine, java, front
 
 
@@ -119,16 +122,84 @@ def test_runner_rechecks_java_after_front_start(pinned, java_calls, capsys):
     assert len(java_calls) == 1
 
 
+@pytest.mark.parametrize(("filename", "diagnostic"), [
+    ("engine.jar", "XMage jar changed"),
+    ("extra.jar", "XMage classpath has undeclared jars"),
+])
+@pytest.mark.parametrize("after_front", [False, True])
+def test_refuses_altered_or_undeclared_engine_jars(pinned, java_calls, capsys, filename, diagnostic, after_front):
+    _, engine, _, front = pinned
+    if after_front:
+        assert entry.main(front) == 0
+        command = java_calls[0][0]
+        launch = command[command.index("runner"):]
+    else:
+        launch = front
+    (engine / "lib" / filename).write_bytes(b"unverified jar")
+    assert entry.main(launch) == 2
+    assert diagnostic in capsys.readouterr().err
+    assert len(java_calls) == int(after_front)
+
+
+@pytest.mark.parametrize("relative", [
+    "core/spellbench/kit/core/Front.class",
+    "kit/spellbench/kit/xmage/Runner.class",
+])
+def test_runner_refuses_mutated_private_classes_and_leaves_durable_evidence(pinned, java_calls, relative):
+    _, _, _, front = pinned
+    assert entry.main(front) == 0
+    command = java_calls[0][0]
+    work = Path(command[command.index("--work") + 1])
+    runner_args = command[command.index("runner"):]
+    stderr_log = Path(command[command.index("--runner-log") + 1])
+    evidence = Path(runner_args[runner_args.index("--runner-evidence-dir") + 1])
+    assert stderr_log.parent == evidence
+    assert Path(command[command.index("--log") + 1]).parent == evidence
+    (work / relative).write_bytes(b"mutated private class")
+    for _ in range(2):
+        with stderr_log.open("a", encoding="utf-8") as log, redirect_stderr(log):
+            assert entry.main(runner_args) == 2
+    assert len(java_calls) == 1
+    shutil.rmtree(work)  # Front cleans this directory when the game ends.
+    markers = [json.loads(path.read_bytes()) for path in evidence.glob("runner-refusal-*.json")]
+    assert len(markers) == 2
+    for marker in markers:
+        assert marker["event"] == "runner_start_refused"
+        assert "file" in marker["error"] and ("changed" in marker["error"] or "differs" in marker["error"])
+    assert stderr_log.read_text().count("XMage kit launch refused") == 2
+
+
+def test_refuses_bad_copy_before_front_starts(pinned, java_calls, capsys, monkeypatch):
+    _, _, _, front = pinned
+    copytree = shutil.copytree
+
+    def damaged_copy(source, target, *args, **kwargs):
+        result = copytree(source, target, *args, **kwargs)
+        if isinstance(target, Path) and target.name == "core":
+            (target / "spellbench/kit/core/Front.class").write_bytes(b"changed during copy")
+        return result
+
+    monkeypatch.setattr(entry.shutil, "copytree", damaged_copy)
+    assert entry.main(front) == 2
+    assert "runtime file differs from its build pin" in capsys.readouterr().err
+    assert not java_calls
+    assert not any(Path(front[front.index("--work") + 1]).iterdir())
+
+
 def test_front_and_runner_classpaths(pinned, java_calls, monkeypatch):
     combined, engine, java, front = pinned
     monkeypatch.setenv("CLASSPATH", "unverified")
     monkeypatch.setenv("JDK_JAVA_OPTIONS", "-Xbootclasspath/a:unverified")
     assert entry.main(front) == 0
     front_command, front_env = java_calls[0]
-    assert front_command[:5] == [str(java), "-Xmx128m", "-cp", str(combined / "core"), entry.FRONT]
+    work = Path(front_command[front_command.index("--work") + 1])
+    assert front_command[:5] == [str(java), "-Xmx128m", "-cp", str(work / "core"), entry.FRONT]
     assert front_command[5:7] == ["--entry", "mad7-s4"]
-    assert (Path(front_command[front_command.index("--work") + 1]) / "db/cards.h2.mv.db").is_file()
+    assert (work / "db/cards.h2.mv.db").is_file()
+    assert not (work / "model").exists()
+    (combined / "kit/spellbench/kit/xmage/Runner.class").write_bytes(b"changed shared class after copy")
     runner_args = front_command[front_command.index("runner"):]
+    assert Path(runner_args[runner_args.index("--build-manifest") + 1]) == work / "BUILD.json"
     if os.name == "nt":
         assert entry.main(runner_args) == 0
     else:
@@ -138,7 +209,7 @@ def test_front_and_runner_classpaths(pinned, java_calls, monkeypatch):
     assert runner[0] == str(java)
     assert runner[-1] == entry.RUNNER
     assert runner[runner.index("-cp") + 1].split(os.pathsep) == [
-        str(combined / "core"), str(combined / "kit"), str(engine / "lib/engine.jar"),
+        str(work / "core"), str(work / "kit"), str(engine / "lib/engine.jar"),
     ]
     for env in (front_env, runner_env):
         assert not (env.keys() & entry.JAVA_ENV)
