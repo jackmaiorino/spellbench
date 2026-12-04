@@ -40,6 +40,25 @@ kit/scripts/agent.sh --kit KIT --engine-build ENGINE --db DB [--work DIR] --entr
 The front answers `hello` at once; at `game_start` it starts the runner (a child JVM with its own copy of the card
 database, about 12 to 14 s to boot on the compute host) inside `game_start_ms`.
 
+### Launch from a pinned combined build
+
+Use this repository-root command for both the FDN panel screen and rated kit entries:
+
+```bash
+python python/tools/xmage_kit_entry.py --build-manifest COMBINED/BUILD.json --build-sha256 BUILD_SHA256 \
+  --engine-build ENGINE --engine-sha256 ENGINE_MANIFEST_SHA256 --java JAVA --java-sha256 JAVA_SHA256 \
+  --db DB --db-file DB/cards.h2.mv.db DB_SHA256 --work WORK --entry mad7-s4
+```
+
+Supply the recorded pins for the combined build, the engine's `BUILD-MANIFEST.json`, the run host's Java
+executable and every database file (repeat `--db-file PATH SHA256` as needed). The launcher checks all
+declared classes and resources, including the staged model classes. The front uses `core/` and each runner
+uses `core/`, then `kit/`, then the pinned engine jars. The front and every runner start check Java against
+its pin. Keep the verified trees available for the duration of the game so runner restarts can check them again.
+The kit front options, `--xmx` and `KIT_LOG_DIR` are supported.
+
+### Entries
+
 Entries (frozen in `Entries.java`, A1 result review change 6). The identity is the name plus a digest of the whole
 configuration (`bot.version` = `0.3.0+DIGEST`); any override of a frozen value adds `-custom` to the name and changes
 the digest.
