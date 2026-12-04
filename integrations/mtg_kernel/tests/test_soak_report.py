@@ -179,9 +179,22 @@ def test_expected_game_count_and_main_exit(tmp_path):
 
 def test_a_missing_receipt_fails_reconciliation(tmp_path):
     root = copy_fixture("k1", tmp_path)
-    next((root / "k1" / "receipts").glob("*.bridge.json")).unlink()
+    game = min(_ledger_ids("k1"))
+    (root / "k1" / "receipts" / f"{game}.bridge.json").unlink()
     result = run("k1", root=root)
     assert result["receipts_reconcile"] is False and not result["checks_pass"]
+
+
+def test_missing_qualification_receipts_do_not_fail_reconciliation(tmp_path):
+    root = copy_fixture("k1", tmp_path)
+    receipts = root / "k1" / "receipts"
+    ledger_receipts = {receipts / f"{game}.bridge.json" for game in _ledger_ids("k1")}
+    qualification_receipts = set(receipts.glob("*.bridge.json")) - ledger_receipts
+    assert len(qualification_receipts) == 2
+    for receipt in qualification_receipts:
+        receipt.unlink()
+    result = run("k1", root=root)
+    assert result["receipts_reconcile"] is True and result["checks_pass"]
 
 
 def test_clock_forfeits_are_counted(tmp_path):
