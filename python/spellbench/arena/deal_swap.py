@@ -21,9 +21,12 @@ in the replay, just as ``schedule.game_setup`` derives it.
 All output lands strictly inside a newly created ``--out`` directory (refused
 when ``--out`` already exists, when its parent is missing or traverses a
 symbolic link or junction, or when inside ``benchmarks/`` or overlapping the
-source run). Every file is created exclusively (``"x"``/``"xb"``), nothing is
-ever deleted, and incomplete runs write ``INCOMPLETE.json`` in place. Published
-run files are never modified, and no ratings are computed.
+source run). Deal-swap's own top-level outputs are created exclusively
+(``"x"``/``"xb"``) and never replaced; files under ``plan/`` come from the shared
+bench planner inside the directory this invocation created. Nothing is ever
+deleted. Once the invocation owns ``--out``, an incomplete run writes
+``INCOMPLETE.json`` in place on a best-effort basis (see docs/deal-swap.md).
+Published run files are never modified, and no ratings are computed.
 """
 
 from __future__ import annotations
