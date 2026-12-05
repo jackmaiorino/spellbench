@@ -36,6 +36,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from time import monotonic_ns
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -101,14 +102,15 @@ def write_json_atomic(path: Path, value: Any) -> bytes:
     return data
 
 
-def append_ledger_row(path: Path, row: Any) -> None:
-    """Append one canonical JSON line to the match ledger and flush."""
+def append_ledger_row(path: Path, row: Any) -> int:
+    """Append one canonical ledger row and return the monotonic time immediately after fsync."""
     line = canonical_bytes(row) + b"\n"
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "ab") as handle:
         handle.write(line)
         handle.flush()
         os.fsync(handle.fileno())
+        return monotonic_ns()
 
 
 def append_diagnostics(path: Path, game_id: str, diagnostics: Iterable[str]) -> None:
