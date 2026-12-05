@@ -27,9 +27,10 @@ A different build identity needs a reviewed definition and a new public commitme
 
 ## Throughput and storage
 
-- **Workers:** `workers` is 5. On the 32 GiB run host, the screen's four-worker waves of GNN games peaked at 61 to 71% of RAM, so a sixth worker risks memory exhaustion. The throughput guard picks the count up to 5 by completed wall time.
-- **Qualification sample:** none is declared. The launcher's probe takes one game of each matchup in turn across the deck pairs, so the GNN matchups are timed in proportion. The sample changes no rated game.
-- **Storage:** the screen's 320 games and its qualification waves wrote 18 MB in total. The pinned runtime of `fdn-draftzero-v1` was 0.42 GB. The job budget projects 1 GiB, with an 8 GiB cap.
+- **Workers:** `workers` is 4, the largest count measured. On the 32 GiB run host, the screen's four-worker waves peaked at 61 to 71% of RAM (70.9% for the GNN against `xmage-mad7-fair-s5`). The throughput guard picks the count up to 4 by completed wall time.
+- **Qualification sample:** scheduled games 0, 131, 260, 390, 521 and 650, one game of each matchup on six different decks. Both the GNN and `xmage-mad7-fair-s5` appear in each seat. Serial and parallel trials use the same games and secret, and the sample changes no rated game.
+- **Job root:** `SPELLBENCH_JOB_ROOT` must be an absolute path set in the process environment. The benchmark checkout, the pin root and `KIT_LOG_DIR` go inside it. `XMAGE_ENGINE_WORK` and `XMAGE_AGENT_WORK` go outside it, because XMage makes transient private copies of the card database there (about 259 MB each), and the guard would count them as game growth.
+- **Storage:** the screen's 320 games and its qualification waves wrote 18 MB in total. On the run host, the job root holds about 1.8 GiB of runtime, source and pins before the first game. The job budget projects 3 GiB, with an 8 GiB cap.
 
 ## Reference screen (2026-12-05)
 
@@ -37,7 +38,7 @@ The frozen screen ran on the run host through the reviewed kit launcher. It was 
 
 **Qualification waves** (four workers each): GNN 4/4 natural; kit-mcts 4/4; Stage-2 slot 4/4.
 
-**Stage 1** (even decks): each candidate played `heuristic` for 32 games; the GNN played it for 16. Every batch had 0 validator violations and no setup or host conflicts.
+**Stage 1:** each candidate played `heuristic` on all 16 decks, one seat-swapped pair per deck (32 games). The GNN played it on the 8 even-indexed decks (16 games). Every batch had 0 validator violations and no setup or host conflicts.
 
 | Bot | Natural | Wall ms | Games per host-hour | Combat disagreement vs heuristic (attack, block) |
 |---|---|---|---|---|
@@ -57,7 +58,7 @@ The frozen screen ran on the run host through the reviewed kit launcher. It was 
 - `kit-mad-k` and the seven MAD skill levels (4 to 10) all clear the bar, but they gave the same answer on all 256 combat probes (largest pairwise disagreement 0/256), so no pair is eligible.
 - The rule's tie-break (smallest Stage-1 wall time) therefore picks a sole finalist: `xmage-mad7-fair-s5`.
 
-**Stage 2** (odd decks, k = 1) was frozen before any Stage-2 game. The GNN played `xmage-mad7-fair-s5` over 8 seat-swapped pairs:
+**Stage 2** (the 8 odd-indexed decks, k = 1) was frozen before any Stage-2 game. The GNN played `xmage-mad7-fair-s5` over 8 seat-swapped pairs:
 - 16/16 natural, 0 violations, no seat failures;
 - wall time 2,018,391 ms;
 - `hold_launch` false.
