@@ -91,7 +91,8 @@
         "author": "Spellbench",
         "description": "Picks uniformly at random among the offered actions. The anchor: its Elo is fixed at 1000.",
         "url": null
-      }
+      },
+      "evaluation_identity": "ec1505abf9ad9c510acc220db921cc4599805b42aacb4e262623e40bcdffd524"
     },
     {
       "name": "heuristic",
@@ -106,7 +107,8 @@
         "author": "Spellbench",
         "description": "Fixed priorities: play a land, cast a spell, activate an ability; attacks with everything and never blocks.",
         "url": null
-      }
+      },
+      "evaluation_identity": "2033ddb46321469ba44604be92c0230513d89ebac3dc31280e824e44135cc2c0"
     },
     {
       "name": "draftzero-fdn-gnn-100-fair",
@@ -605,7 +607,8 @@
         "author": "DraftZero / Spellbench",
         "description": "DraftZero's FDN graph network (MageZero NetGraph, trained on 17lands top-player games) with its released PIMC tree search at 100 simulations a decision. Fair variant: one permitted sampled world, opponent hand hidden, confined CPU float32 inference.",
         "url": "https://huggingface.co/danbrooks/draftzero-fdn-gnn"
-      }
+      },
+      "evaluation_identity": "54e655869d739079d600ac29df07a0d7b3579bc28232ca1bff43bd1a4ad028b5"
     },
     {
       "name": "xmage-mad7-fair-s5",
@@ -649,11 +652,19 @@
         "author": "XMage / Spellbench",
         "description": "XMage CP7 at UI skill 5 (effective depth 5) on one sampled hidden world, with the kit's synchronous 5000-node, 2000-option and 20000-operation budgets, permitted reconstruction, explicit horizons, dialog heuristics and fallback. This is a changed fair variant of the native policy.",
         "url": null
-      }
+      },
+      "evaluation_identity": "f7e33dae81cc14489b57de6c0c5068d2c3b7f4a1a55494630ec8d596e7c8b926"
     }
   ],
   "job_storage_budget": {
     "projected_bytes": 1073741824,
     "cap_bytes": 8589934592
-  }
+  },
+  "evaluation_engine_identity": "c9da39b83facabef8a152de7014bb702c5f167028f6776534d7a83a6e36c451a",
+  "evaluation_targets": [
+    "draftzero-fdn-gnn-100-fair",
+    "heuristic",
+    "uniform",
+    "xmage-mad7-fair-s5"
+  ]
 }
