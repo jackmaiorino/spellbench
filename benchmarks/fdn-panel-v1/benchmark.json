@@ -661,12 +661,6 @@
     "cap_bytes": 8589934592
   },
   "evaluation_engine_identity": "c9da39b83facabef8a152de7014bb702c5f167028f6776534d7a83a6e36c451a",
-  "evaluation_targets": [
-    "draftzero-fdn-gnn-100-fair",
-    "heuristic",
-    "uniform",
-    "xmage-mad7-fair-s5"
-  ],
   "qualification_sample": [
     0,
     131,
@@ -674,5 +668,11 @@
     390,
     521,
     650
+  ],
+  "evaluation_targets": [
+    "draftzero-fdn-gnn-100-fair",
+    "heuristic",
+    "uniform",
+    "xmage-mad7-fair-s5"
   ]
 }
