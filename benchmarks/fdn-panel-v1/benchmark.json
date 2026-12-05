@@ -658,17 +658,9 @@
   ],
   "job_storage_budget": {
     "projected_bytes": 3221225472,
-    "cap_bytes": 8589934592
+    "cap_bytes": 25769803776
   },
   "evaluation_engine_identity": "c9da39b83facabef8a152de7014bb702c5f167028f6776534d7a83a6e36c451a",
-  "qualification_sample": [
-    0,
-    131,
-    260,
-    390,
-    521,
-    650
-  ],
   "evaluation_targets": [
     "draftzero-fdn-gnn-100-fair",
     "heuristic",

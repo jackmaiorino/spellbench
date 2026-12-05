@@ -28,9 +28,9 @@ A different build identity needs a reviewed definition and a new public commitme
 ## Throughput and storage
 
 - **Workers:** `workers` is 4, the largest count measured. On the 32 GiB run host, the screen's four-worker waves peaked at 61 to 71% of RAM (70.9% for the GNN against `xmage-mad7-fair-s5`). The throughput guard picks the count up to 4 by completed wall time.
-- **Qualification sample:** scheduled games 0, 131, 260, 390, 521 and 650, one game of each matchup on six different decks. Both the GNN and `xmage-mad7-fair-s5` appear in each seat. Serial and parallel trials use the same games and secret, and the sample changes no rated game.
+- **Qualification sample:** none is declared. The launcher's probe takes one game of each matchup in turn across the deck pairs, so the GNN games are timed in proportion. Fixed indices would fit only one schedule: later entrants' runs have 384 games, and `bench prepare` keeps a declared sample when it rewrites the schedule. Serial and parallel trials use the same games and secret, and the probe changes no rated game.
 - **Job root:** `SPELLBENCH_JOB_ROOT` must be an absolute path set in the process environment. The benchmark checkout, the pin root and `KIT_LOG_DIR` go inside it. `XMAGE_ENGINE_WORK` and `XMAGE_AGENT_WORK` go outside it, because XMage makes transient private copies of the card database there (about 259 MB each), and the guard would count them as game growth.
-- **Storage:** the screen's 320 games and its qualification waves wrote 18 MB in total. On the run host, the job root holds about 1.8 GiB of runtime, source and pins before the first game. The job budget projects 3 GiB, with an 8 GiB cap.
+- **Storage:** the screen's 320 games and its qualification waves wrote 18 MB in total. On the run host, the job root holds about 1.8 GiB of runtime, source and pins before the first game. The job budget projects 3 GiB, with a 24 GiB cap. The guard forecasts the remaining output from the largest growth it sees between two game completions, so the cap leaves room for a burst of concurrent logs.
 
 ## Reference screen (2026-12-05)
 
