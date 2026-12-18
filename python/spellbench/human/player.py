@@ -202,7 +202,7 @@ def handler(player: Controller, origin: str):
             elif self.path == "/status":
                 self._send(200, json.dumps(player.status()).encode())
             elif self.path == "/history":
-                body = player.history.overview()
+                body = player.history.overview(player.status()["finished_id"])
                 self._send(200, json.dumps(body).encode())
             else:
                 self._send(404, b"{}")

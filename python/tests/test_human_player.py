@@ -269,6 +269,33 @@ def test_play_again_is_bound_to_the_saved_game_and_rechecks_the_deck(tmp_path):
         assert request("/rematch", auth, rematch)[0] == 400 and room.round == 2
 
 
+def test_receipt_survives_clock_changes_without_sharing_local_relay_ids(tmp_path):
+    root = runtime(tmp_path)
+    data = history.History(tmp_path)
+    old = save(data, root, mode="practice")
+    path = data.games / f"{old}.json"
+    row = json.loads(path.read_bytes())
+    row["started_at"] = "2099-12-01T12:00:00+00:00"
+    path.write_text(json.dumps(row))
+    relay_id = "acab" * 6
+    new = data.start(**basilisk.Options().profile(root), human_deck="Spy", opponent_deck="Burn",
+                     human_seat="p1", local_game_id=relay_id)
+    assert data.overview(relay_id)["receipt"] is None
+    data.finish(new, classification="forfeit", reason="conceded", winner="p0")
+    controller = player.Controller(tmp_path, history.History(tmp_path), None)
+    controller.last_result = relay_id
+    with local_player(controller) as request:
+        auth = {"X-Basilisk": re.search(rb'<script nonce="([a-f0-9]+)"', request("/")[2]).group(1).decode()}
+        local = json.loads(request("/history", auth)[2])
+        assert local["recent"][0]["id"] == old
+        assert local["receipt"]["id"] == new and local["receipt"]["reason"] == "conceded"
+        assert local["receipt"]["local_game_id"] == relay_id
+        with zipfile.ZipFile(io.BytesIO(request("/export", auth, {})[2])) as saved:
+            assert all(relay_id.encode() not in saved.read(n) for n in saved.namelist())
+        controller.close()
+        assert json.loads(request("/history", auth)[2])["receipt"] is None
+
+
 def test_last_game_keeps_its_receipt_after_the_table_exits(tmp_path):
     room = LocalRoom("Basilisk 4", human_deck="Burn", max_games=1)
     room.finished_id = "last"

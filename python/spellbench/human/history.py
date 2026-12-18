@@ -163,7 +163,7 @@ class History:
 
     def start(self, *, mode: str, model: str, model_sha256: str, play_policy: str, search_mode: str,
               human_deck: str, opponent_deck: str, human_seat: str,
-              starting_seat: str = "p0",
+              starting_seat: str = "p0", local_game_id: str | None = None,
               settings: Mapping[str, Any] | None = None) -> str:
         for value, options in (
             (mode, MODES), (model, MODELS), (play_policy, ("sampled", "argmax")),
@@ -186,6 +186,10 @@ class History:
             "status": "in_progress", "classification": None, "reason": None, "winner": None, "result": None,
             "analysis": None,
         }
+        if local_game_id:
+            # Private link between the local relay and the launcher receipt.
+            # Exports use only the independent attempt ID in _PUBLIC_FIELDS.
+            row["local_game_id"] = local_game_id
         _write_json(self._path(attempt), row)
         self._active[attempt] = row
         return attempt
@@ -328,11 +332,14 @@ class History:
         rows = sorted(rows, key=lambda row: row["started_at"], reverse=True)
         return [{key: row[key] for key in (*_PUBLIC_FIELDS, "started_at")} for row in rows[:max(0, limit)]]
 
-    def overview(self) -> dict[str, Any]:
+    def overview(self, finished_id: str | None = None) -> dict[str, Any]:
         """The totals, export scope and recent games must describe the same snapshot."""
         rows = list(self._rows())
         conceded = sum(row["mode"] == "evaluation" and row["reason"] == "conceded" for row in rows)
-        return {"summary": self._summary(rows), "recent": self._recent(rows, 100), "eval_concessions": conceded}
+        receipt = next((row for row in rows if finished_id and row.get("local_game_id") == finished_id
+                        and row["status"] != "in_progress"), None)
+        return {"summary": self._summary(rows), "recent": self._recent(rows, 100), "eval_concessions": conceded,
+                "receipt": {k: receipt[k] for k in (*_PUBLIC_FIELDS, "local_game_id")} if receipt else None}
 
     def export(self, destination: Path) -> Path:
         """Share decisions for completed and conceded Eval games, plus other closed attempts' metadata."""

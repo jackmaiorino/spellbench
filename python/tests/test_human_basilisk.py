@@ -10,6 +10,7 @@ import sys
 import tarfile
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 
@@ -258,13 +259,16 @@ def test_auto_deal_waits_for_real_deck_and_reload_restores_the_same_decision(mon
             bridge.start()
             assert room.ready.wait(5)
             assert room.seats[room.bot]["selected_deck_name"] == pool_deck()[0]
+            # Model a just-seated bot, with the old retry throttle still active.
+            bridge._bot_join_at = float("inf")
             with connect(url, origin=origin, proxy=None) as browser:
                 send(browser, "Authenticate", username="Guest", password=room.player_key)
                 assert receive(browser, "AuthResult")["success"]
                 assert receive(browser, "RoomCreated")["room_id"] == room.room["room_id"]
                 game = receive(browser, "GameStarted")
                 assert [decks.catalog_id(d["deck_name"]) for d in game["player_decks"]] == ["Faeries", "Spy"]
-                assert bridge.starts.get(timeout=5)["human_pick"] == "Faeries"
+                started = bridge.starts.get(timeout=5)
+                assert started["human_pick"] == "Faeries" and started["game_id"] == game["game_id"]
                 view = {"kind": "state", "forPlayer": "player-0", "state": {"gameView": {"turn": 2}}}
                 prompt = {"kind": "prompt", "prompt": {"promptId": 41, "input": {"type": "chooseCards"}}}
                 for state in (view, prompt):
@@ -292,6 +296,9 @@ def test_auto_deal_waits_for_real_deck_and_reload_restores_the_same_decision(mon
                         send(duplicate, "Authenticate", username="Other", password=room.player_key)
                         assert not receive(duplicate, "AuthResult")["success"]
             assert bridge.starts.empty()
+            room.ready.clear()
+            bridge.host.send({"type": "EndGame", "game_id": game["game_id"]})
+            assert room.ready.wait(5), "previous join cooldown left the bot unseated after a quick game"
         finally:
             bridge.close()
 
@@ -315,3 +322,45 @@ def test_hand_list_only_shortens_simple_actions_for_a_visible_card_in_your_hand(
     sent = room.replay["prompt"]["prompt"]["input"]["actions"]
     assert [a["label"] for a in sent] == ["Play", "Cast", "Cast Lightning Bolt for an alternate cost",
                                          "Cast Unknown", "Play Mountain"]
+
+
+def test_immediate_rematch_uses_the_next_random_deck_during_publication(tmp_path, monkeypatch):
+    from spellbench.human.manabrew import host
+
+    # The player sees the result before the arena has finished publishing the
+    # old run. Ask for the next deck in that exact interval.
+    hub = Hub(opponent="bot")
+    engine_decks = []
+    lobby_decks = []
+    bridge = SimpleNamespace(start=lambda: None, announce=lambda line: None, close=lambda: None,
+                             next_start=lambda: {"human_pick": "Burn", "picked_name": "Burn"})
+
+    def open_bridge(hub, *, bot_deck_for, **kwargs):
+        bridge.pick = bot_deck_for
+        lobby_decks.append(bridge.pick("Burn"))
+        return bridge
+
+    def run(doc, *, on_game, **kwargs):
+        i = len(engine_decks)
+        engine_decks.append(doc["decks"][1 - i]["catalog_id"])
+        game_id = f"g-{i}"
+        hub.game_start({"game_id": game_id, "seat": f"p{i}", "own_deck": {"name": "Burn"},
+                        "opponent_deck": {"name": engine_decks[-1]}})
+        try:
+            on_game(SimpleNamespace(to_json=lambda: {"game_id": game_id, "classification": "natural",
+                                                     "reason": "game_over", "outcome": "win", "winner": "p0"}))
+        finally:
+            if not i:
+                lobby_decks.append(bridge.pick("Burn"))
+
+    monkeypatch.setattr(host, "Bridge", open_bridge)
+    monkeypatch.setattr(runner.TournamentConfig, "from_json", staticmethod(lambda doc: doc))
+    monkeypatch.setattr(runner, "run_tournament", run)
+    args = SimpleNamespace(decks="Burn", opponent_deck="random", games=2, relay_url="", relay_key="",
+                           room_name="Game", allow_remote_relay=False, pace=0, opponent="bot",
+                           full_priority=False, auto_graveyard_order=False)
+    (tmp_path / "runs").mkdir()
+    server = SimpleNamespace(shutdown=lambda: None)
+    assert session.play_picked_games(args, {}, hub, server, threading.Event(), out=tmp_path,
+                                     name="immediate", shown="bot") == 0
+    assert len(set(engine_decks)) == 2 and lobby_decks == engine_decks

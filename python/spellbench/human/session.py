@@ -455,8 +455,12 @@ def play_picked_games(args: Any, base: dict[str, Any], hub: Hub, server: Any, st
             ledger: list[dict[str, Any]] = []
 
             def after_game(row: Any, closer: Any = closer, ledger: list[dict[str, Any]] = ledger) -> None:
+                nonlocal played
                 record = row.to_json()
                 ledger.append(record)
+                # A rematch may request its random deck as soon as the result
+                # appears, while the previous tournament is still publishing.
+                played += 1
                 closer(row)
                 if history is not None:
                     result = next((r for r in reversed(hub.results) if r.get("game_id") == record["game_id"]), None)
@@ -467,7 +471,7 @@ def play_picked_games(args: Any, base: dict[str, Any], hub: Hub, server: Any, st
 
             before = (hub.game or {}).get("game_id")  # the last game the play server began (None: none yet)
             if history is not None:
-                attempt = history.start(**profile, human_deck=human, opponent_deck=bot,
+                attempt = history.start(**profile, human_deck=human, opponent_deck=bot, local_game_id=start.get("game_id"),
                                         human_seat="p0" if human_first else "p1")
                 if mode == "evaluation":
                     hub.start_evaluation_history(history, attempt)
@@ -491,14 +495,13 @@ def play_picked_games(args: Any, base: dict[str, Any], hub: Hub, server: Any, st
                 if history is not None and not ledger:
                     began = (hub.game or {}).get("game_id") != before
                     history.interrupt(attempt, reason="session_failed" if began else "start_failed")
-            if ledger and (hub.game or {}).get("game_id") != ledger[0]["game_id"]:
+            if not ledger or (hub.game or {}).get("game_id") != ledger[0]["game_id"]:
                 # Failure to launch the engine can produce a ledger row before
                 # the human relay even starts. There is no Hub game to close.
                 message = "The engine stopped before this game could start. The table is closing."
                 print(f"\n  {message}", flush=True)
                 bridge.refuse_start(message)
                 return 2
-            played += 1
             final = next((r for r in reversed(hub.results) if r.get("game_id") == (hub.game or {}).get("game_id")), None)
             ended = person_end(final, ledger[0] if ledger else None)
             if ended:  # the arena's ledger can only say forfeit:agent_error for this; the session says why

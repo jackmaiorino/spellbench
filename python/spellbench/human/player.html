@@ -360,7 +360,7 @@ let historyRequest=0;
 async function refresh() {
   const request=++historyRequest;
   const h=await api("/history"), e=h.summary.evaluation, p=h.summary.practice;
-  if(request!==historyRequest) return h.recent[0];
+  if(request!==historyRequest) return h.receipt;
   const included=e.attempts-e.in_progress, early=included-e.completed-h.eval_concessions;
   for(const k of ["wins","losses","draws"]) byId(k).textContent=e[k];
   byId("totals").textContent=e.completed+" finished Eval · "+p.completed+" finished Practice · "+
@@ -372,7 +372,7 @@ async function refresh() {
     " Active and Practice games stay out.";
   document.querySelectorAll(".scope").forEach(p=>p.textContent=scope);
   document.querySelectorAll(".export").forEach(button=>button.disabled=exporting||!included);
-  return h.recent[0];
+  return h.receipt;
 }
 function toast(text) {
   const box=byId("exported");
@@ -399,9 +399,11 @@ async function exportGames() {
 }
 function showResult(s,r) {
   const practice=s.options.mode==="practice";
-  byId("outcome").textContent=outcomeText(r);
-  byId("receipt").textContent=(practice?"Practice":"Eval")+" game saved";
-  byId("recap").textContent=r.human_deck+" vs "+r.opponent_deck+" · "+(r.human_seat===r.starting_seat?"You played first":"You played second");
+  const saved=r && r.local_game_id===s.finished_id;
+  byId("outcome").textContent=saved?outcomeText(r):"Game ended";
+  byId("receipt").textContent=(practice?"Practice":"Eval")+(saved?" game saved":" game");
+  byId("recap").textContent=saved?r.human_deck+" vs "+r.opponent_deck+" · "+(r.human_seat===r.starting_seat?"You played first":"You played second"):
+    "Couldn’t confirm this result. Check Game history before sharing.";
   byId("saved").querySelector(".export").hidden=practice;
   byId("saved").querySelector(".scope").hidden=practice;
   byId("share").textContent=practice?"Practice stays in your local history and is excluded from exports.":
@@ -458,8 +460,8 @@ async function syncStatus() {
       byId("home").hidden=!!s.page||result;byId("game").hidden=!s.page&&!result;
       byId("result").hidden=!result;table.hidden=result;
       if(s.page && opts.human_deck!==human.value) useOptions(opts);
-      const recent=await refresh();
-      if(result && recent) showResult(s,recent);
+      const receipt=await refresh();
+      if(result) showResult(s,receipt);
       lastPage=s.page;lastGame=s.in_game;finishedId=s.finished_id;
     }
     byId("concede").hidden=!s.game_id;byId("concede").dataset.gameId=s.game_id||"";
