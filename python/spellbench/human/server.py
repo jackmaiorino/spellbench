@@ -35,6 +35,7 @@ from .advisor import FLAT_EXTENSIONS, Advisor, AdvisorError
 
 if TYPE_CHECKING:
     from .history import History
+    from .match_clock import MatchClock
 
 LOG_SCHEMA = "spellbench-human-log/v1"
 PAGE = Path(__file__).with_name("page.html")
@@ -440,6 +441,8 @@ class Hub:
         self.log_total = 0          # lines ever appended this game (the list keeps only the newest LOG_LIMIT)
         self.observation: dict[str, Any] | None = None
         self.clock: dict[str, Any] | None = None
+        self.match_clock: MatchClock | None = None
+        self._prompt_deadline: int | None = None
         self.pending: dict[str, Any] | None = None
         self.answer: int | None = None
         self.seq = 0
@@ -611,6 +614,12 @@ class Hub:
                 return  # the arena's own notice of a game the person already ended
             terminal = dict(request.get("terminal") or {})
             me = (self.game or {}).get("seat")
+            if self.match_clock:
+                self._prompt_deadline = None
+                flag_winner = self.match_clock.end_game(request["game_id"])
+                if flag_winner:
+                    winner = me if flag_winner == "human" else ("p1" if me == "p0" else "p0")
+                    terminal = dict(classification="forfeit", reason="forfeit:timeout", winner=winner)
             winner = terminal.get("winner")
             result = "draw" if winner is None else ("win" if winner == me else "loss")
             self.game_over = {**terminal, "result": result}
@@ -653,6 +662,25 @@ class Hub:
                 "winner": "p1" if seat == "p0" else "p0", "classification": reason, "reason": reason}})
             return True
 
+    def presented(self, seq: int) -> None:
+        """The prompt was sent after pacing. Reconnects and retries keep the original deadline."""
+        with self.cond:
+            if (self.match_clock and self.pending and self.pending["seq"] == seq and self.answer is None
+                    and self._prompt_deadline is None):
+                self._prompt_deadline = self.match_clock.present(self.game["game_id"])
+                self.cond.notify_all()
+
+    def _submit(self, candidate_id: int) -> str | None:
+        """Settle under the same lock as the deadline wait, only for a validated answer."""
+        if self._prompt_deadline is not None:
+            self._prompt_deadline = None
+            if not self.match_clock.answer(self.game["game_id"]):
+                self.concede("forfeit:timeout")
+                return "match clock expired"
+        self.answer = candidate_id
+        self._bump()
+        return None
+
     def choose(self, request: Mapping[str, Any]) -> int:
         decision = request.get("decision") or {}
         # The model input (kept by the relay only for a session with an advisor) is for the advisor alone: it is
@@ -673,7 +701,11 @@ class Hub:
             if candidate_id is None:
                 seq = self.pending["seq"]
                 while self.answer is None or self.pending is None:
-                    self.cond.wait()
+                    left = None if self._prompt_deadline is None else (self._prompt_deadline - time.monotonic_ns()) / 1e9
+                    if left is not None and left <= 0:
+                        self.concede("forfeit:timeout")
+                    else:
+                        self.cond.wait(left)
                     if self.pending is None:  # the game ended underneath (host adjudication, or the person's concession)
                         if self.conceded is not None and self.game is not None and self.game.get("game_id") == self.conceded:
                             raise Conceded("conceded")
@@ -1591,9 +1623,7 @@ class Hub:
                 self._remember_pass()
             self._clear_holds()  # any answer of the person's but a pass with a target ends what they asked for before
             pending["how"] = "human"
-            self.answer = candidate_id
-            self._bump()
-            return None
+            return self._submit(candidate_id)
 
     def _note_stop_moved(self, seat: str, asked: str, moved: str, origin: tuple[Any, Any], index: int) -> None:
         """Say once per turn why a stop the person set cannot be taken where they put it (display only). ``index``:
@@ -1642,9 +1672,7 @@ class Hub:
                 return "the plan does not fit this declaration; choose substeps one by one"
             self._clear_holds()
             pending["how"] = "plan"
-            self.answer = chosen
-            self._bump()
-            return None
+            return self._submit(chosen)
 
     def pass_turn(self, seq: int, *, exhaust_stack: bool = False) -> str | None:
         """The person's "end turn" for the decision ``seq`` (the Manabrew client's button): pass this priority and
@@ -1699,9 +1727,7 @@ class Hub:
                              # the turn the target is in: this one if it is the seat's and the step asked for is ahead
                              "turn": origin if origin[1] == until["seat"] and index < STEP_ORDER.index(until["step"]) else None}
             pending["how"] = "human"
-            self.answer = passing
-            self._bump()
-            return None
+            return self._submit(passing)
 
     # -- the person's "pass until the opponent's end step" (the client's P / shift+P control) -------------------------
 
@@ -1844,8 +1870,7 @@ class Hub:
         if self.answer is None:
             self._remember_pass()
             pending["how"] = "human"
-            self.answer = candidate_id
-            self._bump()
+            return self._submit(candidate_id)
         return None
 
     def control(self, action: str, body: Mapping[str, Any]) -> str | None:
@@ -1861,7 +1886,7 @@ class Hub:
                     passing = next((c["id"] for c in pending["candidates"] if c["kind"] == "pass"), None)
                     if passing is not None:
                         pending["how"] = "human"
-                        self.answer = passing
+                        return self._submit(passing)
             elif action == "cancel_skip":
                 self.skip = None
             elif action == "stops":

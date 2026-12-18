@@ -55,6 +55,10 @@ select,#lists{width:100%;min-width:0;height:43px;padding:8px 12px}
 .note{margin-top:13px}
 #switched{color:var(--gold)}
 #style{margin-top:4px}
+.format{display:flex;align-items:center;gap:9px;margin-top:13px;cursor:pointer;font-size:14px}
+.format input{width:17px;height:17px;margin:0;accent-color:var(--mint);cursor:inherit}
+.format:has(:disabled){color:var(--muted);cursor:default}
+#formatHelp{margin:3px 0 0 26px}
 #progress{font-weight:600}
 #start:disabled{opacity:1;background:#22433e;color:var(--mint)}
 #start:disabled:before{content:"";height:13px;width:13px;border:2px solid var(--mint);border-top-color:transparent;border-radius:50%;animation:spin 1s linear infinite}
@@ -102,6 +106,14 @@ dialog::backdrop{background:#030910bd}
 #bar button{padding:6px 10px}
 #tag{color:var(--mint)}
 #matchup{font-size:13px;color:var(--muted)}
+#clocks{display:flex;align-items:center;gap:7px;font-size:13px;font-variant-numeric:tabular-nums}
+.clock{display:flex;align-items:center;gap:5px;color:var(--muted);border:1px solid var(--line);border-radius:7px;padding:2px 7px;background:var(--bg)}
+.clock b{color:var(--ink);font-size:16px}
+.clock::before{content:"";border:5px solid transparent;border-right:0}
+.clock.active{color:var(--mint);border-color:var(--mint);background:#143838}
+.clock.active::before{border-left-color:currentColor}
+.clock.low b{color:var(--gold)}
+#matchScore{text-align:center;line-height:1.2}
 #concede{color:#ffc1b0}
 #instructions,#advice{font-size:14px;line-height:1.4;padding:5px 12px}
 #instructions{background:#16323c;color:#ccf5ee}
@@ -113,6 +125,7 @@ dialog::backdrop{background:#030910bd}
 #next{display:flex;align-items:center;gap:16px;margin-top:18px;padding-top:18px;border-top:1px solid var(--line);text-align:left}
 #next label{flex:1}
 #next .primary{width:auto;align-self:end;margin:0;font-size:15px;padding:10px 25px}
+#next label[hidden]+.primary{width:100%}
 #change{margin-top:10px}
 #saved .export{margin-top:14px}
 #result{flex:1;overflow:auto;display:flex;padding:20px;background:radial-gradient(ellipse at 50% 0,#173341,transparent 68%),var(--bg)}
@@ -157,7 +170,8 @@ dialog::backdrop{background:#030910bd}
         <option value="4">Basilisk 4</option><option value="3">Basilisk 3</option>
         <option value="2">Basilisk 2</option><option value="1">Basilisk 1</option></select></label>
       <label><span class="field">How it plays</span><select id="policy">
-        <option value="fast">Fast search</option><option value="sampled">Sample moves</option>
+        <option value="fast">Fast search</option><option value="deep">Deep search</option>
+        <option value="sampled">Sample moves</option>
         <option value="argmax">Top choice</option></select></label>
       <label><span class="field">Your deck</span><select id="human"></select></label>
       <label><span class="field">Basilisk’s deck</span><select id="deck"></select></label>
@@ -169,7 +183,10 @@ dialog::backdrop{background:#030910bd}
     <p class="note" id="switched" role="status" hidden></p>
     <p class="note" id="rule"></p>
     <p class="note" id="style"></p>
-    <button id="start" class="primary">Start game <span aria-hidden="true">→</span></button>
+    <label class="format"><input type="checkbox" id="bestOfThree" aria-describedby="formatHelp">
+      <span><b>Best of three</b> · 25 minutes each for the whole match</span></label>
+    <p class="sub" id="formatHelp" hidden></p>
+    <button id="start" class="primary"><span id="startLabel">Start game</span> <span aria-hidden="true">→</span></button>
     <p class="note" id="progress" role="status" hidden></p>
     <p class="note">Keep the launcher open. First use downloads Manabrew from GitHub (60 MiB).</p>
   </section>
@@ -186,7 +203,7 @@ dialog::backdrop{background:#030910bd}
     <button class="export" disabled>Export game history</button>
     <p class="note scope"></p>
     <p class="sub">Nothing uploads automatically.</p>
-    <details><summary>What am I sharing?</summary><p>Eval deck choices, results, bot settings, and decisions with your hand, the board you could see, legal moves, answers and timing. A random player ID links your exports. They omit your name, file paths, the bot’s hidden cards, practice games and active games.</p></details>
+    <details><summary>What am I sharing?</summary><p>Eval deck choices, results, bot settings, and decisions with your hand, the board you could see, legal moves, answers and timing. Best-of-three games include the score, clocks and a random match ID. A random player ID links your exports. They omit your name, file paths, the bot’s hidden cards, practice games and active games.</p></details>
   </aside>
 </div>
 </main>
@@ -194,6 +211,11 @@ dialog::backdrop{background:#030910bd}
 <div id="game" hidden>
   <div class="between" id="bar">
     <div class="group"><strong id="vs"></strong><span id="tag"></span><span id="matchup"></span></div>
+    <div id="clocks" role="group" aria-label="Best of three" hidden>
+      <span class="clock">You <b role="timer" id="humanClock"></b></span>
+      <strong id="matchScore" role="status"></strong>
+      <span class="clock">Basilisk <b role="timer" id="botClock"></b></span>
+    </div>
     <div class="group">
       <button class="small" id="hand" hidden>Hand list</button>
       <button class="small help">Controls</button>
@@ -232,6 +254,9 @@ dialog::backdrop{background:#030910bd}
   <p>Use the orange button at the lower right. It can say <strong>Pass</strong>, <strong>Go to attackers</strong> or <strong>End turn</strong>. With the board focused, <kbd>Space</kbd> confirms the current action. Check the prompt before pressing it.</p>
   <h3>Combat</h3>
   <p>Click each attacker, then its target. Use the single sword marked <strong>Attack</strong> when you hover, or press <kbd>Space</kbd> to confirm. To block, select a blocker and the attacker it will block, then confirm.</p>
+  <h3>Best of three</h3>
+  <p>Choose Basilisk 4 with Fast or Deep search. Win twice or lead after three games to win the match. You play first, then alternate. Decks stay fixed, including a random pick. There’s no sideboarding.</p>
+  <p>Each player gets 25 minutes for the entire match. The arrow marks the running clock. There’s no increment. Running out of time loses the match, even if you’re ahead.</p>
   <h3>Return to a game</h3>
   <p>Keep the launcher window open and use one browser tab. If you lose the tab, reopen the local address in the launcher within 90 seconds. Closing the launcher ends the session. Your history stays in this folder.</p>
 </dialog>
@@ -261,11 +286,13 @@ dialog::backdrop{background:#030910bd}
 const byId = id => document.getElementById(id), decks = __DECKS__, lists = __LISTS__;
 const model=byId("model"), policy=byId("policy"), deck=byId("deck"), table=byId("table"), historyDialog=byId("history");
 const human=byId("human"), pace=byId("pace"), again=byId("again"), againDeck=byId("againDeck");
-const names={fast:"Fast search",sampled:"Sample moves",argmax:"Top choice"};
+const bestOfThree=byId("bestOfThree");
+const names={fast:"Fast search",deep:"Deep search",sampled:"Sample moves",argmax:"Top choice"};
 const headers={"X-Basilisk":"__TOKEN__","Content-Type":"application/json"};
-const busy = x => document.querySelectorAll("#setup select,#setup input,#start").forEach(el=>el.disabled=x);
+const supportsMatch = () => model.value==="4" && ["fast","deep"].includes(policy.value);
+const busy = x => document.querySelectorAll("#setup select,#setup input,#start").forEach(el=>el.disabled=x || (el===bestOfThree&&!supportsMatch()));
 let lastPage="", lastGame=false, finishedId=null, pending=false, disconnected=false, exporting=false;
-let wanted={human_deck:"Burn",deck:"mirror",policy:"fast"};
+let wanted={human_deck:"Burn",deck:"mirror",policy:"fast",best_of_three:false};
 let lastHint=null, showHintAt=0, toastTimer;
 const hand=byId("hand");
 let boardReady=false, handActions=[];
@@ -290,31 +317,50 @@ function note(text) {
   byId("notice").hidden=!text;
 }
 function choose(select,values,value) {
-  select.replaceChildren(...values.map(d=>new Option(({mirror:"Same as mine",random:"Random each game"})[d]||d,d)));
+  const random=bestOfThree.checked?"Random once per match":"Random each game";
+  select.replaceChildren(...values.map(d=>new Option(({mirror:"Same as mine",random})[d]||d,d)));
   if(values.includes(value)) select.value=value;
 }
 function updateForm() {
   const london=Number(model.value)>=3, list=decks[model.value], changes=[];
   policy.querySelector("[value=fast]").disabled=!london;
-  policy.value=(!london && wanted.policy==="fast")?"sampled":wanted.policy;
+  policy.querySelector("[value=deep]").disabled=model.value!=="4";
+  policy.value=wanted.policy;
+  if(policy.selectedOptions[0].disabled){
+    policy.value=london?"fast":"sampled";
+    changes.push((wanted.policy==="deep"?"Deep search requires Basilisk 4.":"Fast search requires Basilisk 3 or 4.")+" Using "+names[policy.value]+".");
+  }
+  bestOfThree.disabled=!supportsMatch();
+  bestOfThree.checked=supportsMatch() && wanted.best_of_three;
+  if(wanted.best_of_three && !bestOfThree.checked) changes.push("Switched to single games.");
+  const help=byId("formatHelp");
+  help.hidden=!bestOfThree.checked && !bestOfThree.disabled;
+  help.textContent=bestOfThree.disabled?"Requires Basilisk 4 with Fast or Deep search.":
+    "First to two wins, up to three games. Fixed decks, no sideboarding. No increment. Running out of time loses the match.";
+  byId("startLabel").textContent=bestOfThree.checked?"Start match":"Start game";
   choose(human,list,list.includes(wanted.human_deck)?wanted.human_deck:"Burn");
   choose(deck,["mirror","random",...list],wanted.deck);
-  if(policy.value!==wanted.policy) changes.push("Fast search requires Basilisk 3 or 4. Using Sample moves.");
   if(human.value!==wanted.human_deck) changes.push(wanted.human_deck+" is unavailable. Your deck is now Burn.");
   if(deck.value!==wanted.deck) changes.push(wanted.deck+" is unavailable. Basilisk will use your deck.");
   byId("switched").hidden=!changes.length;
   byId("switched").textContent=changes.join(" ");
   byId("rule").textContent=london?"London mulligans · Full priority · 6 decks (no Elves or Wildfire)":"Start with seven cards · No mulligans · Fewer stops · 8 decks";
-  byId("style").textContent=policy.value==="fast"?"Fast search plays ahead to compare moves."+(model.value==="4"?" Experimental on Basilisk 4.":""):policy.value==="sampled"?"Sample moves varies the bot’s choices without search.":"Top choice plays the highest-scoring move without search.";
+  byId("style").textContent={
+    fast:"Fast search plays ahead to compare moves."+(model.value==="4"?" Experimental on Basilisk 4.":""),
+    deep:"Deep search is experimental. Basilisk 4 may take longer to choose a move.",
+    sampled:"Sample moves varies the bot’s choices without search.",
+    argmax:"Top choice plays the highest-scoring move without search."
+  }[policy.value];
 }
 function useOptions(opts) {
   model.value=opts.model;
   pace.value=String(opts.pace);
-  wanted={human_deck:opts.human_deck,deck:opts.deck,policy:opts.policy};
+  wanted={human_deck:opts.human_deck,deck:opts.deck,policy:opts.policy,best_of_three:!!opts.best_of_three};
   document.querySelector('input[name=mode][value="'+opts.mode+'"]').checked=true;
   updateForm();
 }
 model.onchange=updateForm;
+bestOfThree.onchange=()=>{wanted.best_of_three=bestOfThree.checked;updateForm()};
 for(const [select,key] of [[human,"human_deck"],[deck,"deck"],[policy,"policy"]]){
   select.onchange=()=>{wanted[key]=select.value;updateForm()};
 }
@@ -332,7 +378,41 @@ byId("lists").onclick=()=>{
   preview.onchange();
   byId("deckLists").showModal();
 };
+function clockText(ms) {
+  const seconds=Math.max(0,Math.ceil(ms/1000));
+  return [Math.floor(seconds/60),seconds%60].map(n=>String(n).padStart(2,"0")).join(":");
+}
+function matchScore(m) {
+  return "Game "+m.game+" · "+m.human_wins+"–"+m.bot_wins;
+}
+function matchOutcome(m) {
+  if(m.reason==="interrupted") return "Match interrupted";
+  if(m.reason==="timeout") return m.winner==="human"?"You won the match on time":"You lost the match on time";
+  return {human:"You won the match",bot:"You lost the match",draw:"Match drawn"}[m.winner];
+}
+let clockTimer;
+function showClocks(m,received) {
+  clearTimeout(clockTimer);
+  byId("clocks").hidden=!m;
+  if(!m) return;
+  const score=byId("matchScore"), label=matchScore(m);
+  if(score.textContent!==label) score.textContent=label;
+  // Project the active clock from this snapshot. Only the launcher declares a timeout.
+  for(const side of ["human","bot"]){
+    const digits=byId(side+"Clock"), clock=digits.parentElement, active=m.active===side;
+    clock.classList.toggle("active",active);
+    digits.setAttribute("aria-label",(side==="human"?"Your":"Basilisk’s")+" clock"+(active?", running":""));
+    function draw(){
+      const ms=m[side+"_ms"]-(active?performance.now()-received:0), text=clockText(ms);
+      if(digits.textContent!==text) digits.textContent=text;
+      clock.classList.toggle("low",ms<=60000);
+      if(active && ms>0) clockTimer=setTimeout(draw,Math.ceil(ms%1000||1000));
+    }
+    draw();
+  }
+}
 function outcomeText(r) {
+  if(r.match?.reason==="timeout") return r.match.winner==="human"?"Basilisk ran out of time":"You ran out of time";
   if(r.result) return {win:"You won",loss:"You lost",draw:"Draw"}[r.result];
   return ({conceded:"You conceded",interrupted:"Interrupted",connection_lost:"Disconnected",
            launcher_closed:"Launcher closed",session_failed:"Session ended",start_failed:"Could not start"})[r.reason]||"Game ended early";
@@ -344,8 +424,18 @@ function rows(place,records) {
     const sub=document.createElement("span"), score=document.createElement("b");
     row.className="row";sub.className="sub";
     name.textContent=r.human_deck+" vs "+r.opponent_deck;
-    sub.textContent=r.model+" · "+names[r.search_mode==="fast"?"fast":r.play_policy]+" · "+(r.mode==="practice"?"Practice":"Eval");
+    sub.textContent=r.model+" · "+(names[r.search_mode]||names[r.play_policy])+" · "+(r.mode==="practice"?"Practice":"Eval");
     col.append(name,sub);
+    if(r.match){
+      const summary=document.createElement("span");summary.className="sub";
+      summary.textContent="Best of three · "+matchScore(r.match)+(r.match.over?" · "+matchOutcome(r.match):"");
+      col.append(summary);
+      if(place.id==="records"){
+        const times=document.createElement("span");times.className="sub";
+        times.textContent="You "+clockText(r.match.human_ms)+" · Basilisk "+clockText(r.match.bot_ms);
+        col.append(times);
+      }
+    }
     if(place.id==="records"){
       const date=document.createElement("span");date.className="sub";
       date.textContent=new Date(r.started_at).toLocaleString()+" · "+(r.human_seat===r.starting_seat?"Played first":"Played second");
@@ -399,21 +489,29 @@ async function exportGames() {
   document.querySelectorAll(".export").forEach(b=>b.disabled=false);
   if(!historyDialog.open) toast(d.textContent);
 }
-function showResult(s,r) {
-  const practice=s.options.mode==="practice";
-  const saved=r && r.local_game_id===s.finished_id;
-  byId("outcome").textContent=saved?outcomeText(r):"Game ended";
-  byId("receipt").textContent=(practice?"Practice":"Eval")+(saved?" game saved":" game");
-  byId("recap").textContent=saved?r.human_deck+" vs "+r.opponent_deck+" · "+(r.human_seat===r.starting_seat?"You played first":"You played second"):
+let lockedDeck=null, unfinishedMatch=false;
+function showResult(s,r,match) {
+  const practice=s.options.mode==="practice", timed=s.options.best_of_three;
+  const game=r?outcomeText(r):"Game ended";
+  byId("outcome").textContent=match?.over?matchOutcome(match):game;
+  byId("receipt").textContent=(practice?"Practice":"Eval")+(r?" game saved":" game")+
+    (match?" · "+matchScore(match):"");
+  byId("recap").textContent=r?(match?.over?game+" · ":"")+r.human_deck+" vs "+r.opponent_deck+" · "+
+    (r.human_seat===r.starting_seat?"You played first":"You played second"):
     "Couldn’t confirm this result. Check Game history before sharing.";
   byId("saved").querySelector(".export").hidden=practice;
   byId("saved").querySelector(".scope").hidden=practice;
   byId("share").textContent=practice?"Practice stays in your local history and is excluded from exports.":
     "Includes your cards, decisions, timing and a random player ID. Share only Basilisk-Eval.zip.";
-  choose(againDeck,decks[s.options.model],s.options.human_deck);
+  lockedDeck=timed?s.options.human_deck:null;
+  againDeck.parentElement.hidden=!!timed;
+  if(!timed) choose(againDeck,decks[s.options.model],s.options.human_deck);
+  again.textContent=timed?"Play next game":"Play again";
   byId("next").hidden=!s.can_rematch;
-  byId("seat").textContent=!s.can_rematch?"Table complete. Choose Change setup to start a new matchup.":
-    (s.round%2?"Basilisk plays first next game.":"You play first next game.");
+  const first=s.round%2?"Basilisk plays first next game.":"You play first next game.";
+  byId("seat").textContent=s.can_rematch?first+(timed?" Decks and clocks carry over.":""):
+    (timed && s.running && !match?.over?"Waiting for match status…":"Choose Change setup to start a new matchup.");
+  byId("change").textContent=unfinishedMatch?"Leave match":"Change setup";
   again.disabled=false;
 }
 const instructions={
@@ -436,26 +534,27 @@ function updatePrompt(s) {
   if(s.prompt_type) text=s.suggestion?"Practice · Your choice":"Practice · Your choice. No suggestion right now.";
   if(ready) text="Model suggestion · "+s.suggestion+
     (s.suggestion==="Pass"?" · Use the orange next-step button.":"");
+  if(!practice || !active) text="";
   if(advice.textContent!==text) advice.textContent=text;
   const help=active && instructions[s.prompt_type] || "";
   tip.hidden=!help;
   if(tip.textContent!==help) tip.textContent=help;
 }
+let lastCanRematch=false, receipt=null;
 async function syncStatus() {
   if(pending) return;
   pending=true;
   try {
-    const s=await api("/status"), opts=s.options;
+    const s=await api("/status"), received=performance.now(), opts=s.options;
     if(offline.open) offline.close();
     if(disconnected||s.error) note(s.error);
     disconnected=false;
-    busy(s.running);
     const opening=s.running&&!s.page;
     byId("progress").hidden=!opening;
     if(opening && byId("progress").textContent!==s.progress) byId("progress").textContent=s.progress;
     if(lastPage==="" && (s.running||s.finished_id)) useOptions(opts);
-    if(s.page!==lastPage || s.in_game!==lastGame || s.finished_id!==finishedId) {
-      const result=!!s.finished_id;
+    const result=!!s.finished_id, changed=s.page!==lastPage || s.in_game!==lastGame || s.finished_id!==finishedId;
+    if(changed) {
       if(s.page!==lastPage || result){boardReady=false;handActions=[]}
       if(!s.page||result) {
         table.removeAttribute("src");
@@ -463,20 +562,30 @@ async function syncStatus() {
         table.src=s.page;
       }
       byId("home").hidden=!!s.page||result;byId("game").hidden=!s.page&&!result;
-      byId("result").hidden=!result;table.hidden=result;
+      byId("result").hidden=true;table.hidden=result;
       if(s.page && opts.human_deck!==human.value) useOptions(opts);
-      const receipt=await refresh().catch(()=>toast("Couldn’t load the records. Open Game history to retry."));
-      if(result) showResult(s,receipt);
+      const row=await refresh().catch(()=>toast("Couldn’t load the records. Open Game history to retry."));
+      receipt=result && row?.local_game_id===s.finished_id?row:null;
       lastPage=s.page;lastGame=s.in_game;finishedId=s.finished_id;
     }
+    const match=s.match || receipt?.match;
+    unfinishedMatch=opts.best_of_three && s.running && !match?.over;
+    if(result && (changed || s.can_rematch!==lastCanRematch)){
+      showResult(s,receipt,match);
+      byId("result").hidden=false;
+    }
+    lastCanRematch=s.can_rematch;
+    busy(s.running);
+    showClocks(match,received);
     byId("concede").hidden=!s.game_id;byId("concede").dataset.gameId=s.game_id||"";
-    byId("back").hidden=s.in_game || !!s.finished_id;
+    byId("back").hidden=s.in_game || result;
     byId("vs").textContent="Basilisk "+opts.model+" · "+names[opts.policy];
     byId("tag").textContent=s.saving?"Saving game…":(opts.mode==="practice"?"Practice":"Eval · No suggestions");
     byId("matchup").textContent=s.matchup?s.matchup.join(" vs ")+" · "+(s.round%2?"You play first":"Basilisk plays first"):
       (s.page&&!s.finished_id&&!s.saving?"Opening table…":"");
     updatePrompt(s);
   } catch(e) {
+    showClocks(null);
     if(!offline.open) offline.showModal();
     disconnected=true;
     busy(true);
@@ -498,7 +607,8 @@ byId("start").onclick=async()=>{
   const mode=document.querySelector('input[name="mode"]:checked').value;
   busy(true);note("");
   try {
-    await api("/start",{model:model.value,mode,human_deck:human.value,deck:deck.value,policy:policy.value,pace:Number(pace.value)});
+    await api("/start",{model:model.value,mode,human_deck:human.value,deck:deck.value,policy:policy.value,
+      pace:Number(pace.value),best_of_three:bestOfThree.checked});
     await syncStatus();
   } catch(e) {busy(false);note(e.message);}
 };
@@ -511,11 +621,12 @@ again.onclick=async()=>{
   if(!finishedId||again.disabled) return;
   again.disabled=true;
   try {
-    await api("/rematch",{game_id:finishedId,human_deck:againDeck.value});
+    await api("/rematch",{game_id:finishedId,human_deck:lockedDeck || againDeck.value});
     await syncStatus();
   }catch(e){again.disabled=false;toast(e.message)}
 };
 byId("change").onclick=byId("back").onclick=async()=>{
+  if(unfinishedMatch && !confirm("Leave this match and return to setup? Saved games stay in history. You can’t resume the match.")) return;
   try {await api("/stop",{});await syncStatus()}catch(e){toast(e.message)}
 };
 updateForm();syncStatus();setInterval(syncStatus,500);

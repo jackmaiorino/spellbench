@@ -21,6 +21,7 @@ from ..arena.ledger import ENGINE_FAULTS, FORFEIT_CAUSES
 from . import text
 from .manabrew.decks import ALL_DECKS
 from .manabrew.view import CARDS
+from .match_clock import BANK_MS
 
 SCHEMA = "spellbench-human-evaluation/v1"
 MODES = ("evaluation", "practice")
@@ -52,7 +53,7 @@ _SETTINGS_CHOICES = {
 _SETTINGS_PATTERNS = {"engine_revision": REVISION, "bundle_version": VERSION, "bundle_sha256": DIGEST,
                       "bridge_sha256": DIGEST}
 _SETTINGS_BOOLEAN = ("auto_graveyard_order", "client_autopass", "engine_autopay", "advisor", "planned_line",
-                     "bot_windows", "bot_native", "real_action_stops")
+                     "bot_windows", "bot_native", "real_action_stops", "best_of_three")
 _SETTINGS_KEYS = {*_SETTINGS_CHOICES, *_SETTINGS_PATTERNS, *_SETTINGS_BOOLEAN, "bank_minutes", "display_pace"}
 
 
@@ -62,6 +63,44 @@ def _choice(value: Any, options: Any) -> Any:
 
 def _matches(value: Any, pattern: re.Pattern[str]) -> bool:
     return isinstance(value, str) and pattern.fullmatch(value) is not None
+
+
+def validate_match(match: Mapping[str, Any]) -> dict[str, Any]:
+    """A frozen game receipt. Never include the relay ID, local path or live timer state."""
+    fields = ("match_id", "game", "human_wins", "bot_wins", "human_ms", "bot_ms",
+              "active", "over", "winner", "reason")
+    if (not isinstance(match, Mapping) or set(match) != set(fields)
+            or not _matches(match["match_id"], ID) or match["active"] is not None
+            or type(match["over"]) is not bool or match["over"] != (match["reason"] is not None)
+            or any(type(match[key]) is not int or not 0 <= match[key] <= limit
+                   for key, limit in (("game", 3), ("human_wins", 2), ("bot_wins", 2),
+                                      ("human_ms", BANK_MS), ("bot_ms", BANK_MS)))):
+        raise ValueError("Invalid match receipt")
+    game, human, bot = match["game"], match["human_wins"], match["bot_wins"]
+    reason, winner = match["reason"], match["winner"]
+    if game < 1 or human + bot > game:
+        raise ValueError("Invalid match score")
+    if reason == "timeout":
+        valid = (human + bot < game and max(human, bot) < 2
+                 and ((winner == "bot" and match["human_ms"] == 0 < match["bot_ms"])
+                      or (winner == "human" and match["bot_ms"] == 0 < match["human_ms"])))
+    elif reason == "interrupted":
+        valid = winner is None and human + bot < game and max(human, bot) < 2
+    elif max(human, bot) == 2 or game == 3:
+        valid = (reason == ("wins" if max(human, bot) == 2 else "games")
+                 and winner == ("draw" if human == bot else "human" if human > bot else "bot"))
+    else:
+        valid = reason is None and winner is None
+    if not valid or (reason != "timeout" and min(match["human_ms"], match["bot_ms"]) == 0):
+        raise ValueError("Invalid match ending")
+    return {key: match[key] for key in fields}
+
+
+def _public(row: dict[str, Any]) -> dict[str, Any]:
+    public = {key: row[key] for key in _PUBLIC_FIELDS}
+    if "match" in row:
+        public["match"] = validate_match(row["match"])
+    return public
 
 
 def _settings(raw: Mapping[str, Any], mode: str) -> dict[str, Any]:
@@ -167,14 +206,18 @@ class History:
               settings: Mapping[str, Any] | None = None) -> str:
         for value, options in (
             (mode, MODES), (model, MODELS), (play_policy, ("sampled", "argmax")),
-            (search_mode, ("none", "fast")), (human_deck, ALL_DECKS), (opponent_deck, ALL_DECKS),
+            (search_mode, ("none", "fast", "deep")), (human_deck, ALL_DECKS), (opponent_deck, ALL_DECKS),
             (human_seat, SEATS), (starting_seat, SEATS),
         ):
             if _choice(value, options) is None:
                 raise ValueError("Invalid game history metadata")
-        if not _matches(model_sha256, DIGEST) or (search_mode == "fast" and play_policy != "sampled"):
+        if (not _matches(model_sha256, DIGEST) or (search_mode != "none" and play_policy != "sampled")
+                or search_mode == "deep" and model != "Basilisk 4"):
             raise ValueError("Invalid game history model metadata")
         settings = _settings(settings or {}, mode)
+        if settings.get("best_of_three") and (model != "Basilisk 4" or search_mode not in ("fast", "deep")
+                                              or settings.get("bank_minutes") != BANK_MS // 60_000):
+            raise ValueError("Invalid best-of-three history settings")
         self._player_id()
         self.games.mkdir(exist_ok=True)
         attempt = uuid4().hex
@@ -240,7 +283,8 @@ class History:
         self._last_answer[attempt] = (step, candidate_id)
         self._counts.setdefault(attempt, Counter())[how] += 1
 
-    def finish(self, attempt: str, *, classification: str, reason: str, winner: str | None) -> None:
+    def finish(self, attempt: str, *, classification: str, reason: str, winner: str | None,
+               match: Mapping[str, Any] | None = None) -> None:
         if classification not in CLASSES or (winner is not None and winner not in SEATS):
             raise ValueError("Invalid game history result")
         if not isinstance(reason, str) or (classification != "natural" and classification != "forfeit" and winner):
@@ -252,6 +296,23 @@ class History:
         row = self._active.get(attempt)
         if row is None:
             raise ValueError("Cannot finish an inactive history attempt")
+        if (match is not None) != row["settings"].get("best_of_three", False):
+            raise ValueError("Only a best-of-three game requires a match receipt")
+        if match is not None:
+            match = validate_match(match)
+            if (match["reason"] == "timeout") != (reason == "forfeit:timeout"):
+                raise ValueError("Game and match timeout disagree")
+            if (match["reason"] == "interrupted") != (classification in ("halted", "truncated")):
+                raise ValueError("Game and match interruption disagree")
+            side = None if winner is None else "human" if winner == row["human_seat"] else "bot"
+            if match["reason"] == "timeout":
+                if classification != "forfeit" or match["winner"] != side:
+                    raise ValueError("Invalid match timeout result")
+            elif ((match["reason"] == "wins" and match["winner"] != side)
+                  or (side and not match[side + "_wins"])
+                  or (not side and match["human_wins"] + match["bot_wins"] == match["game"])):
+                raise ValueError("Game and match score disagree")
+            row = {**row, "match": match}
         result = None
         if classification == "natural":
             result = "draw" if winner is None else "win" if winner == row["human_seat"] else "loss"
@@ -330,7 +391,7 @@ class History:
     @staticmethod
     def _recent(rows, limit: int) -> list[dict[str, Any]]:
         rows = sorted(rows, key=lambda row: row["started_at"], reverse=True)
-        return [{key: row[key] for key in (*_PUBLIC_FIELDS, "started_at")} for row in rows[:max(0, limit)]]
+        return [{**_public(row), "started_at": row["started_at"]} for row in rows[:max(0, limit)]]
 
     def overview(self, finished_id: str | None = None) -> dict[str, Any]:
         """The totals, export scope and recent games must describe the same snapshot."""
@@ -339,7 +400,7 @@ class History:
         receipt = next((row for row in rows if finished_id and row.get("local_game_id") == finished_id
                         and row["status"] != "in_progress"), None)
         return {"summary": self._summary(rows), "recent": self._recent(rows, 100), "eval_concessions": conceded,
-                "receipt": {k: receipt[k] for k in (*_PUBLIC_FIELDS, "local_game_id")} if receipt else None}
+                "receipt": {**_public(receipt), "local_game_id": finished_id} if receipt else None}
 
     def export(self, destination: Path) -> Path:
         """Share decisions for completed and conceded Eval games, plus other closed attempts' metadata."""
@@ -349,7 +410,7 @@ class History:
         for row in self._rows():
             if row["mode"] != "evaluation" or row["status"] == "in_progress":
                 continue
-            public = {key: row[key] for key in _PUBLIC_FIELDS}
+            public = _public(row)
             (completed if row["status"] == "completed" else attempts).append(public)
         completed.sort(key=lambda row: row["id"])
         attempts.sort(key=lambda row: row["id"])

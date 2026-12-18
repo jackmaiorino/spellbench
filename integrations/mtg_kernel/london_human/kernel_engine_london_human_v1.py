@@ -46,7 +46,7 @@ from kernel_combat_v2 import native_block_plan, BlockDeclaration, legacy_block_a
 from kernel_arrangement_v2 import native_arrangement, native_arrangement_binding, native_arrangement_pick
 from kernel_order_v2 import TriggerOrder
 from kernel_selection_order_v2 import SelectionOrder, native_selection_order
-from spellbench.human import graveyard_order
+from spellbench.human import graveyard_order, match_clock
 from spellbench.human.advisor import Advisor, AdvisorError
 from spellbench.builtins.uniform import SplitMix64
 import kernel_flat_bot_london_human_v1 as flat_bot
@@ -291,6 +291,9 @@ def alias_flat(response):
 class FastPolicy(NamedTuple):
     config: Path
     model_state: str
+    deep: bool = False
+    clock: match_clock.MatchClock | None = None
+    live_game: str | None = None
 
 
 class NativePeer:
@@ -486,8 +489,11 @@ class KernelEngine:
             # Only reset establishes the bridge's turn-order seat. Start a fresh policy for each game.
             self.fast_seat = native_seat_of(self.native_seat, first)
             try:
-                self.peer.restart(fast={"seat": self.fast_seat, "scorer_config": str(self.fast.config),
-                                        "model_state_sha256": self.fast.model_state, "seed": secrets.randbits(64)})
+                policy = {"seat": self.fast_seat, "scorer_config": str(self.fast.config),
+                          "model_state_sha256": self.fast.model_state, "seed": secrets.randbits(64)}
+                if self.fast.deep:
+                    policy["deep"] = True
+                self.peer.restart(fast=policy)
                 restarted = self.peer.request({"request_type": "hello"})
             except (OSError, ValueError):
                 return error(rid, "unsupported_rule", "Fast bridge failed to start with the selected model")
@@ -747,8 +753,14 @@ class KernelEngine:
         if (acting_player(view) != self.fast_seat or not registry or any(type(row) is not int for row in rows)
                 or not self.provenance["card_pool_identity"].endswith(f"carddb-{registry}")):
             raise ProjectionError("Fast question has the wrong seat, rows or card registry")
-        answer = self.peer.request({"request_type": "private_fast", "game_id": self.game,
-                                    "expected_step": view["step"]})
+        question = {"request_type": "private_fast", "game_id": self.game, "expected_step": view["step"]}
+        # Preflight also resets the engine and may ask a mulligan question. Only the
+        # scheduled game draws on the match clock, including its grouped questions.
+        if self.fast.clock and self.game == self.fast.live_game:
+            with self.fast.clock.search(self.game, self.peer.child.kill) as budget:
+                answer = self.peer.request({**question, "search_budget_ms": budget})
+        else:
+            answer = self.peer.request(question)
         candidate = answer.get("candidate_id")
         counters = answer.get("counters")
         if (answer.get("response_type") != "private_fast" or answer.get("game_id") != self.game
@@ -1011,6 +1023,9 @@ class KernelEngine:
             return self.terminal(rid, "truncated", "max_steps" if self.answered >= self.max_steps else "max_decisions")
         try:
             return self.pose(rid)
+        except match_clock.GameStopped:
+            # The local session owns the forfeit. Never synthesize a natural game win.
+            return self.terminal(rid, "halted", "local_match_stopped")
         except (ValueError, KeyError, IndexError) as exc:
             print(f"kernel_engine_v2: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
             return self.terminal(rid, "halted", f"engine_contract_failure:{type(exc).__name__}")
@@ -1171,6 +1186,9 @@ def main():
                              "advisor scorer: spellbench.human.advisor.scorer_argv)")
     parser.add_argument("--basilisk-fast", action="store_true",
                         help="use the London bridge's Fast policy for every native and ordinary bot question")
+    parser.add_argument("--basilisk-deep", action="store_true", help="enable deeper Basilisk search")
+    parser.add_argument("--match-clock", nargs=2, metavar=("DATABASE", "GAME_ID"),
+                        help="local match clock and the scheduled game id, excluding preflight")
     parser.add_argument("--native-seat", choices=("p0", "p1"),
                         help="the seat of a bot whose block declarations, card arrangements, selection orders and "
                              "trigger orders are the engine's own questions, each sampled once by the bot's model "
@@ -1207,6 +1225,8 @@ def main():
     if args.native_seed < 0:
         parser.error("--native-seed must be nonnegative")
     fast = None
+    if (args.basilisk_deep or args.match_clock) and not args.basilisk_fast:
+        parser.error("--basilisk-deep and --match-clock require --basilisk-fast")
     if args.basilisk_fast:
         if (args.native_seat is None or args.action_windows_seat != args.native_seat
                 or args.action_windows_rule != ACTION_WINDOWS_RULE or not args.auto_graveyard_order
@@ -1218,8 +1238,12 @@ def main():
             if (not isinstance(command, list) or len(command) != 3 or command[1] != "--config"
                     or not all(isinstance(word, str) and word for word in command)):
                 parser.error("--basilisk-fast needs the bot's scorer with only --config and its path")
+            clock, live = None, None
+            if args.match_clock:
+                path, live = args.match_clock
+                clock = match_clock.MatchClock(Path(path).resolve(strict=True))
             fast = FastPolicy(Path(command[2]).resolve(strict=True),
-                              flat_bot.fast_model_state(args.native_expect_model_state))
+                              flat_bot.fast_model_state(args.native_expect_model_state), args.basilisk_deep, clock, live)
         except (ValueError, OSError) as exc:
             parser.error(f"--basilisk-fast: {exc}")
     if args.known_cards:
@@ -1269,6 +1293,8 @@ def main():
             sys.stdout.buffer.write(answer)
             sys.stdout.buffer.flush()
     finally:
+        if fast and fast.clock:
+            fast.clock.close()
         peer.close()
         if scorer is not None:
             scorer.close()

@@ -9,8 +9,8 @@ Spellbench for Windows x64
    Unknown Publisher and you are unsure about the download, choose
    Cancel. The guide below explains how to check the original ZIP.
 2. Use one browser tab. Pick Eval for no suggestions or Practice for
-   hints. Basilisk 4 is the newest bot. Fast search is experimental
-   on 4 and was tested with 3. Sample moves skips search.
+   hints. Start with Basilisk 4 and Fast search. You can also try
+   Deep search, which doubles the lookahead and can take longer.
 3. Pick both decks or leave them on Burn and Same as mine. Use View
    deck lists to see the cards. Click Start game. First use downloads
    Manabrew from GitHub (60 MiB), then your opening hand appears.
@@ -23,9 +23,21 @@ Spellbench for Windows x64
    their portrait. Use the orange button to pass or advance. It can
    say Go to attackers or End turn. Click Controls for combat help.
 
-These games are unrated. After a game, click Play again to alternate
+These games are unrated. After a single game, click Play again to alternate
 who plays first. You can change your deck here. Choose Change setup to
 switch modes or bots and play first again.
+
+TIMED MATCH
+
+Choose Basilisk 4 with Fast or Deep search, check Best of three and
+click Start match. You each get 25 minutes across all games. The arrow
+marks whose clock is running. If your clock hits zero you lose the
+match, even if you are ahead. Your clock keeps running if you leave
+during your decision. Display pauses and breaks between games are free.
+
+Click Play next game to continue. You keep the same decks without
+sideboarding and alternate who starts. The first player to two wins
+takes the match. After three games the higher score wins. A tie is a draw.
 
 If the browser doesn't open or you close the tab, copy the local
 http://127.0.0.1 address from the launcher into Chrome or Edge.
@@ -43,6 +55,7 @@ Click Export game history after playing or find it in Game history.
 Send Basilisk-Eval.zip to your reviewer. It includes all finished Eval
 games in this folder, your visible cards, legal moves, choices, timing,
 deck names, settings, results and a random ID that links your exports.
+Timed games include a random match ID, scores and remaining times.
 Concessions include decisions but are kept separate. Interruptions are
 listed. Practice and active games are excluded. Your games are never
 submitted automatically.

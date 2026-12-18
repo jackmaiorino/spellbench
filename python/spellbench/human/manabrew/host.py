@@ -608,7 +608,8 @@ class Bridge:
                           f"the table and press Start for the next game.", flush=True)
                 return None  # the game is over now: the next pump sends the client its end
         over = state.get("game_over")
-        self._bank(state, over)
+        if not getattr(self.hub, "match_clock", None):
+            self._bank(state, over)
         # The positions the session passed through are drawn in order, even when it answered them at once and the
         # engine has moved on: an opponent's spell is on the board before it resolves. With pacing every position whose
         # board differs is drawn, none left out (``_push_paced``); without it, the newest stack changes, as always.
@@ -791,6 +792,8 @@ class Bridge:
         if isinstance(source, Mapping) and source.get("object_id"):
             self._source_of(prompt, source, observation)
         self._envelope({"kind": "prompt", "forPlayer": me, "prompt": prompt})
+        if getattr(self.hub, "match_clock", None):
+            self.hub.presented(pending["seq"])
 
     def _source_of(self, prompt: dict[str, Any], source: Mapping[str, Any], observation: Mapping[str, Any]) -> None:
         """The card a choice comes from, for the client's card art and casting arrow. A choice is made while its spell

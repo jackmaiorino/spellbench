@@ -22,6 +22,7 @@ from urllib.parse import quote, urlsplit
 from .history import History
 from .manabrew import client_download, decks, serve_client
 from .manabrew.local_room import LocalRoom
+from .match_clock import BANK_MS, snapshot
 
 ROOT = Path(__file__).resolve().parents[3]
 LOOPBACK = "127.0.0.1"
@@ -118,6 +119,7 @@ class Options:
     deck: str = "mirror"
     pace: float = 1.0
     human_deck: str = "Burn"
+    best_of_three: bool = False
 
     @property
     def london(self) -> bool:
@@ -129,8 +131,13 @@ class Options:
 
     def __post_init__(self) -> None:
         if (not isinstance(self.model, str) or self.model not in MODELS
-                or self.mode not in ("evaluation", "practice") or self.policy not in ("sampled", "argmax", "fast")
-                or self.policy == "fast" and not self.london or self.deck not in ("mirror", "random", *self.choices)
+                or self.mode not in ("evaluation", "practice")
+                or self.policy not in ("sampled", "argmax", "fast", "deep")
+                or self.policy == "fast" and not self.london
+                or self.policy == "deep" and self.model != "4"
+                or type(self.best_of_three) is not bool
+                or self.best_of_three and (self.model != "4" or self.policy not in ("fast", "deep"))
+                or self.deck not in ("mirror", "random", *self.choices)
                 or self.human_deck not in self.choices
                 or type(self.pace) not in (int, float) or self.pace not in (0, 0.5, 1, 1.5)):
             raise ValueError("Choose a supported model, play style, deck and speed.")
@@ -141,7 +148,7 @@ class Options:
         return {
             "mode": self.mode, "model": f"Basilisk {self.model}", "model_sha256": MODELS[self.model][2],
             "play_policy": "argmax" if self.policy == "argmax" else "sampled",
-            "search_mode": "fast" if self.policy == "fast" else "none",
+            "search_mode": self.policy if self.policy in ("fast", "deep") else "none",
             "settings": {"board_id": "pauper-london-human-v1" if self.london else "pauper-ladder-v3",
                          "engine_revision": bundle["london" if self.london else "kernel"],
                          "hand_knowledge": bundle["hand_knowledge"],
@@ -150,9 +157,11 @@ class Options:
                          "bundle_version": bundle["version"], "bundle_sha256": digest(manifest),
                          "priority": "full" if self.london else "benchmark", "auto_graveyard_order": self.london,
                          "mulligan": "london" if self.london else "none", "bot_windows": self.london,
-                         "bot_native": self.policy == "fast", "real_action_stops": True,
+                         "bot_native": self.policy in ("fast", "deep"), "real_action_stops": True,
                          "client_autopass": self.london, "engine_autopay": True, "advisor": self.mode == "practice",
-                         "planned_line": False, "opponent_deck_rule": self.deck, "bank_minutes": 30,
+                         "planned_line": False, "opponent_deck_rule": self.deck,
+                         "best_of_three": self.best_of_three,
+                         "bank_minutes": BANK_MS // 60_000 if self.best_of_three else 30,
                          "display_pace": self.pace},
         }
 
@@ -348,19 +357,23 @@ def command(root: Path, data: Path, folder: Path, room: LocalRoom, url: str, opt
     local.write_text(json.dumps(values, indent=2), encoding="utf-8")
     # Resolve only the bundled programs, models and paths. Do not inherit debug output settings.
     env = {key: value for key, value in os.environ.items()
-           if key not in values and key != "BASILISK_FAST_V1" and not key.startswith(("MTG_", "MANABREW_"))}
+           if key not in values and not key.startswith(("BASILISK_", "MTG_", "MANABREW_"))}
     bot = MODELS[opts.model][0]
     board = root / "benchmarks" / profile["settings"]["board_id"]
     cmd = [sys.executable, "-B", "-u", "-X", "utf8", "-m", "spellbench.human", "--client", "manabrew",
            "--benchmark", str(board), "--opponent", bot, "--local", str(local), "--out", str(folder),
            "--no-record", "--player-history", str(data), "--port", "0", "--relay-url", url,
            "--room-name", room.bot, f"--relay-key={room.host_key}", "--opponent-deck", opts.deck,
-           "--games", str(games), "--pace", str(opts.pace)]
+           "--games", str(3 if opts.best_of_three else games), "--pace", str(opts.pace)]
     if opts.london:
         cmd.extend(["--full-priority", "--auto-graveyard-order", "--bot-windows", "--exclude-decks",
                     ",".join(EXCLUDED)])
-    if opts.policy == "fast":
+    if opts.policy in ("fast", "deep"):
         cmd.extend(["--bot-native", "--basilisk-fast"])
+    if opts.policy == "deep":
+        cmd.append("--basilisk-deep")
+    if opts.best_of_three:
+        cmd.append("--best-of-three")
     if opts.mode == "practice":
         cmd.extend(["--advisor", bot, "--advisor-label", room.bot])
     return cmd, env
@@ -374,7 +387,8 @@ def session(data: Path, opts: Options, *, parent: str | None = None, games: int 
     folder.mkdir(parents=True)
     room = LocalRoom(f"Basilisk {opts.model}", opponent_deck=opts.deck, practice=opts.mode == "practice",
                      choices=opts.choices, pending_save=History(data).has_pending,
-                     human_deck=opts.human_deck if parent else None, max_games=games)
+                     human_deck=opts.human_deck if parent else None, max_games=games,
+                     match_snapshot=(lambda: snapshot(folder / "match.sqlite")) if opts.best_of_three else None)
     log = folder / "session.log"
     with table(dist, data / "symbols", room, parent=parent) as (page, url), log.open("wb") as stream:
         cmd, env = command(ROOT, data, folder, room, url, opts, games)
@@ -393,7 +407,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("model", choices=MODELS, nargs="?", help="open a table directly for a smoke test")
     parser.add_argument("--data", type=Path, default=ROOT.parent / "Play data")
     parser.add_argument("--opponent-deck", default="mirror")
-    parser.add_argument("--policy", choices=["sampled", "fast", "argmax"], default="sampled")
+    parser.add_argument("--policy", choices=["sampled", "fast", "deep", "argmax"], default="sampled")
     parser.add_argument("--mode", choices=["evaluation", "practice"], default="evaluation")
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--games", type=int, default=16)

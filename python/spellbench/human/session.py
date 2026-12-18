@@ -38,6 +38,7 @@ from ..bench import definition
 from ..run_secret import RunSecret
 from . import graveyard_order, relay
 from .advisor import Advisor, AdvisorError, scorer_argv
+from .match_clock import MatchClock
 from .server import Hub, make_server
 
 REPO = Path(__file__).resolve().parents[3]
@@ -378,6 +379,27 @@ def native_arguments(doc: dict[str, Any], opponent: str, seat: str, run_dir: Pat
     return extra
 
 
+def match_result(clock: MatchClock, record: dict, result: dict | None, human_seat: str) -> dict:
+    """Local adjudication. The arena retains its raw ledger, including relay and engine shutdowns."""
+    game_id = record["game_id"]
+    bot_seat = "p1" if human_seat == "p0" else "p0"
+    flag_winner = clock.end_game(game_id)
+    reason = (result or {}).get("reason")
+    if flag_winner:
+        classification, reason = "forfeit", "forfeit:timeout"
+        winner = human_seat if flag_winner == "human" else bot_seat
+    elif reason in ("conceded", "connection_lost"):
+        classification, winner = "forfeit", bot_seat
+    elif record["classification"] == "natural" and reason not in ("host_fault", "relay_lost"):
+        classification, reason, winner = "natural", record["reason"], record["winner"]
+    else:
+        # A transport failure, an engine halt or a safety cap is not a player's flag.
+        classification, reason, winner = "halted", "host_fault", None
+    side = None if winner is None else "human" if winner == human_seat else "bot"
+    match = clock.finish(game_id, side, interrupted=classification == "halted")
+    return dict(classification=classification, reason=reason, winner=winner, match=match)
+
+
 def play_picked_games(args: Any, base: dict[str, Any], hub: Hub, server: Any, stop: threading.Event, *, out: Path,
                       name: str, shown: str) -> int:
     """The Manabrew table: each game plays the deck the person picks there (one of the training decks), against
@@ -394,6 +416,10 @@ def play_picked_games(args: Any, base: dict[str, Any], hub: Hub, server: Any, st
     plan = DeckPlan(rotation, args.opponent_deck, list(pool.ORDER), random.Random(f"{name}:opponent-deck"))
     played = 0
     history = None
+    timed = getattr(args, "best_of_three", False)
+    deep = getattr(args, "basilisk_deep", False)
+    locked_decks = None
+    match_over = False
     if getattr(args, "player_history", None):
         from .history import History
 
@@ -401,12 +427,18 @@ def play_picked_games(args: Any, base: dict[str, Any], hub: Hub, server: Any, st
         profile = json.loads((out / "player.json").read_bytes())
         mode = "practice" if args.advisor else "evaluation"
         if (profile["mode"] != mode or profile["model"] != shown
-                or profile["search_mode"] != ("fast" if args.basilisk_fast else "none")
+                or profile["search_mode"] != ("deep" if deep else "fast" if args.basilisk_fast else "none")
+                or profile["settings"].get("best_of_three", False) != timed
+                or timed and profile["settings"].get("bank_minutes") != 25
                 or profile["settings"]["advisor"] != bool(args.advisor)):
             raise SystemExit("The player history settings disagree with this session")
+    if timed:
+        hub.match_clock = MatchClock.create(out / "match.sqlite")
 
     def bot_deck_for(pick: str | None) -> str:
-        return plan.bot(plan.human(pick, played), played)
+        if locked_decks:
+            return locked_decks[1]
+        return plan.bot(plan.human(pick, played), 0 if timed else played)
 
     bridge = manabrew_host.Bridge(hub, relay_url=args.relay_url, relay_key=args.relay_key, room_name=args.room_name,
                                   bot_name=shown, bot_deck=manabrew_host.pool_deck(), bot_deck_for=bot_deck_for,
@@ -415,14 +447,16 @@ def play_picked_games(args: Any, base: dict[str, Any], hub: Hub, server: Any, st
     print(f"  Manabrew: join table '{args.room_name}', pick a training deck, press Start game\n", flush=True)
     picks = out / "runs" / f"{name}.picks.jsonl"
     try:
-        while played < args.games:
+        while played < args.games and not match_over:
             try:
                 start = bridge.next_start()
             except manabrew_host.RelayLost as exc:
                 print(f"\n  Session ended: {exc}. Games recorded so far stay in {out / 'runs'}.", flush=True)
                 return 2
-            human = plan.human(start.get("human_pick"), played)
-            bot = plan.bot(human, played)
+            pick = start.get("human_pick")
+            human, bot = locked_decks or (plan.human(pick, played), bot_deck_for(pick))
+            if timed:
+                locked_decks = (human, bot)
             note = pick_note(start, human)
             human_first = played % 2 == 0
             bridge.dealt = {"human": human, "bot": bot, "differs": bool(note)}
@@ -440,9 +474,15 @@ def play_picked_games(args: Any, base: dict[str, Any], hub: Hub, server: Any, st
                                      line_scorer=getattr(args, "line_scorer", None),
                                      bot_windows=getattr(args, "bot_windows", False),
                                      bot_native=getattr(args, "bot_native", False))
+            secret = RunSecret.generate()
             if getattr(args, "basilisk_fast", False):
                 doc["engine"]["command"].append("--basilisk-fast")
                 next(b for b in doc["bots"] if b["name"] == args.opponent)["command"].append("--basilisk-fast")
+                if deep:
+                    doc["engine"]["command"].append("--basilisk-deep")
+                if timed:
+                    hub.match_clock.start_game(secret.game_id(0))
+                    doc["engine"]["command"].extend(["--match-clock", str(hub.match_clock.path), secret.game_id(0)])
             if args.auto_graveyard_order:
                 hub.set_graveyard_readers(graveyard_order.game_readers(catalog, [human, bot]))
             (out / "runs" / f"{run_name}.config.json").write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
@@ -455,7 +495,7 @@ def play_picked_games(args: Any, base: dict[str, Any], hub: Hub, server: Any, st
             ledger: list[dict[str, Any]] = []
 
             def after_game(row: Any, closer: Any = closer, ledger: list[dict[str, Any]] = ledger) -> None:
-                nonlocal played
+                nonlocal played, match_over
                 record = row.to_json()
                 ledger.append(record)
                 # A rematch may request its random deck as soon as the result
@@ -464,9 +504,14 @@ def play_picked_games(args: Any, base: dict[str, Any], hub: Hub, server: Any, st
                 closer(row)
                 if history is not None:
                     result = next((r for r in reversed(hub.results) if r.get("game_id") == record["game_id"]), None)
-                    reason = person_end(result, record) or record["reason"]
-                    history.finish(attempt, classification=record["classification"], reason=reason,
-                                   winner=record["winner"])
+                    if timed:
+                        summary = match_result(hub.match_clock, record, result, "p0" if human_first else "p1")
+                        match_over = summary["match"]["over"]
+                        history.finish(attempt, **summary)
+                    else:
+                        reason = person_end(result, record) or record["reason"]
+                        history.finish(attempt, classification=record["classification"], reason=reason,
+                                       winner=record["winner"])
                 raise OneGame()
 
             before = (hub.game or {}).get("game_id")  # the last game the play server began (None: none yet)
@@ -476,7 +521,7 @@ def play_picked_games(args: Any, base: dict[str, Any], hub: Hub, server: Any, st
                 if mode == "evaluation":
                     hub.start_evaluation_history(history, attempt)
             try:
-                runner.run_tournament(runner.TournamentConfig.from_json(doc), run_secret=RunSecret.generate(),
+                runner.run_tournament(runner.TournamentConfig.from_json(doc), run_secret=secret,
                                       allocation=Allocation.unmeasured(1), on_game=after_game)
             except OneGame:
                 pass
@@ -493,8 +538,13 @@ def play_picked_games(args: Any, base: dict[str, Any], hub: Hub, server: Any, st
                 return 2
             finally:
                 if history is not None and not ledger:
-                    began = (hub.game or {}).get("game_id") != before
-                    history.interrupt(attempt, reason="session_failed" if began else "start_failed")
+                    if timed:
+                        failed = {"game_id": secret.game_id(0), "classification": "halted"}
+                        history.finish(attempt, **match_result(hub.match_clock, failed, None,
+                                                               "p0" if human_first else "p1"))
+                    else:
+                        began = (hub.game or {}).get("game_id") != before
+                        history.interrupt(attempt, reason="session_failed" if began else "start_failed")
             if not ledger or (hub.game or {}).get("game_id") != ledger[0]["game_id"]:
                 # Failure to launch the engine can produce a ledger row before
                 # the human relay even starts. There is no Hub game to close.
@@ -503,7 +553,7 @@ def play_picked_games(args: Any, base: dict[str, Any], hub: Hub, server: Any, st
                 bridge.refuse_start(message)
                 return 2
             final = next((r for r in reversed(hub.results) if r.get("game_id") == (hub.game or {}).get("game_id")), None)
-            ended = person_end(final, ledger[0] if ledger else None)
+            ended = person_end(final, None if timed else ledger[0])
             if ended:  # the arena's ledger can only say forfeit:agent_error for this; the session says why
                 with (out / "runs" / f"{name}.ends.jsonl").open("a", encoding="utf-8") as stream:
                     stream.write(json.dumps({"game": played, "run": run_name, "game_id": final["game_id"],
@@ -516,6 +566,8 @@ def play_picked_games(args: Any, base: dict[str, Any], hub: Hub, server: Any, st
         hub.close_advisor()
         stop.set()
         server.shutdown()
+        if timed:
+            hub.match_clock.close()
     return 0
 
 
@@ -564,7 +616,8 @@ def main(argv: list[str] | None = None) -> int:
                              "factor), at most about 4 s of drawing per state. 0: only stack changes, 0.2 s apart. "
                              "The engine and the bot never wait for it; the prompt of your next decision comes after "
                              "the drawing, and your decision clock runs from when the engine asks, so that drawing "
-                             "counts against your bank; nothing is waited for while your bank is under two minutes")
+                             "counts against your bank; nothing is waited for while your bank is under two minutes. "
+                             "With --best-of-three the clock starts when the prompt is sent, after drawing")
     parser.add_argument("--full-priority", action="store_true",
                         help="manabrew, London human engine: you get priority in every step the rules give it (upkeep, "
                              "draw, beginning of combat, combat damage, end of combat, the end step) and while your own "
@@ -603,7 +656,16 @@ def main(argv: list[str] | None = None) -> int:
                              "(no client countdown; the client's Full control then has nothing to act on)")
     parser.add_argument("--player-history", type=Path, help="record games with the portable player's session profile")
     parser.add_argument("--basilisk-fast", action="store_true", help="use Fast search for the London bot seat")
+    parser.add_argument("--basilisk-deep", action="store_true", help="use deeper Basilisk 4 search")
+    parser.add_argument("--best-of-three", action="store_true",
+                        help="portable Basilisk 4 match, 25 minutes per player shared across up to three games")
     args = parser.parse_args(argv)
+    if (args.basilisk_deep or args.best_of_three) and not (args.basilisk_fast and args.opponent == "basilisk-4"):
+        parser.error("--basilisk-deep and --best-of-three require --opponent basilisk-4 and --basilisk-fast")
+    if args.best_of_three:
+        if not args.player_history:
+            parser.error("--best-of-three requires --player-history")
+        args.games = 3
     if args.player_history and args.client != "manabrew":
         parser.error("--player-history needs --client manabrew")
     if args.basilisk_fast and not (args.bot_native and args.bot_windows and args.full_priority
@@ -651,6 +713,11 @@ def main(argv: list[str] | None = None) -> int:
                               run_dir=run_dir, python=python, decision_log=out / "decision-logs",
                               bank_minutes=args.bank_minutes,
                               decks=[d.strip() for d in args.decks.split(",")] if args.decks else None)
+    if args.best_of_three:
+        # Only safety limits. A host step can include many native questions, and a
+        # human relay call can include display pacing before a prompt is delivered.
+        config_doc["time_control"].update(bank_ms=3_600_000, max_decision_ms=3_600_000,
+                                          engine_step_ms=3_600_000, increment_ms=0)
     config_path = out / "runs" / f"{name}.config.json"
     config_path.parent.mkdir(parents=True, exist_ok=True)
     config_path.write_text(json.dumps(config_doc, indent=1) + "\n", encoding="utf-8")
@@ -681,7 +748,8 @@ def main(argv: list[str] | None = None) -> int:
     shown = board.bot(args.opponent).display.label
     hub = Hub(log_dir=out / "decision-logs", games_total=games_total, opponent=shown, banner=args.game_banner or None,
               evaluation_history=bool(args.player_history and not args.advisor),
-              label=f"{games_total} games vs {args.opponent}, {args.bank_minutes}-minute bank",
+              label=("Best of three, 25 minutes each" if args.best_of_three else
+                     f"{games_total} games vs {args.opponent}, {args.bank_minutes}-minute bank"),
               record_root=None if args.no_record else out / "engine-records" / "hot",
               real_action_stops=args.client == "manabrew", advisor=advisor, full_priority=args.full_priority,
               bot_windows=args.bot_windows,
