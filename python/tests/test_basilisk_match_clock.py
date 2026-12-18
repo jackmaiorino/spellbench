@@ -58,6 +58,47 @@ class MatchTests(unittest.TestCase):
         self.assertEqual(hub.game_over["winner"], "p0")
         self.assertEqual(clock.snapshot(self.path)["winner"], "bot")
 
+    def test_first_answer_stops_clock_and_cannot_be_replaced(self):
+        hub = self.hub()
+        hub.pending["context"] = {"kind": "priority"}
+        hub.pending["candidates"].append({"id": 4, "kind": "pass"})
+        with hub.cond, patch.object(clock.time, "monotonic_ns", return_value=0) as now:
+            hub.presented(13)
+            now.return_value = 999 * clock.MS
+            self.assertIsNone(hub.answer_with(13, 3))
+            now.return_value = 1001 * clock.MS
+            self.assertEqual(hub.answer_with(13, 4), "stale decision")
+            self.assertEqual(hub.pass_turn(13), "stale decision")
+            self.assertEqual(hub.pass_with(13), "stale decision")
+            self.assertEqual(hub.plan_with(13, {"kind": "attack"}), "stale decision")
+            self.assertEqual(hub.control("skip_turn", {}), "stale decision")
+            self.assertEqual(hub.answer, 3)
+            self.assertIsNone(hub.plan)
+            self.assertIsNone(hub.skip)
+            self.assertEqual(clock.snapshot(self.path)["human_ms"], 1)
+
+    def test_natural_result_survives_late_disconnect_or_concession(self):
+        hub = self.hub()
+        for game, late in (("g", "connection_lost"), ("g2", "conceded")):
+            if game == "g2":
+                hub.match_clock.start_game(game)
+            row = dict(game_id=game, classification="natural", winner="p1", reason="game_over")
+            final = dict(game_id=game, reason=late, seat="p1", result="loss")
+            result = session.match_result(hub.match_clock, row, final, "p1")
+            self.assertEqual((result["classification"], result["winner"]), ("natural", "p1"))
+            self.assertEqual((final["result"], final["reason"]), ("win", "game_over"))
+            self.assertIsNone(session.person_end(final, None))
+        self.assertEqual(result["match"]["winner"], "human")
+
+    def test_concurrent_concession_cannot_add_time_to_the_bank(self):
+        hub = self.hub(clock.BANK_MS)
+        with patch.object(clock.time, "monotonic_ns", return_value=10) as now:
+            with self.assertRaises(clock.GameStopped):
+                with hub.match_clock.search("g", Mock()):
+                    now.return_value = 9  # end_game sampled first, then waited for the lock
+                    hub.match_clock.end_game("g")
+        self.assertEqual(clock.snapshot(self.path)["bot_ms"], clock.BANK_MS)
+
     def test_no_click_required(self):
         hub = self.hub(35)
         ended = threading.Event()

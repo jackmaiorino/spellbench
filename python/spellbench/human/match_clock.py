@@ -42,7 +42,9 @@ def snapshot(path: Path) -> dict | None:
 def _stop(state: dict, now: int) -> None:
     side = state["active"]
     if side:
-        state[side] = max(0, state["deadline"] - now)
+        # A concession can sample its timestamp just before a concurrent
+        # engine question acquires the database lock and starts this clock.
+        state[side] = min(state[side], max(0, state["deadline"] - now))
         state["active"] = None
         if not state[side]:
             state.update(over=True, reason="timeout", winner="bot" if side == "human" else "human")

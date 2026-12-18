@@ -1609,9 +1609,16 @@ class Hub:
                 "game_over": self.game_over, "stops": self.stops, "skip": self.skip, "now": _ms(),
                 "phases": list(PHASE_STEPS), "pass_mode": self.pass_mode_view()}
 
+    def _open_prompt(self) -> dict[str, Any] | None:
+        # While choose() wakes, a duplicate packet can still have the same
+        # sequence. The accepted answer has already stopped the match clock.
+        if self.match_clock and self.answer is not None:
+            return None
+        return self.pending
+
     def answer_with(self, seq: int, candidate_id: int) -> str | None:
         with self.cond:
-            pending = self.pending
+            pending = self._open_prompt()
             if pending is None or pending["seq"] != seq:
                 return "stale decision"
             chosen = next((c for c in pending["candidates"] if c["id"] == candidate_id), None)
@@ -1648,7 +1655,7 @@ class Hub:
 
     def plan_with(self, seq: int, plan: Mapping[str, Any]) -> str | None:
         with self.cond:
-            pending = self.pending
+            pending = self._open_prompt()
             if pending is None or pending["seq"] != seq:
                 return "stale decision"
             kind = plan.get("kind")
@@ -1680,7 +1687,7 @@ class Hub:
         ``exhaust_stack`` (the button pressed while a spell is on the stack) pass every priority until the stack is
         empty instead."""
         with self.cond:
-            pending = self.pending
+            pending = self._open_prompt()
             if pending is None or pending["seq"] != seq:
                 return "stale decision"
             if (pending.get("context") or {}).get("kind") != "priority":
@@ -1696,7 +1703,7 @@ class Hub:
         ``_stops_here``). ``exhaust_stack``: pass every priority until the stack is empty or holds an object that was
         not there now."""
         with self.cond:
-            pending = self.pending
+            pending = self._open_prompt()
             if pending is None or pending["seq"] != seq:
                 return "stale decision"
             if (pending.get("context") or {}).get("kind") != "priority":
@@ -1878,6 +1885,8 @@ class Hub:
             if action in ("start", "next"):
                 self.ready = True
             elif action in ("pass_turn", "skip_turn"):
+                if self.pending is not None and self._open_prompt() is None:
+                    return "stale decision"
                 observation = self.observation or {}
                 self.skip = {"turn": observation.get("turn"), "active": observation.get("active_seat"),
                              "hard": action == "skip_turn"}

@@ -388,10 +388,13 @@ def match_result(clock: MatchClock, record: dict, result: dict | None, human_sea
     if flag_winner:
         classification, reason = "forfeit", "forfeit:timeout"
         winner = human_seat if flag_winner == "human" else bot_seat
+    elif record["classification"] == "natural":
+        # A concession or disconnect may arrive while the arena is already
+        # notifying seats of the result. Reconcile the hub and the ends log.
+        person_end(result, record)
+        classification, reason, winner = "natural", record["reason"], record["winner"]
     elif reason in ("conceded", "connection_lost"):
         classification, winner = "forfeit", bot_seat
-    elif record["classification"] == "natural" and reason not in ("host_fault", "relay_lost"):
-        classification, reason, winner = "natural", record["reason"], record["winner"]
     else:
         # A transport failure, an engine halt or a safety cap is not a player's flag.
         classification, reason, winner = "halted", "host_fault", None
