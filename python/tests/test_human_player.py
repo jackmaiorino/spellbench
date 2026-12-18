@@ -256,6 +256,36 @@ def test_history_download_is_local_excludes_active_and_practice_and_survives_res
     assert history.History(tmp_path).summary()["evaluation"]["completed"] == 1
 
 
+@pytest.mark.parametrize("path,authorized,missing,status", [
+    ("/rematch", False, 0, 403), ("/export", True, 0, 200), ("/stop", True, 0, 200),
+    ("/stop", True, 1, 400),
+])
+def test_launcher_reads_the_post_body_before_responding(tmp_path, path, authorized, missing, status):
+    # Closing with unread bytes can reset the connection on Windows.
+    data = history.History(tmp_path)
+    save(data, runtime(tmp_path))
+    controller = player.Controller(tmp_path, data, None)
+    body = b'{"game_id":"first","human_deck":"Burn"}' if path == "/rematch" else b"{}"
+    request = f"POST {path} HTTP/1.1\r\nContent-Length: {len(body) + missing}\r\n\r\n".encode() + body
+    replies = []
+
+    class Page(player.handler(controller, "http://127.0.0.1:9009")):
+        def setup(self):
+            self.rfile = io.BytesIO(request)
+            self.wfile = io.BytesIO()
+
+        def _api(self):
+            return authorized
+
+        def send_response(self, code, message=None):
+            replies.append((code, self.rfile.tell()))
+            super().send_response(code, message)
+
+    Page(None, ("127.0.0.1", 0), None)
+    assert replies == [(status, len(request))]
+    assert controller.stop.is_set() == (path == "/stop" and status == 200)
+
+
 def test_play_again_is_bound_to_the_saved_game_and_rechecks_the_deck(tmp_path):
     controller = player.Controller(tmp_path, history.History(tmp_path), None)
     controller.page = "http://127.0.0.1:1234/lobby"

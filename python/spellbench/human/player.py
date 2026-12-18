@@ -172,6 +172,8 @@ def handler(player: Controller, origin: str):
             .replace("__LISTS__", json.dumps(lists).replace("<", r"\u003c")).encode())
 
     class PlayerPage(BaseHTTPRequestHandler):
+        timeout = 10
+
         def log_message(self, *args):
             pass
 
@@ -216,15 +218,24 @@ def handler(player: Controller, origin: str):
                 self._send(404, b"{}")
 
         def do_POST(self) -> None:
-            if not self._api():
-                self._send(403, b"{}")
-                return
+            authorized = self._api()
             try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                length = -1
+            try:
+                # Windows can reset the connection if we reply and close with
+                # unread bytes, even for a rejection or the {} on export/stop.
+                body = self.rfile.read(length) if 0 < length < 1024 else b""
+                if not authorized:
+                    self._send(403, b"{}")
+                    return
+                if len(body) != length:
+                    raise ValueError("Invalid request length.")
                 if self.path in ("/start", "/concede", "/rematch"):
-                    length = int(self.headers.get("Content-Length", "-1"))
-                    if not 0 < length < 1024:
+                    if not body:
                         raise ValueError("Select game settings and try again.")
-                    opts = json.loads(self.rfile.read(length))
+                    opts = json.loads(body)
                     if self.path in ("/concede", "/rematch"):
                         if not isinstance(opts, dict) or not isinstance(opts.get("game_id"), str):
                             raise ValueError("Missing game ID.")
