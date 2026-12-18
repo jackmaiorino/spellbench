@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from html import escape
 
-RELEASE = "play-v1.1.0"
+RELEASE = "play-v1.2.0"
 ARCHIVE = "Basilisk-Windows-x64.zip"
 
 STYLE = """
@@ -139,14 +139,24 @@ def body(repo: str) -> str:
     <p>Each ZIP includes <strong>all finished Eval games</strong> from this folder. It saves conceded games separately and lists interruptions.
     Practice and in-progress games stay out. Nothing is submitted automatically.</p>
     <h3>Which bot should I pick?</h3>
-    <p><strong>Basilisk 4</strong> is the newest model here. <strong>Fast search</strong> compares possible moves
-    by playing ahead. It was tested for strength with <strong>Basilisk 3</strong> and is experimental with 4.</p>
+    <p>Start with <strong>Basilisk 4</strong> and <strong>Fast search</strong>. The bot plays ahead to compare
+    two possible moves. On Basilisk 4 you can also try <strong>Deep search</strong>, an experimental option
+    that doubles the lookahead. It can take longer.</p>
     <p>For quicker turns, <strong>Sample moves</strong> lets the model vary its play.
     <strong>Top choice</strong> takes its highest-scoring move. Both skip search.</p>
   </aside>
 </div>
 <section class="play-help">
   <h2>Help and privacy</h2>
+  <details><summary>How do I play a timed match?</summary>
+    <p>Choose <strong>Basilisk 4</strong> with <strong>Fast search</strong> or <strong>Deep search</strong>.
+    Check <strong>Best of three</strong> and click <strong>Start match</strong>. You each get
+    <strong>25 minutes</strong> for the entire match. The arrow marks the running clock.
+    Running out of time loses the match, even if you’re ahead.</p>
+    <p>Click <strong>Play next game</strong> between games. You alternate who plays first and keep the same
+    decks without sideboarding. The first player to two wins takes the match. After three games, the higher
+    score wins and a tie is a draw. Setup, display pauses and breaks between games use no time.
+    If you close the tab during your decision, your clock keeps running.</p></details>
   <details><summary>How do I attack, block or pass?</summary>
     <p>Click an attacker and its target, then confirm with the single sword button. To block, pick your blocker
     and the attacker it will block, then confirm. Hover over an icon for its label.</p>
@@ -155,7 +165,8 @@ def body(repo: str) -> str:
   <details><summary>What’s in my export?</summary>
     <p>Each finished or conceded game includes decks, seats, bot settings, result and a record of your decisions.
     That can include your hand, the board you saw, legal moves, answers and timing.
-    A random player ID links exports from the same folder. The ZIP omits your name, computer paths and the bot’s hidden cards.</p>
+    A random player ID links exports from the same folder. Timed games include the score, remaining times and
+    a random match ID. The ZIP omits your name, computer paths and the bot’s hidden cards.</p>
     <p>Share only <strong>Basilisk-Eval.zip</strong>. Keep the <strong>Play data</strong> folder private.
     It contains local logs and game files that can include hidden cards. Eval is for voluntary feedback.</p></details>
   <details><summary>Which decks and rules can I use?</summary>
@@ -165,7 +176,7 @@ def body(repo: str) -> str:
     This table supports the built-in decks only. To pick a different opponent deck, change <strong>Basilisk’s deck</strong>
     before you start. <strong>View deck lists</strong> shows the cards in each deck.</p></details>
   <details><summary>How do I play again, change bots or quit?</summary>
-    <p>Finish or concede a game. On the result screen, choose <strong>Your next deck</strong> and click
+    <p>For single games, finish or concede a game. On the result screen, choose <strong>Your next deck</strong> and click
     <strong>Play again</strong> to alternate who plays first. <strong>Change setup</strong> opens a new matchup
     with you on the play. Each table supports up to 16 games. <strong>Display speed</strong>
     changes pauses between plays. The bot’s search effort stays the same.</p>

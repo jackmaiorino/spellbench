@@ -343,6 +343,7 @@ class Bridge:
                 self._maybe_start()
                 self._reseat_bot()
             elif kind == "GameStarted":
+                self._cancel_grace()
                 # This deal confirms the bot joined. The retry cooldown for that
                 # join must never suppress the next seat after a quick concession.
                 self._bot_join_at = 0.0
@@ -608,7 +609,8 @@ class Bridge:
                           f"the table and press Start for the next game.", flush=True)
                 return None  # the game is over now: the next pump sends the client its end
         over = state.get("game_over")
-        self._bank(state, over)
+        if not getattr(self.hub, "match_clock", None):
+            self._bank(state, over)
         # The positions the session passed through are drawn in order, even when it answered them at once and the
         # engine has moved on: an opponent's spell is on the board before it resolves. With pacing every position whose
         # board differs is drawn, none left out (``_push_paced``); without it, the newest stack changes, as always.
@@ -643,6 +645,7 @@ class Bridge:
         self._send_advice(state, bool(over))
         self._send_pass_mode(state, bool(over))
         if over and self.game_id and getattr(self, "_ended", None) != game.get("game_id"):
+            self._cancel_grace()
             self._ended = game.get("game_id")
             self._envelope({"kind": "prompt", "forPlayer": self.seats.pid(game.get("seat")),
                             "prompt": {"promptId": 1_000_000 + len(state.get("results") or []),
@@ -791,6 +794,8 @@ class Bridge:
         if isinstance(source, Mapping) and source.get("object_id"):
             self._source_of(prompt, source, observation)
         self._envelope({"kind": "prompt", "forPlayer": me, "prompt": prompt})
+        if getattr(self.hub, "match_clock", None):
+            self.hub.presented(pending["seq"])
 
     def _source_of(self, prompt: dict[str, Any], source: Mapping[str, Any], observation: Mapping[str, Any]) -> None:
         """The card a choice comes from, for the client's card art and casting arrow. A choice is made while its spell
@@ -886,6 +891,10 @@ class Bridge:
 
     def _grace_over(self, game_id: Any) -> None:
         with self.lock:
+            # A cancelled callback may already be waiting for this lock. It
+            # must never consume a later disconnect, even in the same game.
+            if self._grace is not threading.current_thread():
+                return
             self._grace = None
             if game_id is not None and (self.hub.game or {}).get("game_id") != game_id:
                 return  # another game now: the one this wait was for is over

@@ -50,6 +50,7 @@ class Controller:
         self.room = None
         self.page = self.error = None
         self.last_result = None
+        self.last_match = None
         self.options = Options()
         self.progress = ""
 
@@ -58,7 +59,7 @@ class Controller:
             if self.thread is not None:
                 raise ValueError("Close the current table before changing settings.")
             self.options = options
-            self.last_result = None
+            self.last_result = self.last_match = None
             self.stop.clear()
             self.error = None
             self.progress = "Opening Manabrew…"
@@ -83,10 +84,21 @@ class Controller:
             with self.lock:
                 # The session exits on its last game. Keep that receipt and
                 # the export button available until the user returns to setup.
-                if self.room and not self.stop.is_set() and not self.error:
-                    self.last_result = self.room.finished_id
+                room = self.room
                 self.page = self.room = self.thread = None
                 self.history.recover_interrupted()
+                if room and not self.stop.is_set() and not self.error:
+                    with room.lock:
+                        self.last_result = room.finished_id
+                        if room.match_snapshot:
+                            # The host can exit after writing the result but before
+                            # its final EndGame has reached the local relay.
+                            self.last_result = self.last_result or (room.game or {}).get("game_id")
+                            self.last_match = room.match_snapshot()
+                            if self.last_match is None and self.last_result:
+                                receipt = self.history.overview(self.last_result)["receipt"]
+                                if receipt and "match" in receipt:
+                                    self.last_match = {k: v for k, v in receipt["match"].items() if k != "match_id"}
 
     def close(self, *, exiting: bool = False) -> None:
         with self.lock:
@@ -97,7 +109,7 @@ class Controller:
                     if self.room.saving():
                         raise ValueError("Wait for the game result to save.")
                     self.room.closing = True
-            self.last_result = None
+            self.last_result = self.last_match = None
             self.stop.set()
             thread = self.thread
         if thread is not None:
@@ -124,7 +136,8 @@ class Controller:
             game_id = None
             finished_id = self.last_result
             can_rematch = False
-            number = 1
+            match = self.last_match
+            number = match["game"] if match else 1
             matchup = None
             suggestion = None
             hand_hint = False
@@ -134,9 +147,11 @@ class Controller:
                     in_game = self.room.game is not None
                     saving = self.room.saving()
                     number = self.room.round
+                    if self.room.match_snapshot:
+                        match = self.room.match_snapshot()
                     if not saving:
                         finished_id = self.room.finished_id
-                        can_rematch = bool(finished_id and number < self.room.max_games)
+                        can_rematch = self.room.can_rematch(match)
                     if in_game and self.room.game.get("player_decks"):
                         matchup = [decks.catalog_id(d["deck_name"]) for d in self.room.game["player_decks"]]
                     if in_game and "state" in self.room.replay:
@@ -157,7 +172,7 @@ class Controller:
             page = f"{self.page}?round={number}" if self.page else None
             return {"running": self.thread is not None, "page": page, "in_game": in_game or saving,
                     "finished_id": finished_id, "can_rematch": can_rematch, "round": number, "matchup": matchup,
-                    "saving": saving, "error": self.error, "progress": self.progress,
+                    "match": match, "saving": saving, "error": self.error, "progress": self.progress,
                     "prompt_type": prompt.get("input", {}).get("type"), "prompt_id": prompt.get("promptId"),
                     "game_id": game_id, "options": asdict(self.options), "suggestion": suggestion,
                     "hand_hint": hand_hint}
@@ -243,7 +258,7 @@ def handler(player: Controller, origin: str):
                             player.rematch(opts["game_id"], opts.get("human_deck"))
                         else:
                             player.concede(opts["game_id"])
-                    elif not isinstance(opts, dict) or set(opts) != set(asdict(Options())):
+                    elif not isinstance(opts, dict) or (set(opts) | {"best_of_three"}) != set(asdict(Options())):
                         raise ValueError("Choose all game settings.")
                     else:
                         player.start(Options(**opts), origin)

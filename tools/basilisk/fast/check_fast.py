@@ -82,8 +82,10 @@ def bridge_process(executable, config):
         check(child.returncode == 0, "bridge failed")
 
 
-def check_bridge(executable, scorer, digest, bot):
+def check_bridge(executable, scorer, digest, bot, *, deep=False, expired_at=None):
     config = dict(seat=bot, scorer_config=str(scorer.resolve()), model_state_sha256=digest, seed=997)
+    if deep:
+        config["deep"] = True
     other = "p1" if bot == "p0" else "p0"
     seats = ["p0", "p1"]
     game = "fast-check"
@@ -108,7 +110,8 @@ def check_bridge(executable, scorer, digest, bot):
             if view["acting_seat"] == bot:
                 for override in ({"game_id": "different"}, {"expected_step": step + 1}, {"seat": bot}):
                     check(request("private_fast", **(args | override))["response_type"] == "error", "invalid pick allowed")
-                candidate = request("private_fast", **args)
+                budget = {"search_budget_ms": 0} if step == expired_at else {}
+                candidate = request("private_fast", **args, **budget)
                 check(candidate["response_type"] == "private_fast", "pick failed")
                 retry = request("private_fast", **args)
                 check(candidate | {"request_id": retry["request_id"]} == retry, "retry drew again")
@@ -116,11 +119,16 @@ def check_bridge(executable, scorer, digest, bot):
                 check(candidate["model_state_sha256"] == digest, "wrong policy digest")
                 questions += 1
                 stats = candidate["counters"]
-                check(stats["questions"] == questions and stats["transitions"] <= 16000, "incorrect accounting")
+                cap = 32000 if deep else 16000
+                check(stats["questions"] == questions and stats["transitions"] <= cap, "incorrect accounting")
                 selected = view["candidates"][candidate["candidate_id"]]
+                if step == expired_at:
+                    check(stats["transitions"] == stats["worlds"] == stats["switches"] == 0,
+                          "an expired search consumed work or changed the live move")
+                    return step
                 if rejected and stats["worlds"] > 0 and stats["transitions"] > 0:
-                    print(f"Fast bridge {bot} passed", stats)
-                    return
+                    print(f"{'Deep' if deep else 'Fast'} bridge {bot} passed", stats)
+                    return step
             else:
                 check(request("private_fast", **args)["response_type"] == "error", "queried the human seat")
                 rejected = True
@@ -145,3 +153,5 @@ if __name__ == "__main__":
     if options.bridge:
         for seat in ("p0", "p1"):
             check_bridge(*native, seat)
+            first = check_bridge(*native, seat, deep=True)
+            check_bridge(*native, seat, deep=True, expired_at=first)

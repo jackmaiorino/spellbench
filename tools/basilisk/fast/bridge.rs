@@ -17,6 +17,7 @@ impl SpellbenchBridgeServerV1 {
         request_id: &str,
         game_id: &str,
         step: u64,
+        search_budget_ms: Option<u32>,
     ) -> Value {
         let reject =
             |message| error_response_value_v1(Some(request_id), "malformed_request", message);
@@ -35,8 +36,12 @@ impl SpellbenchBridgeServerV1 {
         let Some(lockstep) = game.flat_v4.as_ref() else {
             return reject("Fast requires native rows");
         };
-        let Ok(candidate_id) = fast.answer(lockstep.fast_session(), step, &game.flat_v4_rows)
-        else {
+        let Ok(candidate_id) = fast.answer(
+            lockstep.fast_session(),
+            step,
+            &game.flat_v4_rows,
+            search_budget_ms,
+        ) else {
             return reject("Fast requires the configured bot's turn and a valid policy decision");
         };
         json!({

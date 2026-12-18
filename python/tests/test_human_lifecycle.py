@@ -74,6 +74,31 @@ def test_the_relay_giving_up_a_dropped_seat_is_a_lost_connection() -> None:
     assert bridge.hub.game_over["reason"] == "connection_lost"
 
 
+def test_reconnect_grace_cannot_carry_into_the_next_game() -> None:
+    bridge = bridge_in_game()
+    bridge.DISCONNECT_GRACE_S = 60
+    dropped = {"type": "PlayerDisconnected", "username": "human"}
+    bridge._on_host(None, dropped)
+    old = bridge._grace
+    assert old is not None
+    bridge.hub.concede("conceded")
+    bridge._push(bridge.hub.state())
+    assert end_game_sent(bridge) and bridge._grace is None
+    bridge._on_host(None, {"type": "GameStarted", "game_id": "g-2", "player_order": ["human", "Basilisk 2"]})
+    bridge._on_host(None, dropped)  # disconnect before the new arena game has appeared
+    fresh = bridge._grace
+    try:
+        assert fresh is not None and fresh is not old
+        old.function(*old.args)  # previous timer was already waiting on the bridge lock
+        assert bridge._grace is fresh and bridge._gone is None
+        bridge._on_host(None, {"type": "PlayerConnected", "username": "human"})
+        assert bridge._grace is None
+        fresh.function(*fresh.args)
+        assert bridge._gone is None
+    finally:
+        bridge._cancel_grace()
+
+
 def test_a_player_who_is_not_the_person_leaving_changes_nothing() -> None:
     bridge = bridge_in_game()
     bridge._on_host(None, {**PERSON, "username": "Basilisk 2"})

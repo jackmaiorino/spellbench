@@ -15,10 +15,38 @@ use crate::spellbench_scorer_v1::{
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 const WIN: i32 = 1000;
 const CAP: u64 = 16_000;
 const CHECKS: u64 = 4;
+
+// Fixed work in untimed games. A match can also end a comparison early
+// without changing which move the live policy originally sampled.
+#[derive(Clone, Copy)]
+struct Search {
+    proposal: u32,
+    check: u32,
+    cap: u64,
+}
+
+const FAST: Search = Search {
+    proposal: 8,
+    check: 16,
+    cap: CAP,
+};
+const DEEP: Search = Search {
+    proposal: 16,
+    check: 32,
+    cap: CAP * 2,
+};
+
+fn check_time(deadline: Option<Instant>) -> Result<(), PlayErr> {
+    if deadline.is_some_and(|end| Instant::now() >= end) {
+        return Err(PlayErr::Truncated);
+    }
+    Ok(())
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -27,6 +55,8 @@ struct Config {
     scorer_config: PathBuf,
     model_state_sha256: String,
     seed: u64,
+    #[serde(default)]
+    deep: bool,
 }
 
 #[derive(Default, Serialize)]
@@ -49,6 +79,8 @@ pub(crate) struct Fast {
     us: Policy,
     them: Policy,
     prior: DeckPrior,
+    search: Search,
+    deadline: Option<Instant>,
     meter: Meter,
     cached: Option<(u64, Result<u32, ()>)>,
 }
@@ -101,6 +133,7 @@ impl Fast {
             live.fork_for_search_v1()
                 .map_err(|_| "cannot fork Fast policy")
         };
+        let search = if c.deep { DEEP } else { FAST };
         Ok(Self {
             focal,
             digest: identity.state_sha256,
@@ -111,14 +144,22 @@ impl Fast {
             them: fork()?,
             live,
             prior: DeckPrior::new(&(0..9).collect::<Vec<_>>()),
-            meter: Meter::new(CAP),
+            search,
+            deadline: None,
+            meter: Meter::new(search.cap),
             cached: None,
         })
     }
 
     // A repeated query must not consume another policy draw or budget, even
     // if the first call faulted. Each Fast instance serves exactly one game.
-    pub(crate) fn answer(&mut self, root: &Session, step: u64, rows: &[u32]) -> Result<u32, ()> {
+    pub(crate) fn answer(
+        &mut self,
+        root: &Session,
+        step: u64,
+        rows: &[u32],
+        search_budget_ms: Option<u32>,
+    ) -> Result<u32, ()> {
         let d = decision(root).ok_or(())?;
         if d.step != step || acting(&d) != self.focal || rows.len() != d.legal_action_count as usize
         {
@@ -132,6 +173,8 @@ impl Fast {
                 return Err(());
             }
         }
+        self.deadline =
+            search_budget_ms.map(|ms| Instant::now() + Duration::from_millis(ms.into()));
         self.stats.questions += 1;
         let result = self
             .pick(root, d.legal_action_count)
@@ -184,11 +227,11 @@ impl Fast {
             root: format!("{}/{}", self.stream, self.eligible),
         };
         match self.confirm(root, &seeds, [raw, other]) {
-            Ok(true) => {
+            Ok(true) if check_time(self.deadline).is_ok() => {
                 self.stats.switches += 1;
                 Ok(other)
             }
-            Ok(false) | Err(PlayErr::Truncated) => Ok(raw),
+            Ok(_) | Err(PlayErr::Truncated) => Ok(raw),
             Err(e) => Err(e),
         }
     }
@@ -199,7 +242,8 @@ impl Fast {
         seeds: &RootSeeds,
         moves: [u32; 2],
     ) -> Result<bool, PlayErr> {
-        let Some(delta) = self.pair(root, seeds, moves, "proposal", 0, 8)? else {
+        let Some(delta) = self.pair(root, seeds, moves, "proposal", 0, self.search.proposal)?
+        else {
             return Ok(false);
         };
         if delta < 30 {
@@ -207,7 +251,7 @@ impl Fast {
         }
         let (mut gain, mut loss) = (0, 0);
         for i in 0..CHECKS {
-            let Some(delta) = self.pair(root, seeds, moves, "check", i, 16)? else {
+            let Some(delta) = self.pair(root, seeds, moves, "check", i, self.search.check)? else {
                 return Ok(false);
             };
             gain += delta.max(0);
@@ -229,6 +273,7 @@ impl Fast {
         index: u64,
         horizon: u32,
     ) -> Result<Option<i32>, PlayErr> {
+        check_time(self.deadline)?;
         let seed = seeds.get(Purpose::Select, phase, index, b"world");
         let Ok(mut world) = root.kernel_search_redeterminized_clone_hooked_v4(
             seed,
@@ -272,6 +317,7 @@ impl Fast {
         let mut depth = 0;
         let mut d = decision(&session).ok_or_else(|| PlayErr::Fault("missing decision".into()))?;
         loop {
+            check_time(self.deadline)?;
             self.meter.charge()?;
             session
                 .step(d.episode_id, d.step, action)
@@ -366,6 +412,18 @@ fn alternative(raw: u32, logits: &[f32], value: f32, tactical: bool) -> Option<u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn match_deadline_abandons_incomplete_comparisons_only() {
+        assert_eq!(check_time(None), Ok(()));
+        assert_eq!(check_time(Some(Instant::now())), Err(PlayErr::Truncated));
+        assert_eq!(
+            check_time(Some(Instant::now() + Duration::from_secs(60))),
+            Ok(())
+        );
+        assert_eq!((FAST.proposal, FAST.check, FAST.cap), (8, 16, 16_000));
+        assert_eq!((DEEP.proposal, DEEP.check, DEEP.cap), (16, 32, 32_000));
+    }
 
     #[test]
     fn unknown_opponent_registration_is_replaced_by_the_public_prior() {

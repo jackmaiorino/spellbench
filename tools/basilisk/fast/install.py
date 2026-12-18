@@ -64,6 +64,8 @@ impl Default for SpellbenchBridgeServerV1 {""")
         request_id: String,
         game_id: String,
         expected_step: u64,
+        #[serde(default)]
+        search_budget_ms: Option<u32>,
     },
     /// Human play only: the advisor's planned line, played on a clone of""")
     replace(BRIDGE, "            | SpellbenchRequestV1::PrivateLine { request_id, .. }", """            | SpellbenchRequestV1::PrivateFast { request_id, .. }
@@ -72,8 +74,9 @@ impl Default for SpellbenchBridgeServerV1 {""")
                 request_id,
                 game_id,
                 expected_step,
+                search_budget_ms,
                 ..
-            } => self.handle_private_fast(request_id, game_id, *expected_step),
+            } => self.handle_private_fast(request_id, game_id, *expected_step, *search_budget_ms),
             SpellbenchRequestV1::PrivateLine {""")
     replace(BRIDGE, "        // Spec Section 2: at most one active game per process, and game ids", """        if let Some(fast) = self.fast.as_ref() {
             let bot = fast.focal.index();

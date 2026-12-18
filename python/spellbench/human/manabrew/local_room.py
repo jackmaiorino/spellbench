@@ -20,14 +20,19 @@ from .host import HOST_NAME, PROTOCOL_VERSION, pool_deck
 class LocalRoom:
     def __init__(self, bot: str, *, opponent_deck: str = "mirror", practice: bool = False,
                  choices: tuple[str, ...] = decks.ALL_DECKS, pending_save: Callable[[], bool] | None = None,
-                 human_deck: str | None = None, max_games: int = 16) -> None:
+                 human_deck: str | None = None, max_games: int = 16,
+                 match_snapshot: Callable[[], dict | None] | None = None) -> None:
+        if match_snapshot is not None and human_deck not in choices:
+            raise ValueError("Choose your deck in the launcher before starting a match.")
         self.bot = bot
         self.choices = choices
         self.opponent_deck = opponent_deck
         self.human_deck = human_deck
         self.finished_id: str | None = None
         self.round = 1
-        self.max_games = max_games
+        self.match_snapshot = match_snapshot
+        self.max_games = 3 if match_snapshot is not None else max_games
+        self._match_bot_deck = None
         self.practice = practice
         self.pending_save = pending_save
         self._ended = False
@@ -151,15 +156,25 @@ class LocalRoom:
                 and decks.catalog_id(bot.get("selected_deck_name")) in self.choices):
             self._start(self.player)
 
+    def can_rematch(self, match: dict | None) -> bool:
+        """Called under the room lock after saving. Only advance a settled round."""
+        if not self.finished_id or self.closing or self.game or self.round >= self.max_games:
+            return False
+        return self.match_snapshot is None or (
+            match is not None and match["game"] == self.round and not match["over"] and match["active"] is None
+        )
+
     def rematch(self, game_id: str, human_deck: str) -> None:
         with self.lock:
-            if self.round >= self.max_games:
-                raise ValueError("This table is complete. Choose Change setup to play more games.")
             if human_deck not in self.choices:
                 raise ValueError("Pick a supported deck for the next game.")
             if (not self.human_deck or not game_id or self.finished_id != game_id
                     or self.game or self.closing or self.saving()):
                 raise ValueError("Wait for this game to finish saving before playing again.")
+            if self.match_snapshot and self.human_deck != human_deck:
+                raise ValueError("Keep the same deck throughout a best-of-three match.")
+            if not self.can_rematch(self.match_snapshot() if self.match_snapshot else None):
+                raise ValueError("This table is complete or unavailable. Choose Change setup to play more games.")
             self.human_deck = human_deck
             self.finished_id = None
             self.round += 1
@@ -182,6 +197,12 @@ class LocalRoom:
         if decks.catalog_id(bot) is None:
             self._send(name, "Error", code="players_not_ready", message="Basilisk is picking a deck. Try again.")
             return
+        if self.match_snapshot:
+            if (self.finished_id or human != self.human_deck
+                    or self._match_bot_deck not in (None, decks.catalog_id(bot))):
+                self._send(name, "Error", code="invalid_deck", message="Keep both match decks fixed.")
+                return
+            self._match_bot_deck = decks.catalog_id(bot)
         deck_info = [{"username": who, "deck_name": label, "deck": decks.lobby_deck(decks.catalog_id(label))}
                      for who, label in ((name, human), (self.bot, bot))]
         self.game = {"room_id": self.room["room_id"], "game_id": secrets.token_hex(12),

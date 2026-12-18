@@ -26,9 +26,9 @@ within 90 seconds to return to your game.
   in local history only.
 - **Basilisk 4** is the newest model included. **Fast search** tries a second move in
   matching simulations of possible hidden cards and future plays. Some positions
-  use the model directly. Search was tested for playing strength with Basilisk 3.
-  Its combination with Basilisk 4 is experimental. Neither the launcher nor its
-  scripted release checks establish a ranking.
+  use the model directly. **Deep search** is an experimental Basilisk 4 option
+  that doubles the lookahead. Neither the launcher nor its scripted release
+  checks establish a ranking.
 - **Sample moves** samples from the model and **Top choice** plays its best-scored
   move. Both run without search. The display speed setting changes pauses between
   plays. It does not change search effort.
@@ -40,6 +40,33 @@ within 90 seconds to return to your game.
 Games are unrated. Choose **Your next deck** and click **Play again** to alternate
 who plays first. Each table allows up to 16 games. Choose **Change setup** between
 games to open another table and play first. Press Ctrl+C in the launcher to quit.
+
+## Timed matches
+
+With Basilisk 4 and either search option, check **Best of three** and click
+**Start match**. Each player has 25 minutes across the whole match. There is
+no increment. The arrow marks the active clock. At zero you lose the match
+regardless of score. You can concede just the current game.
+
+Click **Play next game** between games. You alternate who starts, keep both
+decks and play without sideboarding. A random opponent deck is drawn once.
+Two wins end the match. After three games the higher score wins, with equal
+scores a draw. Closing the launcher ends the session.
+
+Your clock runs from the displayed prompt until an accepted answer. It
+keeps running if you disconnect during that choice. Basilisk’s clock covers
+its native decisions, including choices within a larger action. Startup,
+display pauses and breaks between games are off the clock.
+
+Fast compares two moves to a minimum of 8 simulated steps and, if the
+alternative looks promising, checks it in up to four more pairs to a minimum
+of 16 steps. Deep uses 16 and 32. A simulation can end sooner if the game
+ends, or run longer to reach the bot’s next real choice. Fast allows 16,000
+simulated steps per game and Deep allows 32,000. In a timed match the bot
+divides its remaining time by the number of games it might still play,
+including the current game. It allows up to one fortieth of that share per
+decision. It keeps the original move if a comparison runs out of time.
+The bot plays as soon as its choice is ready.
 
 Each extracted folder keeps its own local history. Use a fresh folder for a
 separate player. To upgrade, close the launcher and extract the new ZIP in a
@@ -73,6 +100,8 @@ The tool reads each ZIP in place, checks identities, result consistency and
 decision counts, and skips identical resubmissions. It rejects conflicting copies
 of a game. The report groups by model, policy, bundle and weights. Wins, losses
 and draws are from the human perspective and count natural endings only.
+Timed games appear in a separate **Bo3 25m** group. The report counts games.
+**Human timeout** and **Bot timeout** identify whose match clock expired.
 **Conceded** and **Other closed** help you account for games that ended early.
 Submissions are self-reported. The files cannot prove who played or rule out
 outside assistance.
@@ -91,7 +120,9 @@ The `spellbench-human-evaluation/v1` format uses UTF-8 JSON and JSON Lines.
 | `concessions/<id>.jsonl` | The conceded game's summary and decisions before the concession. The same ID appears in `attempts.jsonl` |
 
 Each summary includes deck names, seats, model and engine identities, settings,
-status, end reason, result and capture counts. Check `analysis.snapshot_status`
+status, end reason, result and capture counts. Timed receipts include a random
+match ID, game number, score, remaining times and match result when known.
+Check `analysis.snapshot_status`
 before analyzing decisions. A trace can be partial or unavailable if capture
 fails or reaches the per-game size limit. The game result remains available.
 
@@ -101,7 +132,8 @@ Use `how` to separate direct answers (`human`) from parts of a submitted choice
 (`plan`), forced choices (`single`), automatic passes (`auto_pass`) and graveyard
 ordering (`auto_order`). The stock client can send the same pass for a click
 and a countdown. Such frames can carry `client_autopass_possible`. Timing
-includes client and display delays. This is a player-perspective record with
+includes client and display delays. Use the match receipt for clock balances.
+This is a player-perspective record with
 no wall-clock timestamps, secret seeds, raw engine states or hidden bot hand.
 
 ## Components and pins

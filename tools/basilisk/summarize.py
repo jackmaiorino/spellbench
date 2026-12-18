@@ -23,20 +23,57 @@ def require(valid, message):
         raise ValueError(message)
 
 
+def check_match(row):
+    settings = row["settings"]
+    timed = settings.get("best_of_three", False)
+    require(type(timed) is bool, "invalid match format")
+    if not timed:
+        require("match" not in row, "unexpected single-game match receipt")
+        return
+    require(row["model"] == "Basilisk 4" and row["search_mode"] in ("fast", "deep")
+            and type(settings.get("bank_minutes")) is int and settings["bank_minutes"] == 25,
+            "invalid timed match settings")
+    classification, reason, winner = row["classification"], row["reason"], row["winner"]
+    if classification == "interrupted":
+        # Recovery after a stopped launcher has no adjudicated match result.
+        require("match" not in row and winner is None and reason in history.INTERRUPTIONS,
+                "invalid interrupted match")
+        return
+    match = history.validate_match(row.get("match"))
+    side = None if winner is None else "human" if winner == row["human_seat"] else "bot"
+    if match["reason"] == "timeout" or reason == "forfeit:timeout":
+        require(classification == "forfeit" and reason == "forfeit:timeout"
+                and match["reason"] == "timeout" and match["winner"] == side,
+                "inconsistent match timeout")
+    elif match["reason"] == "interrupted" or classification in ("halted", "truncated"):
+        require(classification in ("halted", "truncated") and match["reason"] == "interrupted" and not winner,
+                "inconsistent match interruption")
+    else:
+        natural = classification == "natural" and reason in ("game_over", "mandatory_loop", "engine_terminal")
+        forfeited = classification == "forfeit" and side == "bot" and reason in ("conceded", "connection_lost")
+        require((natural or forfeited)
+                and (match["reason"] != "wins" or match["winner"] == side)
+                and (match[side + "_wins"] if side else match["human_wins"] + match["bot_wins"] < match["game"]),
+                "inconsistent match score")
+
+
 def read_game(row, *, closed):
     require(row["kind"] == ("attempt" if closed else "game") and row["mode"] == "evaluation"
+            and "local_game_id" not in row and "started_at" not in row
             and row["settings"]["advisor"] is False and row["settings"]["planned_line"] is False,
             "expected unassisted Eval history")
     require(history.ID.fullmatch(row["id"]) and row["model"] in history.MODELS
             and history.DIGEST.fullmatch(row["model_sha256"])
             and history.DIGEST.fullmatch(row["settings"]["bundle_sha256"])
-            and row["play_policy"] in ("sampled", "argmax") and row["search_mode"] in ("none", "fast")
-            and (row["search_mode"] != "fast" or row["play_policy"] == "sampled" and row["model"] in history.MODELS[2:])
+            and row["play_policy"] in ("sampled", "argmax") and row["search_mode"] in ("none", "fast", "deep")
+            and (row["search_mode"] == "none" or row["play_policy"] == "sampled" and row["model"] in history.MODELS[2:])
+            and (row["search_mode"] != "deep" or row["model"] == "Basilisk 4")
             and row["human_deck"] in history.ALL_DECKS and row["opponent_deck"] in history.ALL_DECKS
             and row["human_seat"] in history.SEATS and row["starting_seat"] in history.SEATS,
             "invalid game identity or settings")
     winner = row["winner"]
     require(winner is None or winner in history.SEATS, "invalid winner")
+    check_match(row)
     if closed:
         require(row["status"] == "closed" and row["result"] is None
                 and row["classification"] in ("forfeit", "halted", "truncated", "interrupted"),
@@ -45,6 +82,8 @@ def read_game(row, *, closed):
             require(row["classification"] == "forfeit" and winner is not None and winner != row["human_seat"],
                     "invalid concession")
             return "conceded"
+        if row.get("match", {}).get("reason") == "timeout":
+            return "bot_timeout" if winner == row["human_seat"] else "human_timeout"
         return "other_closed"
     outcome = "draw" if winner is None else "win" if winner == row["human_seat"] else "loss"
     require(row["status"] == "completed" and row["classification"] == "natural" and row["result"] == outcome,
@@ -129,8 +168,10 @@ def summarize(paths, *, by_deck=False, by_seat=False, large_export=False):
                     duplicates += 1
                     continue
                 seen[key] = (player, digest)
-                policy = "fast" if row["search_mode"] == "fast" else row["play_policy"]
+                policy = row["play_policy"] if row["search_mode"] == "none" else row["search_mode"]
                 group = (row["model"], policy, row["settings"]["bundle_sha256"], row["model_sha256"])
+                if row["settings"].get("best_of_three"):
+                    group += ("Bo3 25m",)
                 if by_deck:
                     group += (f"{row['human_deck']} vs {row['opponent_deck']}",)
                 if by_seat:
@@ -156,10 +197,12 @@ def main():
     except ValueError as exc:
         parser.error(str(exc))
     print("Player-submitted Eval records. Human wins, losses and draws count only games played to the end.")
-    print("Model\tPolicy\tBundle\tWeights\tGroup\tWins\tLosses\tDraws\tConceded\tOther closed")
+    print("Model\tPolicy\tBundle\tWeights\tGroup\tWins\tLosses\tDraws\tConceded\tOther closed"
+          "\tHuman timeout\tBot timeout")
     for (model, policy, bundle, weights, *group), count in sorted(totals.items()):
         print(model, policy, bundle[:12], weights[:12], ", ".join(group) or "all", count["win"], count["loss"],
-              count["draw"], count["conceded"], count["other_closed"], sep="\t")
+              count["draw"], count["conceded"], count["other_closed"], count["human_timeout"], count["bot_timeout"],
+              sep="\t")
     print(f"Skipped {duplicates} duplicate records.")
 
 
