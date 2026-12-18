@@ -11,6 +11,9 @@ V7 identity and picks a row, and answers with the mapped candidate id. Every
 mulligan and bottom decision is the model's own; there is no mulligan rule and
 no keep lean here. Standard library only.
 
+With `--basilisk-fast`, the London bridge owns the bot's only policy, including
+grouped questions. The bot validates and returns its seat's mapped choice.
+
 `--keep-after-mulligan` declares a rule for a bot entry named for it (the name part `keep6`): after the bot's
 first mulligan it keeps whatever hand it has without scoring the question, so it is never asked Keep or Mulligan at six
 cards or fewer. The seven-card decision and every put-back choice stay the model's own. It is a stopgap while mulligan
@@ -37,6 +40,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -50,6 +54,7 @@ from spellbench.bot import Decision, GameOver, GameStart, serve  # noqa: E402
 from spellbench.builtins.uniform import SplitMix64  # noqa: E402
 
 EXTENSION = "x_kernel_flat_v7"
+FAST_CHOICE = "basilisk_fast_v1"
 EXTENSION_SCHEMA = "mtg-kernel-spellbench-flat-v7/v1"
 PROPOSAL_SCHEMA = "mtg-kernel-spellbench-completion-proposals/v1"
 PROPOSAL_MAPPING = "deterministic-completion-logprob/v1"
@@ -80,6 +85,12 @@ SEED_DOMAIN = b"spellbench-kernel-flat-bot/v1"
 
 class BotError(Exception):
     """A condition the bot refuses to guess past (answered as internal_error)."""
+
+
+def fast_model_state(value: str | None) -> str:
+    if not value or not re.fullmatch("[0-9a-f]{64}", value):
+        raise ValueError("--basilisk-fast requires the expected model state SHA256")
+    return value
 
 
 def seat_stream_seed(seed: int, game_id: str, seat: str) -> int:
@@ -136,9 +147,9 @@ class ScorerProcess:
 
 class KernelFlatBot:
     def __init__(
-        self, scorer: ScorerProcess, *, seed: int, decision_log: Path | None, name: str, version: str,
+        self, scorer: ScorerProcess | None, *, seed: int, decision_log: Path | None, name: str, version: str,
         expect_model_state: str | None = None, test_keep_seven: bool = False, allow_numeric_v4_fill: bool = False,
-        keep_after_mulligan: bool = False,
+        keep_after_mulligan: bool = False, basilisk_fast: bool = False,
     ) -> None:
         if test_keep_seven != (KEEP_SEVEN_NAME_PART in name):
             raise BotError(
@@ -152,6 +163,26 @@ class KernelFlatBot:
             )
         if keep_after_mulligan and test_keep_seven:
             raise BotError("--keep-after-mulligan and --test-keep-seven are different bots: not both")
+        self._scorer = scorer
+        self._seed = seed
+        self._log_dir = decision_log
+        self._identity = (name, version)
+        self._seat: str | None = None
+        self._game: str | None = None
+        self._rng: SplitMix64 | None = None
+        self._log = None
+        self._test_keep_seven = test_keep_seven
+        self._keep_after_mulligan = keep_after_mulligan
+        self._allow_numeric_v4_fill = allow_numeric_v4_fill
+        self._fast = basilisk_fast
+        if basilisk_fast:
+            if scorer is not None or test_keep_seven or keep_after_mulligan or allow_numeric_v4_fill:
+                raise BotError("--basilisk-fast uses only the bridge policy and accepts no play overrides")
+            self._state = fast_model_state(expect_model_state)
+            self._selection = FAST_CHOICE
+            return
+        if scorer is None:
+            raise BotError("the bot needs its scorer")
         ready = scorer.ready
         if (ready.get("feature_contract_digest"), ready.get("feature_encoding_digest")) != (
             FEATURE_CONTRACT_DIGEST, FEATURE_ENCODING_DIGEST,
@@ -167,29 +198,24 @@ class KernelFlatBot:
             raise BotError(
                 f"scorer loaded model state {ready.get('model_state_sha256')}, expected {expect_model_state}"
             )
-        self._scorer = scorer
-        self._seed = seed
-        self._log_dir = decision_log
-        self._identity = (name, version)
         self._card_db: str = ready["card_db_hash"]
-        self._selection: str = ready["selection"]
-        self._state: str = ready["model_state_sha256"]
-        self._seat: str | None = None
-        self._rng: SplitMix64 | None = None
-        self._log = None
-        self._test_keep_seven = test_keep_seven
-        self._keep_after_mulligan = keep_after_mulligan
-        self._allow_numeric_v4_fill = allow_numeric_v4_fill
+        self._selection = ready["selection"]
+        self._state = ready["model_state_sha256"]
 
     def on_game_start(self, request: GameStart) -> None:
         engine = request.engine
+        if self._fast:
+            # The bridge checks the scorer against its card registry when loading the policy.
+            self._card_db = str(engine.get("card_pool_identity", "")).rpartition("carddb-")[2]
+            if not self._card_db or engine.get("version") != "pauper-london-human-v1":
+                raise self._fail("Fast needs the London human engine and its card registry")
         if engine.get("name") != "mtg-kernel" or not str(engine.get("card_pool_identity", "")).endswith(f"carddb-{self._card_db}"):
             raise self._fail("engine identity lacks the required card registry")
         if request.seat not in ("p0", "p1"):
             raise self._fail("game_start has no valid seat")
-        self._seat = request.seat
-        stream_seed = seat_stream_seed(self._seed, request.game_id, request.seat)
-        self._rng = SplitMix64(stream_seed)
+        self._seat, self._game = request.seat, request.game_id
+        stream_seed = None if self._fast else seat_stream_seed(self._seed, request.game_id, request.seat)
+        self._rng = None if stream_seed is None else SplitMix64(stream_seed)
         if self._log_dir is not None:
             self._log_dir.mkdir(parents=True, exist_ok=True)
             path = self._log_dir / f"{request.game_id}.{request.seat}.jsonl"
@@ -204,6 +230,9 @@ class KernelFlatBot:
 
     def choose(self, decision: Decision) -> int:
         started = time.perf_counter_ns()
+        extension = decision.extensions.get(EXTENSION)
+        if not self._fast and isinstance(extension, dict) and FAST_CHOICE in extension:
+            raise self._fail("unexpected Fast choice without --basilisk-fast")
         if self._test_keep_seven:
             keeps = [c.candidate_id for c in decision.candidates
                      if c.semantic.get("kind") == "mulligan" and c.semantic.get("keep") is True]
@@ -217,7 +246,6 @@ class KernelFlatBot:
                 self._write_log({"kind": "decision", "step": decision.seat_step, "candidate_id": forced,
                                  "note": KEEP_RULE_NOTE})
                 return forced
-        extension = decision.extensions.get(EXTENSION)
         if not isinstance(extension, dict):
             raise self._fail("decision lacks x_kernel_flat_v7; run the bridge with --x-kernel-flat-v7")
         rows = self._validated_rows(decision, extension)
@@ -227,7 +255,19 @@ class KernelFlatBot:
                 "trained on; leave Elves and Wildfire out of the session, or start the bot with "
                 "--allow-numeric-v4-fill for flow testing only"
             )
-        assert self._rng is not None
+        if self._fast:
+            choice = extension.get(FAST_CHOICE)
+            if (extension["schema"] != EXTENSION_SCHEMA or not isinstance(choice, dict)
+                    or choice.get("game_id") != decision.game_id or decision.game_id != self._game
+                    or choice.get("seat") != decision.acting_seat or type(choice.get("seat_step")) is not int
+                    or choice["seat_step"] != decision.seat_step or choice.get("model_state_sha256") != self._state
+                    or type(choice.get("candidate_id")) is not int or choice["candidate_id"] not in rows):
+                raise self._fail("missing or mismatched Fast choice for this game, seat, step or model")
+            candidate = choice["candidate_id"]
+            self._write_log({"kind": "decision", "step": decision.seat_step, "candidate_id": candidate,
+                             "selected_row": rows.index(candidate), "selection": FAST_CHOICE})
+            return candidate
+        assert self._rng is not None and self._scorer is not None
         sample_seed = self._rng.next() if self._selection == SAMPLED else None
         request = {
             "schema": PROPOSAL_SCHEMA if extension["schema"] == PROPOSAL_SCHEMA else REQUEST_SCHEMA,
@@ -286,7 +326,8 @@ class KernelFlatBot:
 
     def close(self) -> None:
         self._close_log()
-        self._scorer.close()
+        if self._scorer is not None:
+            self._scorer.close()
 
     def _close_log(self) -> None:
         if self._log is not None:
@@ -362,6 +403,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", required=True)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--decision-log", type=Path, default=None)
+    parser.add_argument("--basilisk-fast", action="store_true",
+                        help="use this seat's verified Fast choice from the London human bridge")
     parser.add_argument(
         "--expect-model-state", metavar="SHA256", default=None,
         help="exit before hello unless the scorer reports this model_state_sha256",
@@ -394,11 +437,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.keep_after_mulligan and args.test_keep_seven:
         parser.error("--keep-after-mulligan and --test-keep-seven are different bots: not both")
     try:
-        scorer = ScorerProcess([args.scorer, *args.scorer_arg, "--config", args.config])
+        scorer = None if args.basilisk_fast else ScorerProcess([args.scorer, *args.scorer_arg, "--config", args.config])
         bot = KernelFlatBot(
             scorer, seed=args.seed, decision_log=args.decision_log, name=args.name, version=args.version,
             expect_model_state=args.expect_model_state, test_keep_seven=args.test_keep_seven,
             allow_numeric_v4_fill=args.allow_numeric_v4_fill, keep_after_mulligan=args.keep_after_mulligan,
+            basilisk_fast=args.basilisk_fast,
         )
     except (BotError, OSError, ValueError) as exc:
         print(f"kernel_flat_bot: {exc}", file=sys.stderr)

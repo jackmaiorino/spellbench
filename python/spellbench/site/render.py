@@ -73,6 +73,7 @@ _NAV = (
     ("Leaderboard", "index.html#hero"),
     ("Models", "models.html"),
     ("Benchmarks", "index.html#benchmarks"),
+    ("Play", "play/index.html"),
     ("Join", "join.html"),
     ("Method", "method.html"),
 )
@@ -607,6 +608,18 @@ def render_benchmark(view: Mapping[str, Any]) -> str:
     )
 
 
+def render_play(view: Mapping[str, Any]) -> str:
+    """The player download and first game, separate from the rated leaderboard."""
+    from . import play
+
+    return _page(
+        view["site"], title="Play against Basilisk | Spellbench",
+        description="Play Pauper against Basilisk 1–4 in Manabrew. Download the Windows player, choose a starter "
+                    "deck and practice with hints or export an Eval game with suggestions off.",
+        main=play.body(view["site"]["repo_url"]), path="play/", depth=1, current="Play", extra_style=play.STYLE,
+    )
+
+
 def render_join(view: Mapping[str, Any]) -> str:
     """``join.html``: how to put a bot on the benchmark (a placeholder until the join kit)."""
     site = view["site"]
@@ -765,6 +778,7 @@ def _page(
     depth: int = 0,
     current: str | None = None,
     script: bool = False,
+    extra_style: str = "",
 ) -> str:
     """A complete document: head with the inline style, header, ``main``, footer.
 
@@ -802,7 +816,7 @@ def _page(
         '<meta property="og:image:width" content="1200">',
         '<meta property="og:image:height" content="630">',
         '<meta name="twitter:card" content="summary_large_image">',
-        f"<style>\n{_STYLE}</style>",
+        f"<style>\n{_STYLE}{extra_style}</style>",
         "</head>",
         "<body>",
         '<header class="site-header">',

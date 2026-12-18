@@ -249,7 +249,7 @@ def test_every_models_link_resolves_to_a_section(tree: Path, tmp_path: Path) -> 
             assert anchor in ids, f"{page.relative_to(out)} -> {anchor}"
 
 
-def test_the_nav_on_every_page_includes_models(tree: Path, tmp_path: Path) -> None:
+def test_the_nav_on_every_page_includes_models_and_play(tree: Path, tmp_path: Path) -> None:
     out = tmp_path / "site"
     build_site(tree, out)
     for page in out.rglob("*.html"):
@@ -257,6 +257,24 @@ def test_the_nav_on_every_page_includes_models(tree: Path, tmp_path: Path) -> No
         root = "../" * (len(page.relative_to(out).parents) - 1)
         current = ' aria-current="page"' if page.name == "models.html" else ""
         assert f'<li><a href="{root}models.html"{current}>Models</a></li>' in text, page.relative_to(out)
+        current = ' aria-current="page"' if page == out / "play/index.html" else ""
+        assert f'<li><a href="{root}play/index.html"{current}>Play</a></li>' in text, page.relative_to(out)
+
+
+def test_shareable_play_page_links_the_release_and_first_game(tree: Path, tmp_path: Path) -> None:
+    out = tmp_path / "site"
+    build_site(tree, out)
+    page = (out / "play/index.html").read_text(encoding="utf-8")
+    assert '<link rel="canonical" href="https://jackmaiorino.github.io/spellbench/play/">' in page
+    release, = re.findall(r'href="(https://github.com/jackmaiorino/spellbench/releases/download/'
+                          r'play-v[\d.]+/Basilisk-Windows-x64\.zip)"', page)
+    assert f'href="{release}.sha256"' in page
+    for text in ("Play Basilisk.cmd", "Open Manabrew", "Join table", "Starter Decks",
+                 "Select Deck", "Start game", "unrated", "Fast search", "Basilisk 4", "Practice",
+                 "Eval", "Export game history", "Basilisk-Eval.zip", "Play data", "experimental"):
+        assert text in page
+    assert not re.search(r"Play Basilisk \d\.cmd", page)
+    assert "<script" not in page
 
 
 def test_every_benchmark_bot_has_a_models_section_with_its_display_text(tree: Path, tmp_path: Path) -> None:

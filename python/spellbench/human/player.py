@@ -1,0 +1,221 @@
+"""Local launcher and evaluation history. The unmodified game client has a separate origin."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import secrets
+import shutil
+import tempfile
+import threading
+import webbrowser
+from dataclasses import asdict
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from .basilisk import LOOPBACK, Options
+from .history import History
+
+
+@contextlib.contextmanager
+def exclusive(data: Path):
+    """One writer per player folder, including while recovering a crashed session."""
+    with (data / ".open").open("a+b") as lock:
+        if not lock.tell():
+            lock.write(b"1")
+            lock.flush()
+        lock.seek(0)
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise RuntimeError("Basilisk is already open. Use the address in its launcher window.") from exc
+        yield
+
+
+class Controller:
+    """A table's settings are fixed until its process has exited."""
+
+    def __init__(self, data: Path, history: History, session):
+        self.data, self.history, self.session = data, history, session
+        self.lock = threading.Lock()
+        self.stop = threading.Event()
+        self.thread = None
+        self.room = None
+        self.page = self.error = None
+        self.options = Options()
+
+    def start(self, options: Options, origin: str) -> None:
+        with self.lock:
+            if self.thread is not None:
+                raise ValueError("Close the current table before changing settings.")
+            self.options = options
+            self.stop.clear()
+            self.error = None
+            self.thread = threading.Thread(target=self._run, args=(origin,), daemon=True)
+            self.thread.start()
+
+    def _run(self, origin: str) -> None:
+        try:
+            with self.session(self.data, self.options, parent=origin) as (page, room, child):
+                with self.lock:
+                    self.page, self.room = page, room
+                while not self.stop.wait(0.25) and child.poll() is None:
+                    pass
+        except Exception as exc:
+            # Show the failure on the launcher page, including where to find the local log.
+            self.error = str(exc) or type(exc).__name__
+        finally:
+            with self.lock:
+                self.page = self.room = self.thread = None
+                self.history.recover_interrupted()
+
+    def close(self, *, exiting: bool = False) -> None:
+        with self.lock:
+            if self.room is not None and not exiting:
+                with self.room.lock:
+                    if self.room.game:
+                        raise ValueError("Finish or concede the current game in Manabrew first.")
+            self.stop.set()
+            thread = self.thread
+        if thread is not None:
+            thread.join(timeout=3)
+
+    def concede(self, game_id: str) -> None:
+        with self.lock:
+            if self.room is None:
+                raise ValueError("There is no open table.")
+            self.room.concede(game_id)
+
+    def status(self) -> dict:
+        with self.lock:
+            in_game = False
+            game_id = None
+            suggestion = None
+            if self.room is not None:
+                with self.room.lock:
+                    in_game = self.room.game is not None
+                    if in_game and "state" in self.room.replay:
+                        game_id = self.room.game["game_id"]
+                    if in_game and self.options.mode == "practice":
+                        advice = self.room.advice
+                        prompt = self.room.replay.get("prompt", {}).get("prompt", {})
+                        if (advice and advice.get("seq") == prompt.get("promptId")
+                                and advice.get("chosen") is None and advice.get("rows")):
+                            suggestion = advice["rows"][0]["text"]
+            return {"running": self.thread is not None, "page": self.page, "in_game": in_game, "error": self.error,
+                    "game_id": game_id, "options": asdict(self.options), "suggestion": suggestion}
+
+
+def handler(player: Controller, origin: str):
+    token = secrets.token_hex(24)
+    template = Path(__file__).with_name("player.html").read_text(encoding="utf-8")
+    presets = {n: Options(model=n, policy="sampled").choices for n in ("1", "2", "3", "4")}
+    page = template.replace("__TOKEN__", token).replace("__DECKS__", json.dumps(presets)).encode()
+
+    class PlayerPage(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def _send(self, status: int, body: bytes, kind: str = "application/json") -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def end_headers(self) -> None:
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+            self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Security-Policy",
+                             f"default-src 'none'; script-src 'nonce-{token}'; style-src 'unsafe-inline'; "
+                             "img-src data:; connect-src 'self'; frame-src http://127.0.0.1:*; "
+                             "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+            super().end_headers()
+
+        def _local(self) -> bool:
+            return (f"http://{self.headers.get('Host')}" == origin
+                    and self.headers.get("Origin", origin) == origin)
+
+        def _api(self) -> bool:
+            return self._local() and self.headers.get("X-Basilisk") == token
+
+        def do_GET(self) -> None:
+            if self.path == "/" and self._local():
+                self._send(200, page, "text/html; charset=utf-8")
+            elif not self._api():
+                self._send(403, b"{}")
+            elif self.path == "/status":
+                self._send(200, json.dumps(player.status()).encode())
+            elif self.path == "/history":
+                body = {"summary": player.history.summary(), "recent": player.history.recent(100)}
+                self._send(200, json.dumps(body).encode())
+            else:
+                self._send(404, b"{}")
+
+        def do_POST(self) -> None:
+            if not self._api():
+                self._send(403, b"{}")
+                return
+            try:
+                if self.path in ("/start", "/concede"):
+                    length = int(self.headers.get("Content-Length", "-1"))
+                    if not 0 < length < 1024:
+                        raise ValueError("Select game settings and try again.")
+                    opts = json.loads(self.rfile.read(length))
+                    if self.path == "/concede":
+                        if not isinstance(opts, dict) or not isinstance(opts.get("game_id"), str):
+                            raise ValueError("Missing game ID.")
+                        player.concede(opts["game_id"])
+                    elif not isinstance(opts, dict) or set(opts) != set(asdict(Options())):
+                        raise ValueError("Choose all game settings.")
+                    else:
+                        player.start(Options(**opts), origin)
+                elif self.path == "/stop":
+                    player.close()
+                elif self.path == "/export":
+                    with tempfile.TemporaryDirectory(dir=player.data) as tmp:
+                        path = player.history.export(Path(tmp) / "Basilisk-Eval.zip")
+                        with path.open("rb") as archive:
+                            self.send_response(200)
+                            self.send_header("Content-Type", "application/zip")
+                            self.send_header("Content-Disposition", 'attachment; filename="Basilisk-Eval.zip"')
+                            self.send_header("Content-Length", str(path.stat().st_size))
+                            self.end_headers()
+                            shutil.copyfileobj(archive, self.wfile)
+                    return
+                else:
+                    self._send(404, b"{}")
+                    return
+            except (BrokenPipeError, ConnectionResetError):
+                return
+            except (OSError, ValueError, RuntimeError) as exc:
+                self._send(400, json.dumps({"error": str(exc)}).encode())
+                return
+            self._send(200, b"{}")
+
+    return PlayerPage
+
+
+def serve_player(data: Path, history: History, session, *, browser: bool) -> None:
+    player = Controller(data, history, session)
+    with ThreadingHTTPServer((LOOPBACK, 0), BaseHTTPRequestHandler) as server:
+        origin = f"http://{LOOPBACK}:{server.server_port}"
+        server.RequestHandlerClass = handler(player, origin)
+        print(f"\nOpen {origin}/\nKeep this window open. Press Ctrl+C here to close Basilisk.\n"
+              "Use Export game history to share Eval games. Keep Play data private.", flush=True)
+        if browser:
+            threading.Thread(target=webbrowser.open, args=(origin + "/",), daemon=True).start()
+        try:
+            server.serve_forever()
+        finally:
+            player.close(exiting=True)

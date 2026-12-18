@@ -44,10 +44,10 @@ REPO = Path(__file__).resolve().parents[3]
 HUMAN = "human"
 
 
-def build_config(*, benchmark_dir: Path, local: dict[str, str], opponent: str, games: int, run_dir: Path,
+def build_config(*, benchmark_dir: Path | definition.Benchmark, local: dict[str, str], opponent: str, games: int, run_dir: Path,
                  python: str, decision_log: Path, bank_minutes: int, decks: list[str] | None = None) -> dict[str, Any]:
-    benchmark = dataclasses.replace(definition.load_benchmark(benchmark_dir), evaluation_targets=None,
-                                    evaluation_matchups=None)
+    board = benchmark_dir if isinstance(benchmark_dir, definition.Benchmark) else definition.load_benchmark(benchmark_dir)
+    benchmark = dataclasses.replace(board, evaluation_targets=None, evaluation_matchups=None)
     doc = benchmark.tournament_config(str(run_dir))
     # A ladder board's rungs and their panel are rated-run structure. The session plays its own matchup, so any bot of
     # the board, a ladder entrant included, can be the opponent.
@@ -56,7 +56,7 @@ def build_config(*, benchmark_dir: Path, local: dict[str, str], opponent: str, g
         doc.pop(key, None)
     names = {bot["name"] for bot in doc["bots"]}
     if opponent not in names:
-        raise SystemExit(f"opponent {opponent!r} is not a bot of {benchmark_dir.name}: {sorted(names)}")
+        raise SystemExit(f"opponent {opponent!r} is not a bot of {benchmark.id}: {sorted(names)}")
     bots = []
     for bot in doc["bots"]:
         if bot["name"] == opponent:
@@ -394,6 +394,17 @@ def play_picked_games(args: Any, base: dict[str, Any], hub: Hub, server: Any, st
     catalog = engine_catalog(base) if args.auto_graveyard_order else {}
     plan = DeckPlan(rotation, args.opponent_deck, list(pool.ORDER), random.Random(f"{name}:opponent-deck"))
     played = 0
+    history = None
+    if getattr(args, "player_history", None):
+        from .history import History
+
+        history = History(args.player_history)
+        profile = json.loads((out / "player.json").read_bytes())
+        mode = "practice" if args.advisor else "evaluation"
+        if (profile["mode"] != mode or profile["model"] != shown
+                or profile["search_mode"] != ("fast" if args.basilisk_fast else "none")
+                or profile["settings"]["advisor"] != bool(args.advisor)):
+            raise SystemExit("The player history settings disagree with this session")
 
     def bot_deck_for(pick: str | None) -> str:
         return plan.bot(plan.human(pick, played), played)
@@ -430,6 +441,9 @@ def play_picked_games(args: Any, base: dict[str, Any], hub: Hub, server: Any, st
                                      line_scorer=getattr(args, "line_scorer", None),
                                      bot_windows=getattr(args, "bot_windows", False),
                                      bot_native=getattr(args, "bot_native", False))
+            if getattr(args, "basilisk_fast", False):
+                doc["engine"]["command"].append("--basilisk-fast")
+                next(b for b in doc["bots"] if b["name"] == args.opponent)["command"].append("--basilisk-fast")
             if args.auto_graveyard_order:
                 hub.set_graveyard_readers(graveyard_order.game_readers(catalog, [human, bot]))
             (out / "runs" / f"{run_name}.config.json").write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
@@ -442,11 +456,22 @@ def play_picked_games(args: Any, base: dict[str, Any], hub: Hub, server: Any, st
             ledger: list[dict[str, Any]] = []
 
             def after_game(row: Any, closer: Any = closer, ledger: list[dict[str, Any]] = ledger) -> None:
-                ledger.append(row.to_json())
+                record = row.to_json()
+                ledger.append(record)
                 closer(row)
+                if history is not None:
+                    result = next((r for r in reversed(hub.results) if r.get("game_id") == record["game_id"]), None)
+                    reason = person_end(result, record) or record["reason"]
+                    history.finish(attempt, classification=record["classification"], reason=reason,
+                                   winner=record["winner"])
                 raise OneGame()
 
             before = (hub.game or {}).get("game_id")  # the last game the play server began (None: none yet)
+            if history is not None:
+                attempt = history.start(**profile, human_deck=human, opponent_deck=bot,
+                                        human_seat="p0" if human_first else "p1")
+                if mode == "evaluation":
+                    hub.start_evaluation_history(history, attempt)
             try:
                 runner.run_tournament(runner.TournamentConfig.from_json(doc), run_secret=RunSecret.generate(),
                                       allocation=Allocation.unmeasured(1), on_game=after_game)
@@ -463,6 +488,10 @@ def play_picked_games(args: Any, base: dict[str, Any], hub: Hub, server: Any, st
                 print(f"\n  {message}", flush=True)
                 bridge.refuse_start(message)
                 return 2
+            finally:
+                if history is not None and not ledger:
+                    began = (hub.game or {}).get("game_id") != before
+                    history.interrupt(attempt, reason="session_failed" if began else "start_failed")
             played += 1
             final = next((r for r in reversed(hub.results) if r.get("game_id") == (hub.game or {}).get("game_id")), None)
             ended = person_end(final, ledger[0] if ledger else None)
@@ -563,7 +592,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--keep-mana-autopass", action="store_true",
                         help="with --full-priority: the session keeps passing windows with only mana abilities itself "
                              "(no client countdown; the client's Full control then has nothing to act on)")
+    parser.add_argument("--player-history", type=Path, help="record games with the portable player's session profile")
+    parser.add_argument("--basilisk-fast", action="store_true", help="use Fast search for the London bot seat")
     args = parser.parse_args(argv)
+    if args.player_history and args.client != "manabrew":
+        parser.error("--player-history needs --client manabrew")
+    if args.basilisk_fast and not (args.bot_native and args.bot_windows and args.full_priority
+                                  and args.auto_graveyard_order):
+        parser.error("--basilisk-fast needs native bot choices, bot windows, full priority and graveyard ordering")
     if args.pace < 0:
         parser.error("--pace must be 0 or more")
     if (args.full_priority or args.auto_graveyard_order) and args.client != "manabrew":
@@ -601,7 +637,8 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(f"{run_dir} exists; choose another --name")
     local = json.loads(args.local.read_text(encoding="utf-8"))
     python = local.get("PYTHON") or sys.executable
-    config_doc = build_config(benchmark_dir=args.benchmark, local=local, opponent=args.opponent, games=args.games,
+    board = definition.load_benchmark(args.benchmark)
+    config_doc = build_config(benchmark_dir=board, local=local, opponent=args.opponent, games=args.games,
                               run_dir=run_dir, python=python, decision_log=out / "decision-logs",
                               bank_minutes=args.bank_minutes,
                               decks=[d.strip() for d in args.decks.split(",")] if args.decks else None)
@@ -631,9 +668,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  advisor: {advisor.label} ({args.advisor}) reads your decisions; advised play\n", flush=True)
     games_total = 2 * config_doc["pairs_per_matchup"]
     # Both seats log to one directory as <game_id>.<seat>.jsonl, the layout the misplay review converter reads.
-    shown = next(((bot.get("display") or {}).get("label") for bot in config_doc["bots"] if bot["name"] == args.opponent),
-                 None) or args.opponent  # the page names the opponent by its board label
+    # The arena config deliberately omits display metadata. Use the board for the table's seat label.
+    shown = board.bot(args.opponent).display.label
     hub = Hub(log_dir=out / "decision-logs", games_total=games_total, opponent=shown, banner=args.game_banner or None,
+              evaluation_history=bool(args.player_history and not args.advisor),
               label=f"{games_total} games vs {args.opponent}, {args.bank_minutes}-minute bank",
               record_root=None if args.no_record else out / "engine-records" / "hot",
               real_action_stops=args.client == "manabrew", advisor=advisor, full_priority=args.full_priority,

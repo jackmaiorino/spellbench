@@ -1,0 +1,41 @@
+PLAY AGAINST BASILISK
+Spellbench for Windows x64
+
+1. Extract the entire ZIP. Double-click Play Basilisk.cmd and leave its
+   window open. A local page opens in your browser.
+2. Pick Eval to play without suggestions, or Practice to get hints.
+   Start with Basilisk 4. Fast search is experimental on 4. Use
+   Basilisk 3 for the model Fast was tested with, or Sample moves
+   to skip search. You can also change the bot's deck and display speed.
+3. Click Open Manabrew. First use downloads the web client from GitHub
+   (60 MiB). If needed, copy the http://127.0.0.1 address from the
+   launcher into Chrome or Edge. Use one tab.
+4. Click Join table, then Choose a deck. Under Starter Decks, try Burn.
+   Click Select Deck, then Start game. By default you play matching decks.
+5. Keep or mulligan your hand with Basilisk 3 and 4. Basilisk 1 and 2
+   start with seven cards and offer fewer chances to respond. Click
+   a Mountain to play it, then a spell to cast it. Use Pass to advance.
+
+These games are unrated. Rejoin the table to alternate who plays first.
+Use Change setup between games to switch opponents or modes. Press
+Ctrl+C in the launcher to quit. Open the same launcher to play again.
+
+SHARE YOUR EVAL GAMES
+
+Open Game history and click Export game history. Send Basilisk-Eval.zip
+to your reviewer. The ZIP includes all finished Eval games, your visible
+cards, legal moves, choices, timing, deck names, settings, results and
+a random ID that links your exports. Concessions include decisions but
+are kept separate. Interruptions are listed. Practice and active games
+are excluded. Your games are never submitted automatically.
+
+Keep Play data private. It contains local logs, file paths and hidden
+cards. The client can request images, symbols and other assets online.
+
+Guide and help  https://jackmaiorino.github.io/spellbench/play/
+Source          https://github.com/jackmaiorino/spellbench/tree/main/tools/basilisk
+See runtime/licenses, runtime/py/LICENSE.txt and the notices in runtime/py
+and runtime/python/spellbench/human/manabrew for credits and license terms.
+
+Unofficial fan project. This project is independent of Wizards of the
+Coast, Manabrew and Scryfall.

@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="data:,">
+<title>Play against Basilisk | Spellbench</title>
+<style>
+*{box-sizing:border-box}
+:root{--bg:#0a1320;--panel:#132132;--muted:#abc0d2;--line:#314457;--ink:#f2f7ff;--mint:#98efda;--gold:#ffcd80}
+body{margin:0;background:radial-gradient(ellipse at 20% 0,#142e3c,transparent 63%),var(--bg);color:var(--ink);font:15px/1.45 "Segoe UI",system-ui,sans-serif;min-height:100vh}
+button,select{font:inherit;color:inherit;background:#0c1928;border:1px solid var(--line);border-radius:9px;padding:11px 14px;cursor:pointer}
+button{font-weight:600;transition:background .16s,border-color .16s}
+button:enabled:hover,select:hover{background:#213447;border-color:#7694a5}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible,input:focus-visible+span{outline:3px solid var(--gold);outline-offset:3px}
+[hidden]{display:none!important}
+h1,h2,p,fieldset{margin:0}
+h1{font-size:clamp(28px,4.6vw,44px);letter-spacing:-.045em;line-height:1.16}
+h2{letter-spacing:-.02em;font-size:22px}
+p{color:var(--muted)}
+strong{color:var(--ink)}
+.wrap{max-width:1100px;margin:auto;padding:0 28px}
+header{border-bottom:1px solid var(--line);background:#0b1724e0}
+header>div,.between,.brand,.group{display:flex;align-items:center;gap:12px}
+header>div,.between{justify-content:space-between}
+header>div{min-height:68px}
+.brand{font-weight:680;font-size:19px;letter-spacing:-.025em}
+.brand svg{color:var(--mint);width:38px;height:38px}
+header small{color:var(--muted);font-size:13px;display:flex;align-items:center;gap:8px}
+header small::before{content:"";border-radius:50%;background:var(--mint);width:7px;height:7px}
+.small{font-size:13px;padding:7px 12px}
+#setup{padding-block:clamp(24px,6vh,68px)}
+.intro{margin:10px 0 30px;font-size:16px}
+.grid{display:grid;grid-template-columns:minmax(0,1.36fr) minmax(0,1fr);gap:24px;align-items:start}
+.panel,dialog{background:var(--panel);border-radius:18px;border:1px solid var(--line);padding:clamp(20px,3vw,30px);box-shadow:0 20px 45px #0002}
+fieldset{border:0;padding:0;min-width:0}
+legend,.field{font-size:14px;font-weight:650;display:block;padding:0 0 9px}
+.options{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.options label{min-width:0;position:relative}
+.options input{position:absolute;opacity:0;inset:0;width:100%;height:100%;margin:0;cursor:pointer}
+.options span{display:flex;flex-direction:column;border:1px solid var(--line);background:#0d1928;border-radius:11px;padding:14px 15px;height:100%}
+.options label:hover span{border-color:#7096aa}
+.options b{font-size:16px;display:flex;align-items:center;justify-content:space-between}
+.options b:after{content:"";width:12px;height:12px;border-radius:50%;border:1px solid #7491a6;box-shadow:inset 0 0 0 3px #0e2130}
+.options small,.note,.sub{color:var(--muted);line-height:1.5;font-size:13px}
+.options small{margin-top:4px}
+input:checked+span{background:#143838;border-color:#80dac5;color:var(--mint)}
+input:checked+span b:after{background:var(--mint);border-color:var(--mint)}
+.pickers{display:grid;grid-template-columns:1fr 1fr;gap:15px;margin-top:22px}
+select{width:100%;min-width:0}
+.note{margin-top:13px}
+#rule{min-height:39px}
+.primary{background:var(--mint);border-color:var(--mint);color:#072920;display:flex;align-items:center;justify-content:center;gap:9px;width:100%;padding:14px;font-size:17px;margin-top:20px}
+.primary:enabled:hover{background:#b7fae9}
+#progress{color:var(--gold);text-align:center}
+.muted{font-weight:400;font-size:13px;color:var(--muted)}
+.score{display:grid;grid-template-columns:repeat(3,1fr);padding:18px 0;margin:22px 0;border-block:1px solid var(--line)}
+.stat{border-right:1px solid var(--line);text-align:center}
+.stat:last-child{border:none}
+.stat b{display:block;font:650 29px/1.2 "Segoe UI",sans-serif}
+.stat:first-child b,.win{color:var(--mint)}
+.stat span{color:var(--muted);font-size:13px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px 0;border-bottom:1px solid #2c3d50}
+.row span,.row b{display:block}
+.row>div{min-width:0}
+.row strong{font-weight:550}
+.loss{color:#ffb69e}
+.closed{color:var(--gold)}
+.outcome{text-align:right;font-size:14px;max-width:38%}
+.recent:empty:before{display:block;margin:16px 0;content:"Your first game will appear here.";color:var(--muted);font-size:14px}
+.export{display:flex;align-items:center;gap:9px;justify-content:center;width:100%;margin-top:20px;color:var(--mint);border-color:#477f7b;background:transparent}
+.export svg{width:17px;height:17px}
+.link{background:none;color:var(--mint);border:none;padding:6px;font-size:14px}
+details{font-size:13px;margin-top:14px;color:var(--muted)}
+summary{cursor:pointer;display:list-item}
+details p{margin-top:8px}
+#notice{color:#ffe0be;background:#3c281d;padding:12px 16px;border-radius:10px;margin:10px 0 20px;overflow-wrap:anywhere}
+dialog{color:var(--ink);width:min(700px,95vw);max-height:85vh}
+dialog::backdrop{background:#030910bd}
+#records{margin:16px 0;max-height:45vh;overflow:auto;padding-right:8px}
+#game{height:100vh;display:flex;flex-direction:column;background:#151119}
+#bar{background:#0b1826;border-bottom:1px solid #3d4a59;padding:7px 14px;font-size:14px;flex-wrap:wrap}
+#tag{color:var(--mint);white-space:nowrap}
+#advice{padding:7px 14px;background:#29221c;color:var(--gold)}
+iframe{display:block;flex:1;border:none;width:100%;background:#171419}
+#exported{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);padding:12px 18px;background:#204443;border:1px solid var(--mint);border-radius:12px;z-index:3}
+@media(max-width:810px){.grid{grid-template-columns:1fr}.wrap{padding-inline:18px}#setup{padding-block:28px}.brand{font-size:16px}.group{gap:7px}.intro{font-size:15px}}
+@media(max-width:500px){.options,.pickers{grid-template-columns:1fr}.pickers{gap:12px}.options span{padding:11px}.options small{margin-top:0}.brand svg{width:30px}.brand{gap:7px}header small{display:none}.wrap{padding-inline:12px}.panel{padding:17px}#rule{min-height:0}}
+</style>
+</head>
+<body>
+<div id="home">
+<header><div class="wrap">
+  <div class="brand"><svg viewBox="0 0 44 44" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+    <path d="M22 2 40 22 22 42 4 22Z"/><path d="M1 22Q22 2 43 22Q22 42 1 22Z" fill="#0c2134"/>
+    <circle cx="22" cy="22" r="8" stroke="none" fill="#f5bf6e"/><path d="M22 14Q17 22 22 30Q27 22 22 14" fill="#102638" stroke="none"/>
+  </svg>Spellbench</div>
+  <div class="group"><small>Local play</small><button class="small history">Game history</button></div>
+</div></header>
+<main id="setup" class="wrap">
+<h1>Play against Basilisk</h1>
+<p class="intro">Choose your opponent and settings here. You’ll pick your deck at the Manabrew table.</p>
+<p id="notice" role="alert" hidden></p>
+<div class="grid">
+  <section class="panel">
+    <fieldset><legend>Game mode</legend>
+      <div class="options">
+        <label><input type="radio" name="mode" value="evaluation" checked><span><b>Eval</b><small>No suggestions. These games go in your export.</small></span></label>
+        <label><input type="radio" name="mode" value="practice"><span><b>Practice</b><small>See model suggestions. These games stay local.</small></span></label>
+      </div>
+    </fieldset>
+    <div class="pickers">
+      <label><span class="field">Opponent</span><select id="model">
+        <option value="4">Basilisk 4</option><option value="3">Basilisk 3</option>
+        <option value="2">Basilisk 2</option><option value="1">Basilisk 1</option></select></label>
+      <label><span class="field">How it plays</span><select id="policy">
+        <option value="fast">Fast search</option><option value="sampled">Sample moves</option>
+        <option value="argmax">Top choice</option></select></label>
+      <label><span class="field">Basilisk’s deck</span><select id="deck"></select></label>
+      <label><span class="field">Display speed</span><select id="pace">
+        <option value="1">Normal</option><option value="0.5">Quicker</option>
+        <option value="1.5">Slower</option><option value="0">Minimal pauses</option></select></label>
+    </div>
+    <p class="note" id="rule"></p>
+    <p class="note" id="style"></p>
+    <button id="start" class="primary">Open Manabrew <span aria-hidden="true">→</span></button>
+    <p class="note" id="progress" role="status" hidden></p>
+    <p class="note">First use downloads the Manabrew client (60 MiB). Keep the launcher window open.</p>
+  </section>
+  <aside class="panel">
+    <div class="between"><h2>Eval record</h2><span class="muted">On this PC</span></div>
+    <div class="score">
+      <div class="stat"><b id="wins">0</b><span>Wins</span></div>
+      <div class="stat"><b id="losses">0</b><span>Losses</span></div>
+      <div class="stat"><b id="draws">0</b><span>Draws</span></div>
+    </div>
+    <div class="between"><strong>Recent games</strong><button class="link history">View history</button></div>
+    <div class="recent" id="recent"></div>
+    <button class="export" disabled>Export game history</button>
+    <p class="note">Only games played to the end count here. The ZIP saves concessions separately and lists interruptions. Nothing uploads automatically.</p>
+    <details><summary>What am I sharing?</summary><p>Eval deck choices, results, bot settings, and decisions with your hand, the board you could see, legal moves, answers and timing. A random player ID links your exports. They omit your name, file paths, the bot’s hidden cards, practice games and active games.</p></details>
+  </aside>
+</div>
+</main>
+</div>
+<div id="game" hidden>
+  <div class="between" id="bar">
+    <div class="group"><strong id="vs"></strong><span id="tag"></span></div>
+    <div class="group"><button class="small history">Game history</button><button class="small" id="concede" hidden>Concede</button><button class="small" id="back">Change setup</button></div>
+  </div>
+  <div id="advice" aria-live="polite" hidden></div>
+  <iframe title="Manabrew table" id="table" allow="cross-origin-isolated; fullscreen; autoplay"></iframe>
+</div>
+<dialog id="history" aria-labelledby="title">
+  <div class="between"><h2 id="title">Game history</h2><button id="dismiss" class="small">Close</button></div>
+  <p id="totals" class="note"></p>
+  <div id="records" class="recent"></div>
+  <button class="export" disabled>Export game history</button>
+  <p id="privacy" class="note">The ZIP includes a random player ID and your visible cards, choices and timing for finished and conceded Eval games. Interruptions are listed separately. Practice and active games stay private. You choose who gets the file.</p>
+  <p id="download" role="status" class="note"></p>
+</dialog>
+<div id="exported" role="status" hidden></div>
+<script nonce="__TOKEN__">
+"use strict";
+const byId = id => document.getElementById(id), decks = __DECKS__;
+const model=byId("model"), policy=byId("policy"), deck=byId("deck"), table=byId("table"), historyDialog=byId("history");
+const names={fast:"Fast search",sampled:"Sample moves",argmax:"Top choice"};
+const headers={"X-Basilisk":"__TOKEN__","Content-Type":"application/json"};
+const busy = x => {byId("start").disabled=x; document.querySelectorAll("select, input").forEach(el=>el.disabled=x)};
+let lastPage="", lastGame=false, pending=false, disconnected=false;
+async function api(path,body) {
+  const r=await fetch(path,{headers,cache:"no-store",...(body!==undefined?{method:"POST",body:JSON.stringify(body)}:{})});
+  if(!r.ok) throw new Error((await r.json()).error||"Reopen your launcher and try again.");
+  return path==="/export"?r.blob():r.json();
+}
+function note(text) {
+  byId("notice").textContent=text||"";
+  byId("notice").hidden=!text;
+}
+function updateForm() {
+  const london=Number(model.value)>=3, choice=deck.value;
+  const list=decks[model.value];
+  if(!london && policy.value==="fast") policy.value="sampled";
+  policy.querySelector("[value=fast]").disabled=!london;
+  deck.replaceChildren(new Option("Same as mine","mirror"),new Option("Random","random"),...list.map(d=>new Option(d,d)));
+  if([...deck.options].some(o=>o.value===choice)) deck.value=choice;
+  byId("rule").textContent=london?"London mulligans and full priority. Six decks are available. Elves and Wildfire have an X cost this model can’t handle.":"Eight Pauper decks. Start with seven cards, without mulligans, and fewer chances to respond.";
+  byId("style").textContent=policy.value==="fast"?"Basilisk compares possible moves in simulated games."+(model.value==="4"?" Fast search is experimental on Basilisk 4.":""):policy.value==="sampled"?"Basilisk samples from the moves its model favors. No search.":"Basilisk plays its model’s highest-scoring move. No search.";
+}
+function rows(place,records) {
+  place.replaceChildren();
+  for(const r of records) {
+    const row=document.createElement("div"), col=document.createElement("div"), name=document.createElement("strong");
+    const sub=document.createElement("span"), score=document.createElement("b");
+    row.className="row";sub.className="sub";
+    name.textContent=r.human_deck+" vs "+r.opponent_deck;
+    sub.textContent=r.model+" · "+names[r.search_mode==="fast"?"fast":r.play_policy]+" · "+(r.mode==="practice"?"Practice":"Eval");
+    col.append(name,sub);
+    if(place.id==="records"){
+      const date=document.createElement("span");date.className="sub";
+      date.textContent=new Date(r.started_at).toLocaleString()+" · "+(r.human_seat===r.starting_seat?"Played first":"Drew first");
+      col.append(date);
+    }
+    score.className="outcome "+(r.result||"closed");
+    score.textContent=({win:"Win",loss:"Loss",draw:"Draw"})[r.result]||(r.reason==="conceded"?"Conceded":null)||
+      (r.status==="in_progress"?"In progress":(r.reason||"Closed").replaceAll("_"," "));
+    row.append(col,score);place.append(row);
+  }
+}
+async function refresh() {
+  const h=await api("/history"), e=h.summary.evaluation, p=h.summary.practice;
+  for(const k of ["wins","losses","draws"]) byId(k).textContent=e[k];
+  byId("totals").textContent=e.completed+" finished Eval · "+p.completed+" finished Practice · "+
+      (e.attempts+p.attempts-e.completed-p.completed-e.in_progress-p.in_progress)+" closed early. Showing the latest 100.";
+  rows(byId("recent"),h.recent.slice(0,3));rows(byId("records"),h.recent);
+  document.querySelectorAll(".export").forEach(button=>button.disabled=e.attempts===e.in_progress);
+}
+async function exportGames() {
+  const d=byId("download");
+  d.textContent="Preparing Eval games…";
+  try {
+    const blob=await api("/export",{}), link=document.createElement("a");
+    link.href=URL.createObjectURL(blob);link.download="Basilisk-Eval.zip";
+    document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+    d.textContent="Your Eval ZIP is ready. Share the download with the person reviewing your games.";
+  } catch(e) {d.textContent=e.message;}
+  if(!historyDialog.open){
+    byId("exported").textContent=d.textContent;byId("exported").hidden=false;setTimeout(()=>byId("exported").hidden=true,6000);
+  }
+}
+async function syncStatus() {
+  if(pending) return;
+  pending=true;
+  try {
+    const s=await api("/status"), opts=s.options, practice=opts.mode==="practice";
+    if(disconnected||s.error) note(s.error);
+    disconnected=false;
+    busy(s.running);byId("progress").hidden=!s.running||!!s.page;
+    byId("progress").textContent="Opening your table. The first download may take a minute.";
+    if(s.page!==lastPage || s.in_game!==lastGame) {
+      if(s.page!==lastPage){
+        if(s.page) table.src=s.page; else table.removeAttribute("src");
+        byId("home").hidden=!!s.page;byId("game").hidden=!s.page;
+      }
+      lastPage=s.page;lastGame=s.in_game;
+      await refresh();
+    }
+    byId("concede").hidden=!s.game_id;byId("concede").dataset.gameId=s.game_id||"";
+    byId("back").disabled=s.in_game;byId("back").title=s.in_game?"Finish or concede your game first":"";
+    byId("vs").textContent="Basilisk "+opts.model+" · "+names[opts.policy];
+    byId("tag").textContent=practice?"Practice":"Eval · No suggestions";
+    byId("advice").hidden=!practice||!s.in_game;
+    byId("advice").textContent=practice?(s.suggestion?"Model suggestion · "+s.suggestion:"Practice · A suggestion will appear when the model can read your choice."):"";
+  } catch(e) {
+    disconnected=true;
+    note("Connection lost. Open Play Basilisk.cmd again to continue.");
+    byId("tag").textContent="Launcher disconnected. Reopen Play Basilisk.cmd.";
+  } finally {pending=false;}
+}
+document.querySelectorAll(".history").forEach(b=>b.onclick=async()=>{byId("download").textContent="";historyDialog.showModal();await refresh()});
+byId("dismiss").onclick=()=>historyDialog.close();
+document.querySelectorAll(".export").forEach(b=>b.onclick=exportGames);
+model.onchange=policy.onchange=updateForm;
+byId("start").onclick=async()=>{
+  const mode=document.querySelector('input[name="mode"]:checked').value;
+  busy(true);note("");
+  try {
+    await api("/start",{model:model.value,mode,deck:deck.value,policy:policy.value,pace:Number(byId("pace").value)});
+    await syncStatus();
+  } catch(e) {busy(false);note(e.message);}
+};
+byId("concede").onclick=async()=>{
+  const game_id=byId("concede").dataset.gameId;
+  if(!game_id||!confirm("Concede this game? Your history will list it separately from finished games."))return;
+  try{await api("/concede",{game_id});await syncStatus()}catch(e){byId("tag").textContent=e.message}
+};
+byId("back").onclick=async()=>{try{await api("/stop",{});await syncStatus()}catch(e){byId("tag").textContent=e.message}};
+updateForm();syncStatus();setInterval(syncStatus,850);
+window.addEventListener("focus",()=>{syncStatus();refresh().catch(()=>{})});
+</script>
+</body>
+</html>

@@ -27,11 +27,14 @@ import traceback
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Mapping
+from typing import TYPE_CHECKING, Any, Mapping
 from urllib.parse import parse_qs, urlparse
 
 from . import narrate, text
 from .advisor import FLAT_EXTENSIONS, Advisor, AdvisorError
+
+if TYPE_CHECKING:
+    from .history import History
 
 LOG_SCHEMA = "spellbench-human-log/v1"
 PAGE = Path(__file__).with_name("page.html")
@@ -379,8 +382,14 @@ class Hub:
                  opponent: str = "the bot", record_root: Path | None = None, real_action_stops: bool = False,
                  banner: str | None = None, advisor: Advisor | None = None, full_priority: bool = False,
                  bot_windows: bool = False,
-                 client_autopass: bool = False, auto_graveyard_order: bool = False) -> None:
+                 client_autopass: bool = False, auto_graveyard_order: bool = False,
+                 evaluation_history: bool = False) -> None:
+        if evaluation_history and advisor is not None:
+            raise ValueError("Evaluation history requires play without the advisor")
         self.cond = threading.Condition()
+        self.evaluation_history = evaluation_history
+        self._history_game: tuple[History, str] | None = None
+        self._history_game_id: str | None = None
         # True: the engine orders cards going to the person's own graveyard together without asking (the session
         # told it to settle graveyard order in a game in which no card reads it); this class answers the order of
         # the cards one look puts into the person's hand, and into their graveyard where order cannot matter
@@ -518,6 +527,15 @@ class Hub:
             self._note("game", text)
             self._bump()
 
+    def start_evaluation_history(self, history: History, attempt: str) -> None:
+        """Attach the evaluation recorder for the next game of the session."""
+        if not self.evaluation_history:
+            raise ValueError("Evaluation decision history is disabled")
+        history.evaluation_seat(attempt)
+        with self.cond:
+            self._history_game = (history, attempt)
+            self._history_game_id = None
+
     # -- relay side ---------------------------------------------------------------------------------------------
 
     def wait_ready(self) -> None:
@@ -539,6 +557,8 @@ class Hub:
                          "opp_deck": opp.get("name"), "number": len(self.results) + 1,
                          "bank_ms": (request.get("time_control") or {}).get("bank_ms"),
                          "rules": request.get("rules") or {}}
+            if self._history_game is not None:
+                self._history_game_id = request.get("game_id")
             self.log, self.observation, self.clock, self.pending = [], None, None, None
             self.log_total = 0
             self.advice = self.declaration = None
@@ -602,6 +622,7 @@ class Hub:
             self._note("game", f"Game over: {'you win' if result == 'win' else 'you lose' if result == 'loss' else 'draw'}"
                                f" ({how})")
             self._write({"kind": "game_over", "terminal": terminal, "result": result})
+            self._history_game = self._history_game_id = None
             self._drop_reads()
             if self._log_file is not None:
                 self._log_file.close()
@@ -665,7 +686,8 @@ class Hub:
                     self.advice = advice = {**advice, "chosen": candidate_id}
                     if advice.get("question") is not None:
                         self._declaration_item(advice["question"], candidate_id, how, self._read_of(advice))
-            return self._conclude(decision, how, candidate_id, chosen_text, started, advice)
+            return self._conclude(decision, how, candidate_id, chosen_text, started, advice,
+                                  game_id=request.get("game_id"))
 
     def _begin(self, decision: Mapping[str, Any], clock: Mapping[str, Any], *, model_input: Any = None,
                game_id: Any = None, line: Any = None) -> tuple[str, int | None]:
@@ -1084,7 +1106,7 @@ class Hub:
         return candidate_id, how, chosen_text
 
     def _conclude(self, decision: Mapping[str, Any], how: str, candidate_id: int, chosen_text: str | None,
-                  started: float, advice: Mapping[str, Any] | None = None) -> int:
+                  started: float, advice: Mapping[str, Any] | None = None, *, game_id: str | None = None) -> int:
         chosen = next(c for c in decision["candidates"] if c["candidate_id"] == candidate_id)
         semantic = chosen.get("semantic") or {}
         me = (self.game or {}).get("seat")
@@ -1109,6 +1131,10 @@ class Hub:
             else:  # no read, or (reads take milliseconds) one that was not back when the person answered
                 record["advisor"] = {"unavailable": advice.get("unavailable") or "not read before the answer"}
         self._write(record)
+        if self._history_game is not None and game_id is not None and game_id == self._history_game_id:
+            history, attempt = self._history_game
+            history.record(attempt, decision, candidate_id=candidate_id, how=how, elapsed_ms=record["elapsed_ms"],
+                           presented=chosen_text is not None)
         self._bump()
         return candidate_id
 

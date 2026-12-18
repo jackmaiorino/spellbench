@@ -244,6 +244,7 @@ def build_site(benchmarks_dir: Path, out_dir: Path) -> list[str]:
             publications={name: newer[name] + withheld[name] for name in listings}, headline=headline),
             "tracks": tracks}).encode("utf-8"),
         "models.html": render.render_models(_models_view(benchmarks, runs, stale)).encode("utf-8"),
+        "play/index.html": render.render_play(info).encode("utf-8"),
         "join.html": render.render_join(info).encode("utf-8"),
         "method.html": render.render_method(info).encode("utf-8"),
         render.SOCIAL_IMAGE_NAME: SOCIAL_IMAGE.read_bytes(),
