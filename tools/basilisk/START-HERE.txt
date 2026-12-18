@@ -1,35 +1,47 @@
 PLAY AGAINST BASILISK
 Spellbench for Windows x64
 
-1. Extract the entire ZIP. Double-click Play Basilisk.cmd and leave its
-   window open. A local page opens in your browser.
-2. Pick Eval to play without suggestions, or Practice to get hints.
-   Start with Basilisk 4. Fast search is experimental on 4. Use
-   Basilisk 3 for the model Fast was tested with, or Sample moves
-   to skip search. You can also change the bot's deck and display speed.
-3. Click Open Manabrew. First use downloads the web client from GitHub
-   (60 MiB). If needed, copy the http://127.0.0.1 address from the
-   launcher into Chrome or Edge. Use one tab.
-4. Click Join table, then Choose a deck. Under Starter Decks, try Burn.
-   Click Select Deck, then Start game. By default you play matching decks.
-5. Keep or mulligan your hand with Basilisk 3 and 4. Basilisk 1 and 2
-   start with seven cards and offer fewer chances to respond. Click
-   a Mountain to play it, then a spell to cast it. Use Pass to advance.
+1. Right-click the ZIP and choose Extract All. Open the extracted
+   Basilisk-Windows-x64 folder and double-click Play Basilisk.cmd.
+   Leave the launcher open. Windows may hide the .cmd extension.
+2. Use one browser tab. Pick Eval for no suggestions or Practice for
+   hints. Basilisk 4 is the newest bot. Fast search is experimental
+   on 4 and was tested with 3. Sample moves skips search.
+3. Pick both decks or leave them on Burn and Same as mine. Use View
+   deck lists to see the cards. Click Start game. First use downloads
+   Manabrew from GitHub (60 MiB), then your opening hand appears.
+4. With Basilisk 3 or 4, choose Keep or Mulligan. After a redraw, select
+   the cards to put on the bottom and confirm. Then decide whether to
+   keep the smaller hand or mulligan again. Basilisk 1 and 2 start with
+   seven cards and offer fewer chances to respond.
+5. Hover to check a card, then click to play it. Try a Mountain first
+   with Burn. Hand list shows cards by name. To target a player, click
+   their portrait. Use the orange button to pass or advance. It can
+   say Go to attackers or End turn. Click Controls for combat help.
 
-These games are unrated. Click Back to lobby and rejoin the table to
-alternate who plays first. Use Change setup between games to switch
-opponents or modes. Press Ctrl+C in the launcher to quit. Open the
-same launcher to play again.
+These games are unrated. After a game, click Play again to alternate
+who plays first. You can change your deck here. Choose Change setup to
+switch modes or bots and play first again.
+
+If the browser doesn't open or you close the tab, copy the local
+http://127.0.0.1 address from the launcher into Chrome or Edge.
+Return within 90 seconds to reconnect to an active game.
+
+Press Ctrl+C in the launcher to quit. This ends any active game.
+Open the same copy of Play Basilisk.cmd to see your saved history.
+To upgrade, close the launcher and extract the new ZIP to a new folder.
+Before the first launch, copy your old Play data folder next to the new
+Play Basilisk.cmd. Keep the original until you've checked your history.
 
 SHARE YOUR EVAL GAMES
 
 Click Export game history after playing or find it in Game history.
 Send Basilisk-Eval.zip to your reviewer. It includes all finished Eval
-games, your visible cards, legal moves, choices, timing, deck names,
-settings, results and a random ID that links your exports. Concessions
-include decisions but are kept separate. Interruptions are listed.
-Practice and active games are excluded. Your games are never submitted
-automatically.
+games in this folder, your visible cards, legal moves, choices, timing,
+deck names, settings, results and a random ID that links your exports.
+Concessions include decisions but are kept separate. Interruptions are
+listed. Practice and active games are excluded. Your games are never
+submitted automatically.
 
 Keep Play data private. It contains local logs, file paths and hidden
 cards. The client can request images, symbols and other assets online.

@@ -304,9 +304,13 @@ class History:
         return recovered
 
     def summary(self) -> dict[str, dict[str, int]]:
+        return self._summary(self._rows())
+
+    @staticmethod
+    def _summary(rows) -> dict[str, dict[str, int]]:
         summary = {mode: dict.fromkeys(("completed", "wins", "losses", "draws", "attempts", "in_progress"), 0)
                    for mode in MODES}
-        for row in self._rows():
+        for row in rows:
             totals = summary[row["mode"]]
             totals["attempts"] += 1
             if row["status"] == "completed":
@@ -317,8 +321,18 @@ class History:
         return summary
 
     def recent(self, limit: int = 20) -> list[dict[str, Any]]:
-        rows = sorted(self._rows(), key=lambda row: row["started_at"], reverse=True)
+        return self._recent(self._rows(), limit)
+
+    @staticmethod
+    def _recent(rows, limit: int) -> list[dict[str, Any]]:
+        rows = sorted(rows, key=lambda row: row["started_at"], reverse=True)
         return [{key: row[key] for key in (*_PUBLIC_FIELDS, "started_at")} for row in rows[:max(0, limit)]]
+
+    def overview(self) -> dict[str, Any]:
+        """The totals, export scope and recent games must describe the same snapshot."""
+        rows = list(self._rows())
+        conceded = sum(row["mode"] == "evaluation" and row["reason"] == "conceded" for row in rows)
+        return {"summary": self._summary(rows), "recent": self._recent(rows, 100), "eval_concessions": conceded}
 
     def export(self, destination: Path) -> Path:
         """Share decisions for completed and conceded Eval games, plus other closed attempts' metadata."""

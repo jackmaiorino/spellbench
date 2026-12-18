@@ -48,12 +48,25 @@ def test_client_checks_the_complete_download_and_reuses_it(monkeypatch, tmp_path
     with pytest.raises(ValueError, match="SHA-256"):
         client.install(tmp_path)
     assert list(tmp_path.iterdir()) == []
-    dist = client.install(tmp_path)
+    progress = []
+    dist = client.install(tmp_path, progress=progress.append)
+    assert "Connecting" in progress[0] and "Downloading" in progress[1] and "checking" in progress[-1]
     assert (dist / "app.js").read_bytes() == b"script"
-    assert client.install(tmp_path) == dist
+    assert client.install(tmp_path, progress=progress.append) == dist
+    assert "saved Manabrew" in progress[-1]
     (dist / "app.js").write_bytes(b"corrupt")
     with pytest.raises(ValueError, match="Damaged Manabrew cache"):
         client.install(tmp_path)
+
+
+def test_first_download_failure_gives_a_retry_and_leaves_no_partial_cache(monkeypatch, tmp_path):
+    def offline(*args, **kwargs):
+        raise client.urllib.error.URLError("offline")
+
+    monkeypatch.setattr(client.urllib.request, "urlopen", offline)
+    with pytest.raises(RuntimeError, match=r"ghcr\.io.*Start game"):
+        client.install(tmp_path)
+    assert not list(tmp_path.iterdir())
 
 
 @pytest.mark.parametrize("name", ["other/index.html", "srv/manabrew/../escaped", "srv/manabrew/C:/escaped",
@@ -165,6 +178,7 @@ def test_local_table_real_bridge_and_browser_contract(monkeypatch, tmp_path):
         with urlopen(origin + "/config.js", timeout=3) as response:
             config = response.read().decode()
             assert room.player_key in config and room.host_key not in config
+            assert "show-hand" not in config
         with urlopen(origin + "/preset_decks/index.json", timeout=3) as response:
             assert json.load(response) == decks.preset_index()
         for catalog in decks.ORDER:
@@ -222,3 +236,82 @@ def test_local_table_real_bridge_and_browser_contract(monkeypatch, tmp_path):
                 assert receive(returned, "StateUpdate") == view
         finally:
             bridge.close()
+
+
+def test_auto_deal_waits_for_real_deck_and_reload_restores_the_same_decision(monkeypatch, tmp_path):
+    monkeypatch.setattr(serve_client.SymbolCache, "prewarm", lambda self: None)
+    (tmp_path / "index.html").write_bytes(b"local client")
+    room = LocalRoom("Basilisk 4", human_deck="Faeries", opponent_deck="random")
+    disconnected = threading.Event()
+    leave = room._leave
+
+    def left(name, **kwargs):
+        leave(name, **kwargs)
+        disconnected.set()
+
+    monkeypatch.setattr(room, "_leave", left)
+    with basilisk.table(tmp_path, tmp_path / "cache", room, parent="http://127.0.0.1:9009") as (page, url):
+        origin = page.removesuffix("/lobby")
+        bridge = Bridge(Hub(), relay_url=url, relay_key=room.host_key, room_name=room.bot, bot_name=room.bot,
+                        bot_deck=pool_deck(), bot_deck_for=lambda pick: "Spy")
+        try:
+            bridge.start()
+            assert room.ready.wait(5)
+            assert room.seats[room.bot]["selected_deck_name"] == pool_deck()[0]
+            with connect(url, origin=origin, proxy=None) as browser:
+                send(browser, "Authenticate", username="Guest", password=room.player_key)
+                assert receive(browser, "AuthResult")["success"]
+                assert receive(browser, "RoomCreated")["room_id"] == room.room["room_id"]
+                game = receive(browser, "GameStarted")
+                assert [decks.catalog_id(d["deck_name"]) for d in game["player_decks"]] == ["Faeries", "Spy"]
+                assert bridge.starts.get(timeout=5)["human_pick"] == "Faeries"
+                view = {"kind": "state", "forPlayer": "player-0", "state": {"gameView": {"turn": 2}}}
+                prompt = {"kind": "prompt", "prompt": {"promptId": 41, "input": {"type": "chooseCards"}}}
+                for state in (view, prompt):
+                    bridge.host.send({"type": "BroadcastState", "target_player": "Guest", "state": state})
+                    assert receive(browser, "StateUpdate")["state"] == state
+            for guest in ("Refreshed", "Reopened"):
+                assert disconnected.wait(3)
+                disconnected.clear()
+                with connect(url, origin=origin, proxy=None) as bad:
+                    send(bad, "Authenticate", username=guest, password="wrong")
+                    assert not receive(bad, "AuthResult")["success"]
+                with connect(url, origin=origin, proxy=None) as returned:
+                    send(returned, "Authenticate", username=guest, password=room.player_key)
+                    assert receive(returned, "AuthResult")["reconnected"]
+                    info = receive(returned, "RoomCreated")["room"]
+                    assert [p["username"] for p in info["players"] if not p["is_bot"]] == [guest]
+                    restored = receive(returned, "GameStarted")
+                    assert restored["game_id"] == game["game_id"]
+                    assert restored["player_order"] == [guest, room.bot]
+                    assert restored["player_decks"][0]["username"] == guest
+                    assert room.player == "Guest" and room.game["player_order"] == ["Guest", room.bot]
+                    send(returned, "RequestResync")
+                    assert [receive(returned, "StateUpdate")["state"] for _ in range(2)] == [view, prompt]
+                    with connect(url, origin=origin, proxy=None) as duplicate:
+                        send(duplicate, "Authenticate", username="Other", password=room.player_key)
+                        assert not receive(duplicate, "AuthResult")["success"]
+            assert bridge.starts.empty()
+        finally:
+            bridge.close()
+
+
+def test_hand_list_only_shortens_simple_actions_for_a_visible_card_in_your_hand():
+    room = LocalRoom("Basilisk 4", human_deck="Burn")
+    room.player = "Guest"
+    room.game = {"game_id": "game"}
+    cards = [{"id": "a", "visibility": "visible", "identity": {"name": "Mountain"}},
+             {"id": "b", "visibility": "visible", "identity": {"name": "Lightning Bolt"}},
+             {"id": "c", "visibility": "hidden"}]
+    zones = [{"zone": "hand", "ownerId": "player-0", "cards": cards},
+             {"zone": "hand", "ownerId": "player-1", "cards": [{**cards[0], "id": "d"}]}]
+    room.replay["state"] = {"forPlayer": "player-0", "state": {"gameView": {"zones": zones}}}
+    actions = [{"cardId": key, "type": "cast", "label": label} for key, label in
+               [("a", "Play Mountain"), ("b", "Cast Lightning Bolt"), ("b", "Cast Lightning Bolt for an alternate cost"),
+                ("c", "Cast Unknown"), ("d", "Play Mountain")]]
+    prompt = {"input": {"type": "chooseAction", "actions": actions}}
+    room._message(HOST_NAME, {"type": "BroadcastState", "target_player": "Guest",
+                               "state": {"kind": "prompt", "prompt": prompt}})
+    sent = room.replay["prompt"]["prompt"]["input"]["actions"]
+    assert [a["label"] for a in sent] == ["Play", "Cast", "Cast Lightning Bolt for an alternate cost",
+                                         "Cast Unknown", "Play Mountain"]

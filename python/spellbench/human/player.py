@@ -10,12 +10,13 @@ import shutil
 import tempfile
 import threading
 import webbrowser
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from .basilisk import LOOPBACK, Options
 from .history import History
+from .manabrew import decks
 
 
 @contextlib.contextmanager
@@ -48,21 +49,29 @@ class Controller:
         self.thread = None
         self.room = None
         self.page = self.error = None
+        self.last_result = None
         self.options = Options()
+        self.progress = ""
 
     def start(self, options: Options, origin: str) -> None:
         with self.lock:
             if self.thread is not None:
                 raise ValueError("Close the current table before changing settings.")
             self.options = options
+            self.last_result = None
             self.stop.clear()
             self.error = None
+            self.progress = "Opening Manabrew…"
             self.thread = threading.Thread(target=self._run, args=(origin,), daemon=True)
             self.thread.start()
 
     def _run(self, origin: str) -> None:
+        def progress(message: str) -> None:
+            with self.lock:
+                self.progress = message
+
         try:
-            with self.session(self.data, self.options, parent=origin) as (page, room, child):
+            with self.session(self.data, self.options, parent=origin, progress=progress) as (page, room, child):
                 with self.lock:
                     self.page, self.room = page, room
                 while not self.stop.wait(0.25) and child.poll() is None:
@@ -72,6 +81,10 @@ class Controller:
             self.error = str(exc) or type(exc).__name__
         finally:
             with self.lock:
+                # The session exits on its last game. Keep that receipt and
+                # the export button available until the user returns to setup.
+                if self.room and not self.stop.is_set() and not self.error:
+                    self.last_result = self.room.finished_id
                 self.page = self.room = self.thread = None
                 self.history.recover_interrupted()
 
@@ -84,6 +97,7 @@ class Controller:
                     if self.room.saving():
                         raise ValueError("Wait for the game result to save.")
                     self.room.closing = True
+            self.last_result = None
             self.stop.set()
             thread = self.thread
         if thread is not None:
@@ -95,26 +109,49 @@ class Controller:
                 raise ValueError("There is no open table.")
             self.room.concede(game_id)
 
+    def rematch(self, game_id: str, human_deck: str) -> None:
+        with self.lock:
+            if self.room is None:
+                raise ValueError("The table closed. Start a new game from setup.")
+            options = replace(self.options, human_deck=human_deck)
+            self.room.rematch(game_id, human_deck)
+            self.options = options
+
     def status(self) -> dict:
         with self.lock:
             in_game = False
             saving = False
             game_id = None
+            finished_id = self.last_result
+            can_rematch = False
+            number = 1
+            matchup = None
             suggestion = None
+            prompt = {}
             if self.room is not None:
                 with self.room.lock:
                     in_game = self.room.game is not None
                     saving = self.room.saving()
+                    number = self.room.round
+                    if not saving:
+                        finished_id = self.room.finished_id
+                        can_rematch = bool(finished_id and number < self.room.max_games)
+                    if in_game and self.room.game.get("player_decks"):
+                        matchup = [decks.catalog_id(d["deck_name"]) for d in self.room.game["player_decks"]]
                     if in_game and "state" in self.room.replay:
                         game_id = self.room.game["game_id"]
+                    if in_game:
+                        prompt = self.room.replay.get("prompt", {}).get("prompt", {})
                     if in_game and self.options.mode == "practice":
                         advice = self.room.advice
-                        prompt = self.room.replay.get("prompt", {}).get("prompt", {})
-                        if (advice and advice.get("seq") == prompt.get("promptId")
+                        if (advice and prompt.get("promptId") is not None and advice.get("seq") == prompt["promptId"]
                                 and advice.get("chosen") is None and advice.get("rows")):
                             suggestion = advice["rows"][0]["text"]
-            return {"running": self.thread is not None, "page": self.page, "in_game": in_game or saving,
-                    "saving": saving, "error": self.error,
+            page = f"{self.page}?round={number}" if self.page else None
+            return {"running": self.thread is not None, "page": page, "in_game": in_game or saving,
+                    "finished_id": finished_id, "can_rematch": can_rematch, "round": number, "matchup": matchup,
+                    "saving": saving, "error": self.error, "progress": self.progress,
+                    "prompt_type": prompt.get("input", {}).get("type"), "prompt_id": prompt.get("promptId"),
                     "game_id": game_id, "options": asdict(self.options), "suggestion": suggestion}
 
 
@@ -122,7 +159,9 @@ def handler(player: Controller, origin: str):
     token = secrets.token_hex(24)
     template = Path(__file__).with_name("player.html").read_text(encoding="utf-8")
     presets = {n: Options(model=n, policy="sampled").choices for n in ("1", "2", "3", "4")}
-    page = template.replace("__TOKEN__", token).replace("__DECKS__", json.dumps(presets)).encode()
+    lists = {name: [[entry["count"], entry["name"]] for entry in cards] for name, cards in decks.DECKS.items()}
+    page = (template.replace("__TOKEN__", token).replace("__DECKS__", json.dumps(presets))
+            .replace("__LISTS__", json.dumps(lists).replace("<", r"\u003c")).encode())
 
     class PlayerPage(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -163,7 +202,7 @@ def handler(player: Controller, origin: str):
             elif self.path == "/status":
                 self._send(200, json.dumps(player.status()).encode())
             elif self.path == "/history":
-                body = {"summary": player.history.summary(), "recent": player.history.recent(100)}
+                body = player.history.overview()
                 self._send(200, json.dumps(body).encode())
             else:
                 self._send(404, b"{}")
@@ -173,15 +212,18 @@ def handler(player: Controller, origin: str):
                 self._send(403, b"{}")
                 return
             try:
-                if self.path in ("/start", "/concede"):
+                if self.path in ("/start", "/concede", "/rematch"):
                     length = int(self.headers.get("Content-Length", "-1"))
                     if not 0 < length < 1024:
                         raise ValueError("Select game settings and try again.")
                     opts = json.loads(self.rfile.read(length))
-                    if self.path == "/concede":
+                    if self.path in ("/concede", "/rematch"):
                         if not isinstance(opts, dict) or not isinstance(opts.get("game_id"), str):
                             raise ValueError("Missing game ID.")
-                        player.concede(opts["game_id"])
+                        if self.path == "/rematch":
+                            player.rematch(opts["game_id"], opts.get("human_deck"))
+                        else:
+                            player.concede(opts["game_id"])
                     elif not isinstance(opts, dict) or set(opts) != set(asdict(Options())):
                         raise ValueError("Choose all game settings.")
                     else:

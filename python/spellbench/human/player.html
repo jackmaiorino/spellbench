@@ -17,7 +17,7 @@ button:disabled{opacity:.5;cursor:default}
 :focus-visible,input:focus-visible+span{outline:3px solid var(--gold);outline-offset:3px}
 [hidden]{display:none!important}
 h1,h2,p,fieldset{margin:0}
-h1{font-size:clamp(28px,4.6vw,44px);letter-spacing:-.045em;line-height:1.16}
+h1{font-size:clamp(27px,3.4vw,39px);letter-spacing:-.045em;line-height:1.16}
 h2{letter-spacing:-.02em;font-size:22px}
 p{color:var(--muted)}
 strong{color:var(--ink)}
@@ -25,22 +25,22 @@ strong{color:var(--ink)}
 header{border-bottom:1px solid var(--line);background:#0b1724e0}
 header>div,.between,.brand,.group{display:flex;align-items:center;gap:12px}
 header>div,.between{justify-content:space-between}
-header>div{min-height:68px}
+header>div{min-height:58px}
 .brand{font-weight:680;font-size:19px;letter-spacing:-.025em}
 .brand svg{color:var(--mint);width:38px;height:38px}
 header small{color:var(--muted);font-size:13px;display:flex;align-items:center;gap:8px}
 header small::before{content:"";border-radius:50%;background:var(--mint);width:7px;height:7px}
 .small{font-size:13px;padding:7px 12px}
-#setup{padding-block:clamp(24px,6vh,68px)}
-.intro{margin:10px 0 30px;font-size:16px}
+#setup{padding-block:clamp(16px,3.6vh,44px)}
+.intro{margin:6px 0 20px;font-size:16px}
 .grid{display:grid;grid-template-columns:minmax(0,1.36fr) minmax(0,1fr);gap:24px;align-items:start}
-.panel,dialog{background:var(--panel);border-radius:18px;border:1px solid var(--line);padding:clamp(20px,3vw,30px);box-shadow:0 20px 45px #0002}
+.panel,dialog{background:var(--panel);border-radius:18px;border:1px solid var(--line);padding:clamp(17px,2.15vw,25px);box-shadow:0 20px 45px #0002}
 fieldset{border:0;padding:0;min-width:0}
-legend,.field{font-size:14px;font-weight:650;display:block;padding:0 0 9px}
+legend,.field{font-size:14px;font-weight:650;display:block;padding:0 0 6px}
 .options{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
 .options label{min-width:0;position:relative}
 .options input{position:absolute;opacity:0;inset:0;width:100%;height:100%;margin:0;cursor:pointer}
-.options span{display:flex;flex-direction:column;border:1px solid var(--line);background:#0d1928;border-radius:11px;padding:14px 15px;height:100%}
+.options span{display:flex;flex-direction:column;border:1px solid var(--line);background:#0d1928;border-radius:11px;padding:12px 13px;height:100%}
 .options label:hover span{border-color:#7096aa}
 .options b{font-size:16px;display:flex;align-items:center;justify-content:space-between}
 .options b:after{content:"";width:12px;height:12px;border-radius:50%;border:1px solid #7491a6;box-shadow:inset 0 0 0 3px #0e2130}
@@ -48,15 +48,23 @@ legend,.field{font-size:14px;font-weight:650;display:block;padding:0 0 9px}
 .options small{margin-top:4px}
 input:checked+span{background:#143838;border-color:#80dac5;color:var(--mint)}
 input:checked+span b:after{background:var(--mint);border-color:var(--mint)}
-.pickers{display:grid;grid-template-columns:1fr 1fr;gap:15px;margin-top:22px}
-select{width:100%;min-width:0}
+.pickers{display:grid;grid-template-columns:1fr 1fr;gap:12px 15px;margin-top:16px;align-items:end}
+.pickers label{min-width:0}
+select,#lists{width:100%;min-width:0;height:43px;padding:8px 12px}
+#lists{color:var(--mint)}
 .note{margin-top:13px}
-#rule{min-height:39px}
-.primary{background:var(--mint);border-color:var(--mint);color:#072920;display:flex;align-items:center;justify-content:center;gap:9px;width:100%;padding:14px;font-size:17px;margin-top:20px}
+#switched{color:var(--gold)}
+#style{margin-top:4px}
+#progress{font-weight:600}
+#start:disabled{opacity:1;background:#22433e;color:var(--mint)}
+#start:disabled:before{content:"";height:13px;width:13px;border:2px solid var(--mint);border-top-color:transparent;border-radius:50%;animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){#start:disabled:before{animation:none}}
+.primary{background:var(--mint);border-color:var(--mint);color:#072920;display:flex;align-items:center;justify-content:center;gap:9px;width:100%;padding:12px;font-size:17px;margin-top:16px}
 .primary:enabled:hover{background:#b7fae9}
 #progress{color:var(--gold);text-align:center}
 .muted{font-weight:400;font-size:13px;color:var(--muted)}
-.score{display:grid;grid-template-columns:repeat(3,1fr);padding:18px 0;margin:22px 0;border-block:1px solid var(--line)}
+.score{display:grid;grid-template-columns:repeat(3,1fr);padding:14px 0;margin:16px 0;border-block:1px solid var(--line)}
 .stat{border-right:1px solid var(--line);text-align:center}
 .stat:last-child{border:none}
 .stat b{display:block;font:650 29px/1.2 "Segoe UI",sans-serif}
@@ -69,7 +77,7 @@ select{width:100%;min-width:0}
 .loss{color:#ffb69e}
 .closed{color:var(--gold)}
 .outcome{text-align:right;font-size:14px;max-width:38%}
-.recent:empty:before{display:block;margin:16px 0;content:"Your first game will appear here.";color:var(--muted);font-size:14px}
+.recent:empty:before{display:block;margin:16px 0;content:"No games in this folder yet. For earlier games, open Play Basilisk from the folder you used before.";color:var(--muted);font-size:14px}
 .export{display:flex;align-items:center;gap:9px;justify-content:center;width:100%;margin-top:20px;color:var(--mint);border-color:#477f7b;background:transparent}
 .export svg{width:17px;height:17px}
 .link{background:none;color:var(--mint);border:none;padding:6px;font-size:14px}
@@ -77,20 +85,50 @@ details{font-size:13px;margin-top:14px;color:var(--muted)}
 summary{cursor:pointer;display:list-item}
 details p{margin-top:8px}
 #notice{color:#ffe0be;background:#3c281d;padding:12px 16px;border-radius:10px;margin:10px 0 20px;overflow-wrap:anywhere}
-dialog{color:var(--ink);width:min(700px,95vw);max-height:85vh}
+dialog{color:var(--ink);width:min(660px,95vw);max-height:90dvh}
+dialog h3{font-size:15px;margin:18px 0 4px}
+dialog p{font-size:14px}
+kbd{color:var(--ink);font:inherit;border:1px solid #567287;border-radius:4px;padding:0 4px;white-space:nowrap}
+#cards{list-style:none;padding:0;columns:2;column-gap:20px}
+#cards li{break-inside:avoid;font-size:14px;line-height:1.8}
+#cards b{display:inline-block;color:var(--mint);width:2em}
 dialog::backdrop{background:#030910bd}
+#offline::backdrop{background:var(--bg)}
+#offline p{margin-top:12px}
 #records{margin:16px 0;max-height:45vh;overflow:auto;padding-right:8px}
-#game{height:100vh;display:flex;flex-direction:column;background:#151119}
-#bar{background:#0b1826;border-bottom:1px solid #3d4a59;padding:7px 14px;font-size:14px;flex-wrap:wrap}
-#tag{color:var(--mint);white-space:nowrap}
-#advice{padding:7px 14px;background:#29221c;color:var(--gold)}
-#saved{background:#153534;border-bottom:1px solid #477f7b;padding:8px 14px;flex-wrap:wrap}
-#saved .group{flex-wrap:wrap}
-#saved .export{width:auto;margin:0}
-iframe{display:block;flex:1;border:none;width:100%;background:#171419}
-#exported{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);padding:12px 18px;background:#204443;border:1px solid var(--mint);border-radius:12px;z-index:3}
-@media(max-width:810px){.grid{grid-template-columns:1fr}.wrap{padding-inline:18px}#setup{padding-block:28px}.brand{font-size:16px}.group{gap:7px}.intro{font-size:15px}}
-@media(max-width:500px){.options,.pickers{grid-template-columns:1fr}.pickers{gap:12px}.options span{padding:11px}.options small{margin-top:0}.brand svg{width:30px}.brand{gap:7px}header small{display:none}.wrap{padding-inline:12px}.panel{padding:17px}#rule{min-height:0}}
+#game{height:100vh;height:100dvh;display:flex;flex-direction:column;background:#151119}
+#bar{background:#0b1826;border-bottom:1px solid #3d4a59;padding:5px 12px;font-size:14px;flex-wrap:wrap;gap:5px}
+#bar .group{flex-wrap:wrap;gap:8px}
+#bar button{padding:6px 10px}
+#tag{color:var(--mint)}
+#matchup{font-size:13px;color:var(--muted)}
+#concede{color:#ffc1b0}
+#instructions,#advice{font-size:14px;line-height:1.4;padding:5px 12px}
+#instructions{background:#16323c;color:#ccf5ee}
+#advice{background:#29221c;color:var(--gold)}
+#saved{margin:auto;width:min(520px,100%);text-align:center}
+#saved>p{margin-top:10px}
+#saved h2{font-size:30px}
+#saved .outcome-name{color:var(--mint);font-size:14px;font-weight:600}
+#next{display:flex;align-items:center;gap:16px;margin-top:18px;padding-top:18px;border-top:1px solid var(--line);text-align:left}
+#next label{flex:1}
+#next .primary{width:auto;align-self:end;margin:0;font-size:15px;padding:10px 25px}
+#change{margin-top:10px}
+#saved .export{margin-top:14px}
+#result{flex:1;overflow:auto;display:flex;padding:20px;background:radial-gradient(ellipse at 50% 0,#173341,transparent 68%),var(--bg)}
+#table{display:block;flex:1;min-height:0;border:none;width:100%;background:#171419}
+#exported{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);padding:12px 18px;background:#204443;border:1px solid var(--mint);border-radius:12px;z-index:3;width:max-content;max-width:94vw;text-align:center}
+@media(max-height:760px) and (min-width:811px){
+ header>div{min-height:48px}#setup{padding-block:12px}h1{font-size:28px}
+ .intro{margin:3px 0 12px;font-size:14px}.panel{padding:16px 20px}
+ .options span{padding:9px 11px}.pickers{margin-top:12px;gap:9px 14px}
+ .note,.primary{margin-top:10px}select,#lists{height:37px;padding:6px 10px}
+ .primary{padding:10px}.small{padding:5px 10px}
+ #bar{padding:3px 10px}#bar button{padding:4px 9px}
+}
+@media(max-width:950px){#bar{font-size:13px}#bar .group{gap:5px}#bar button{padding:5px 7px}}
+@media(max-width:810px){.grid{grid-template-columns:1fr}.wrap{padding-inline:18px}.brand{font-size:16px}.group{gap:7px}.intro{font-size:15px}header small{display:none}}
+@media(max-width:500px){.options,.pickers{grid-template-columns:1fr}.pickers{gap:12px}.options span{padding:11px}.options small{margin-top:0}.brand svg{display:none}.wrap{padding-inline:12px}.panel{padding:17px}#cards{columns:1}#next .primary{padding:10px}#result{padding:10px}}
 </style>
 </head>
 <body>
@@ -100,18 +138,18 @@ iframe{display:block;flex:1;border:none;width:100%;background:#171419}
     <path d="M22 2 40 22 22 42 4 22Z"/><path d="M1 22Q22 2 43 22Q22 42 1 22Z" fill="#0c2134"/>
     <circle cx="22" cy="22" r="8" stroke="none" fill="#f5bf6e"/><path d="M22 14Q17 22 22 30Q27 22 22 14" fill="#102638" stroke="none"/>
   </svg>Spellbench</div>
-  <div class="group"><small>Local play</small><button class="small history">Game history</button></div>
+  <div class="group"><small>Local play</small><button class="small help">How to play</button><button class="small history">Game history</button></div>
 </div></header>
 <main id="setup" class="wrap">
 <h1>Play against Basilisk</h1>
-<p class="intro">Choose your opponent and settings here. You’ll pick your deck at the Manabrew table.</p>
+<p class="intro">Choose your decks for a local Pauper game in Manabrew. You play first in a new matchup.</p>
 <p id="notice" role="alert" hidden></p>
 <div class="grid">
   <section class="panel">
     <fieldset><legend>Game mode</legend>
       <div class="options">
-        <label><input type="radio" name="mode" value="evaluation" checked><span><b>Eval</b><small>No suggestions. These games go in your export.</small></span></label>
-        <label><input type="radio" name="mode" value="practice"><span><b>Practice</b><small>See model suggestions. These games stay local.</small></span></label>
+        <label><input type="radio" name="mode" value="evaluation" checked><span><b>Eval</b><small>No suggestions. Included in your export.</small></span></label>
+        <label><input type="radio" name="mode" value="practice"><span><b>Practice</b><small>Get model hints. Excluded from exports.</small></span></label>
       </div>
     </fieldset>
     <div class="pickers">
@@ -121,28 +159,33 @@ iframe{display:block;flex:1;border:none;width:100%;background:#171419}
       <label><span class="field">How it plays</span><select id="policy">
         <option value="fast">Fast search</option><option value="sampled">Sample moves</option>
         <option value="argmax">Top choice</option></select></label>
+      <label><span class="field">Your deck</span><select id="human"></select></label>
       <label><span class="field">Basilisk’s deck</span><select id="deck"></select></label>
       <label><span class="field">Display speed</span><select id="pace">
         <option value="1">Normal</option><option value="0.5">Quicker</option>
         <option value="1.5">Slower</option><option value="0">Minimal pauses</option></select></label>
+      <button id="lists">View deck lists</button>
     </div>
+    <p class="note" id="switched" role="status" hidden></p>
     <p class="note" id="rule"></p>
     <p class="note" id="style"></p>
-    <button id="start" class="primary">Open Manabrew <span aria-hidden="true">→</span></button>
+    <button id="start" class="primary">Start game <span aria-hidden="true">→</span></button>
     <p class="note" id="progress" role="status" hidden></p>
-    <p class="note">First use downloads the Manabrew client (60 MiB). Keep the launcher window open.</p>
+    <p class="note">Keep the launcher open. First use downloads Manabrew from GitHub (60 MiB).</p>
   </section>
   <aside class="panel">
-    <div class="between"><h2>Eval record</h2><span class="muted">On this PC</span></div>
+    <div class="between"><h2>Eval record</h2><span class="muted">This folder</span></div>
     <div class="score">
       <div class="stat"><b id="wins">0</b><span>Wins</span></div>
       <div class="stat"><b id="losses">0</b><span>Losses</span></div>
       <div class="stat"><b id="draws">0</b><span>Draws</span></div>
     </div>
-    <div class="between"><strong>Recent games</strong><button class="link history">View history</button></div>
+    <p class="sub">Only Eval games played to the end count toward this record.</p>
+    <div class="between" style="margin-top:14px"><strong>Recent games · All modes</strong><button class="link history">View history</button></div>
     <div class="recent" id="recent"></div>
     <button class="export" disabled>Export game history</button>
-    <p class="note">Only games played to the end count here. The ZIP saves concessions separately and lists interruptions. Nothing uploads automatically.</p>
+    <p class="note scope"></p>
+    <p class="sub">Nothing uploads automatically.</p>
     <details><summary>What am I sharing?</summary><p>Eval deck choices, results, bot settings, and decisions with your hand, the board you could see, legal moves, answers and timing. A random player ID links your exports. They omit your name, file paths, the bot’s hidden cards, practice games and active games.</p></details>
   </aside>
 </div>
@@ -150,36 +193,92 @@ iframe{display:block;flex:1;border:none;width:100%;background:#171419}
 </div>
 <div id="game" hidden>
   <div class="between" id="bar">
-    <div class="group"><strong id="vs"></strong><span id="tag"></span></div>
-    <div class="group"><button class="small history">Game history</button><button class="small" id="concede" hidden>Concede</button><button class="small" id="back">Change setup</button></div>
+    <div class="group"><strong id="vs"></strong><span id="tag"></span><span id="matchup"></span></div>
+    <div class="group">
+      <button class="small" id="hand" hidden>Hand list</button>
+      <button class="small help">Controls</button>
+      <button class="small history">Game history</button>
+      <button class="small" id="concede" hidden>Concede</button>
+      <button class="small" id="back" hidden>Change setup</button>
+    </div>
   </div>
   <div id="advice" aria-live="polite" hidden></div>
-  <div id="saved" class="between" hidden>
-    <strong id="receipt" role="status"></strong>
-    <div class="group">
-      <button class="small export" disabled>Export game history</button>
-      <button class="small" id="lobby">Back to lobby</button>
-    </div>
+  <div id="instructions" role="status" hidden></div>
+  <div id="result" hidden>
+    <section class="panel" id="saved">
+      <div class="outcome-name" id="receipt" role="status"></div>
+      <h2 id="outcome"></h2>
+      <p id="recap"></p>
+      <button class="export" disabled>Export game history</button>
+      <p class="note scope"></p>
+      <p class="sub" id="share"></p>
+      <div id="next">
+        <label><span class="field">Your next deck</span><select id="againDeck"></select></label>
+        <button class="primary" id="again">Play again</button>
+      </div>
+      <p class="sub" id="seat"></p>
+      <button class="link" id="change">Change setup</button>
+    </section>
   </div>
   <iframe title="Manabrew table" id="table" allow="cross-origin-isolated; fullscreen; autoplay"></iframe>
 </div>
+<dialog id="controls" aria-labelledby="how">
+  <div class="between"><h2 id="how">How to play</h2><button class="small dismiss">Close</button></div>
+  <h3>Opening hand</h3>
+  <p>With Basilisk 3 or 4, choose <strong>Keep</strong> or <strong>Mulligan</strong>. After each redraw, select the cards to put on the bottom and confirm. Then you can keep the smaller hand or mulligan again. Basilisk 1 and 2 start with seven cards.</p>
+  <h3>Cards and targets</h3>
+  <p>Hover to read a card. When the enlarged name matches, click to play it. You can also open <strong>Hand list</strong> to inspect or play cards by name. Click outside the list to close it. The game can pay mana automatically. To target a player, click their portrait. Check the lower-right panel for any confirmation.</p>
+  <h3>Pass priority</h3>
+  <p>Use the orange button at the lower right. It can say <strong>Pass</strong>, <strong>Go to attackers</strong> or <strong>End turn</strong>. With the board focused, <kbd>Space</kbd> confirms the current action. Check the prompt before pressing it.</p>
+  <h3>Combat</h3>
+  <p>Click each attacker, then its target. Use the sword button marked <strong>Attack</strong> when you hover, or press <kbd>Space</kbd> to confirm. To block, select a blocker and the attacker it will block, then confirm.</p>
+  <h3>Return to a game</h3>
+  <p>Keep the launcher window open and use one browser tab. If you lose the tab, reopen the local address in the launcher within 90 seconds. Closing the launcher ends the session. Your history stays in this folder.</p>
+</dialog>
+<dialog id="deckLists" aria-labelledby="deckTitle">
+  <div class="between"><h2 id="deckTitle">Starter decks</h2><button class="small dismiss">Close</button></div>
+  <label><span class="field" style="margin-top:16px">Preview a deck</span><select id="preview"></select></label>
+  <ul id="cards"></ul>
+  <p class="sub">Preview only. Choose your deck on the setup screen.</p>
+</dialog>
 <dialog id="history" aria-labelledby="title">
   <div class="between"><h2 id="title">Game history</h2><button id="dismiss" class="small">Close</button></div>
   <p id="totals" class="note"></p>
   <div id="records" class="recent"></div>
+  <p class="note scope"></p>
   <button class="export" disabled>Export game history</button>
-  <p id="privacy" class="note">The ZIP includes a random player ID and your visible cards, choices and timing for finished and conceded Eval games. Interruptions are listed separately. Practice and active games stay private. You choose who gets the file.</p>
+  <p id="privacy" class="note">The ZIP includes a random player ID and your visible cards, decisions and timing for finished and conceded Eval games. Practice and active games stay private. Only share <strong>Basilisk-Eval.zip</strong>.</p>
   <p id="download" role="status" class="note"></p>
 </dialog>
 <div id="exported" role="status" hidden></div>
+<dialog id="offline" aria-labelledby="offlineTitle">
+  <h2 id="offlineTitle">Launcher disconnected</h2>
+  <p>Check the <strong>Play Basilisk</strong> window. If it’s still open, use the address printed there.</p>
+  <p>If you closed the launcher, the game ended. Close this tab and reopen <strong>Play Basilisk.cmd</strong> from the same folder. The new tab will show your saved history, including interruptions.</p>
+</dialog>
 <script nonce="__TOKEN__">
 "use strict";
-const byId = id => document.getElementById(id), decks = __DECKS__;
+const byId = id => document.getElementById(id), decks = __DECKS__, lists = __LISTS__;
 const model=byId("model"), policy=byId("policy"), deck=byId("deck"), table=byId("table"), historyDialog=byId("history");
+const human=byId("human"), pace=byId("pace"), again=byId("again"), againDeck=byId("againDeck");
 const names={fast:"Fast search",sampled:"Sample moves",argmax:"Top choice"};
 const headers={"X-Basilisk":"__TOKEN__","Content-Type":"application/json"};
-const busy = x => {byId("start").disabled=x; document.querySelectorAll("select, input").forEach(el=>el.disabled=x)};
-let lastPage="", lastGame=false, pending=false, disconnected=false;
+const busy = x => document.querySelectorAll("#setup select,#setup input,#start").forEach(el=>el.disabled=x);
+let lastPage="", lastGame=false, finishedId=null, pending=false, disconnected=false, exporting=false;
+let wanted={human_deck:"Burn",deck:"mirror",policy:"fast"};
+let lastHint=null, showHintAt=0, toastTimer;
+const hand=byId("hand");
+let boardReady=false;
+window.addEventListener("message",event=>{
+  if(!table.hasAttribute("src") || event.source!==table.contentWindow || event.origin!==new URL(table.src).origin) return;
+  if(event.data==="board-ready") boardReady=true;
+  if(event.data==="hand-unavailable") toast("Wait for the board to open, then try Hand list again.");
+});
+hand.onclick=()=>{
+  if(lastPage && boardReady) table.contentWindow.postMessage("show-hand",new URL(lastPage).origin);
+};
+const offline=byId("offline");
+offline.oncancel=e=>e.preventDefault();
 async function api(path,body) {
   const r=await fetch(path,{headers,cache:"no-store",...(body!==undefined?{method:"POST",body:JSON.stringify(body)}:{})});
   if(!r.ok) throw new Error((await r.json()).error||"Reopen your launcher and try again.");
@@ -189,15 +288,53 @@ function note(text) {
   byId("notice").textContent=text||"";
   byId("notice").hidden=!text;
 }
+function choose(select,values,value) {
+  select.replaceChildren(...values.map(d=>new Option(({mirror:"Same as mine",random:"Random each game"})[d]||d,d)));
+  if(values.includes(value)) select.value=value;
+}
 function updateForm() {
-  const london=Number(model.value)>=3, choice=deck.value;
-  const list=decks[model.value];
-  if(!london && policy.value==="fast") policy.value="sampled";
+  const london=Number(model.value)>=3, list=decks[model.value], changes=[];
   policy.querySelector("[value=fast]").disabled=!london;
-  deck.replaceChildren(new Option("Same as mine","mirror"),new Option("Random","random"),...list.map(d=>new Option(d,d)));
-  if([...deck.options].some(o=>o.value===choice)) deck.value=choice;
-  byId("rule").textContent=london?"London mulligans and full priority. Six decks are available. Elves and Wildfire have an X cost this model can’t handle.":"Eight Pauper decks. Start with seven cards, without mulligans, and fewer chances to respond.";
-  byId("style").textContent=policy.value==="fast"?"Basilisk compares possible moves in simulated games."+(model.value==="4"?" Fast search is experimental on Basilisk 4.":""):policy.value==="sampled"?"Basilisk samples from the moves its model favors. No search.":"Basilisk plays its model’s highest-scoring move. No search.";
+  policy.value=(!london && wanted.policy==="fast")?"sampled":wanted.policy;
+  choose(human,list,list.includes(wanted.human_deck)?wanted.human_deck:"Burn");
+  choose(deck,["mirror","random",...list],wanted.deck);
+  if(policy.value!==wanted.policy) changes.push("Fast search requires Basilisk 3 or 4. Using Sample moves.");
+  if(human.value!==wanted.human_deck) changes.push(wanted.human_deck+" is unavailable. Your deck is now Burn.");
+  if(deck.value!==wanted.deck) changes.push(wanted.deck+" is unavailable. Basilisk will use your deck.");
+  byId("switched").hidden=!changes.length;
+  byId("switched").textContent=changes.join(" ");
+  byId("rule").textContent=london?"London mulligans · Full priority · 6 decks (no Elves or Wildfire)":"Start with seven cards · No mulligans · Fewer stops · 8 decks";
+  byId("style").textContent=policy.value==="fast"?"Fast search plays ahead to compare moves."+(model.value==="4"?" Experimental on Basilisk 4.":""):policy.value==="sampled"?"Sample moves varies the bot’s choices without search.":"Top choice plays the highest-scoring move without search.";
+}
+function useOptions(opts) {
+  model.value=opts.model;
+  pace.value=String(opts.pace);
+  wanted={human_deck:opts.human_deck,deck:opts.deck,policy:opts.policy};
+  document.querySelector('input[name=mode][value="'+opts.mode+'"]').checked=true;
+  updateForm();
+}
+model.onchange=updateForm;
+for(const [select,key] of [[human,"human_deck"],[deck,"deck"],[policy,"policy"]]){
+  select.onchange=()=>{wanted[key]=select.value;updateForm()};
+}
+const preview=byId("preview");
+preview.onchange=()=>{
+  byId("cards").replaceChildren(...lists[preview.value].map(([count,name])=>{
+    const li=document.createElement("li"), b=document.createElement("b");
+    b.textContent=count;
+    li.append(b," "+name);
+    return li;
+  }));
+};
+byId("lists").onclick=()=>{
+  choose(preview,decks[model.value],human.value);
+  preview.onchange();
+  byId("deckLists").showModal();
+};
+function outcomeText(r) {
+  if(r.result) return {win:"You won",loss:"You lost",draw:"Draw"}[r.result];
+  return ({conceded:"You conceded",interrupted:"Interrupted",connection_lost:"Disconnected",
+           launcher_closed:"Launcher closed",session_failed:"Session ended",start_failed:"Could not start"})[r.reason]||"Game ended early";
 }
 function rows(place,records) {
   place.replaceChildren();
@@ -210,102 +347,171 @@ function rows(place,records) {
     col.append(name,sub);
     if(place.id==="records"){
       const date=document.createElement("span");date.className="sub";
-      date.textContent=new Date(r.started_at).toLocaleString()+" · "+(r.human_seat===r.starting_seat?"Played first":"Drew first");
+      date.textContent=new Date(r.started_at).toLocaleString()+" · "+(r.human_seat===r.starting_seat?"Played first":"Played second");
       col.append(date);
     }
     score.className="outcome "+(r.result||"closed");
     score.textContent=({win:"Win",loss:"Loss",draw:"Draw"})[r.result]||(r.reason==="conceded"?"Conceded":null)||
-      (r.status==="in_progress"?"In progress":(r.reason||"Closed").replaceAll("_"," "));
+      (r.status==="in_progress"?"In progress":outcomeText(r));
     row.append(col,score);place.append(row);
   }
 }
+let historyRequest=0;
 async function refresh() {
+  const request=++historyRequest;
   const h=await api("/history"), e=h.summary.evaluation, p=h.summary.practice;
+  if(request!==historyRequest) return h.recent[0];
+  const included=e.attempts-e.in_progress, early=included-e.completed-h.eval_concessions;
   for(const k of ["wins","losses","draws"]) byId(k).textContent=e[k];
   byId("totals").textContent=e.completed+" finished Eval · "+p.completed+" finished Practice · "+
-      (e.attempts+p.attempts-e.completed-p.completed-e.in_progress-p.in_progress)+" closed early. Showing the latest 100.";
+    (early+h.eval_concessions+p.attempts-p.completed-p.in_progress)+" closed early"+
+    (e.attempts+p.attempts>h.recent.length?". Showing the latest "+h.recent.length+".":".");
   rows(byId("recent"),h.recent.slice(0,3));rows(byId("records"),h.recent);
-  document.querySelectorAll(".export").forEach(button=>button.disabled=e.attempts===e.in_progress);
+  const scope=(included?"All Eval history in this folder · "+e.completed+" finished · "+h.eval_concessions+" conceded"+
+    (early?" · "+early+" other closed attempts (summaries only)":"")+".":"Finish an Eval game to enable export.")+
+    " Active and Practice games stay out.";
+  document.querySelectorAll(".scope").forEach(p=>p.textContent=scope);
+  document.querySelectorAll(".export").forEach(button=>button.disabled=exporting||!included);
   return h.recent[0];
 }
+function toast(text) {
+  const box=byId("exported");
+  clearTimeout(toastTimer);
+  box.textContent=text;box.hidden=false;
+  toastTimer=setTimeout(()=>box.hidden=true,6500);
+}
 async function exportGames() {
+  if(exporting) return;
+  exporting=true;
   const d=byId("download");
+  document.querySelectorAll(".export").forEach(b=>b.disabled=true);
   d.textContent="Preparing Eval games…";
+  if(!historyDialog.open) toast(d.textContent);
   try {
     const blob=await api("/export",{}), link=document.createElement("a");
     link.href=URL.createObjectURL(blob);link.download="Basilisk-Eval.zip";
     document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
-    d.textContent="Your Eval ZIP is ready. Share the download with the person reviewing your games.";
-  } catch(e) {d.textContent=e.message;}
-  if(!historyDialog.open){
-    byId("exported").textContent=d.textContent;byId("exported").hidden=false;setTimeout(()=>byId("exported").hidden=true,6000);
-  }
+    d.textContent="Check your browser downloads for Basilisk-Eval.zip. Share only that file with your reviewer.";
+  } catch(e) {d.textContent="Could not export. "+e.message;}
+  exporting=false;
+  document.querySelectorAll(".export").forEach(b=>b.disabled=false);
+  if(!historyDialog.open) toast(d.textContent);
+}
+function showResult(s,r) {
+  const practice=s.options.mode==="practice";
+  byId("outcome").textContent=outcomeText(r);
+  byId("receipt").textContent=(practice?"Practice":"Eval")+" game saved";
+  byId("recap").textContent=r.human_deck+" vs "+r.opponent_deck+" · "+(r.human_seat===r.starting_seat?"You played first":"You played second");
+  byId("saved").querySelector(".export").hidden=practice;
+  byId("saved").querySelector(".scope").hidden=practice;
+  byId("share").textContent=practice?"Practice stays in your local history and is excluded from exports.":
+    "Includes your cards, decisions, timing and a random player ID. Share only Basilisk-Eval.zip.";
+  choose(againDeck,decks[s.options.model],s.options.human_deck);
+  byId("next").hidden=!s.can_rematch;
+  byId("seat").textContent=!s.can_rematch?"Table complete. Choose Change setup to start a new matchup.":
+    (s.round%2?"Basilisk plays first next game.":"You play first next game.");
+  again.disabled=false;
+}
+const instructions={
+  mulliganPutBack:"Select the cards to put on the bottom and confirm. You can still mulligan again.",
+  chooseAttackers:"Select each attacker and its target. Confirm with the sword button or Space.",
+  chooseBlockers:"Select blockers and the attackers they block, then confirm.",
+  chooseBoardTargets:"Select a card or player portrait, then check the lower-right panel to confirm."
+};
+function updatePrompt(s) {
+  const advice=byId("advice"), tip=byId("instructions");
+  const active=s.in_game&&!s.saving, practice=s.options.mode==="practice";
+  hand.hidden=!active||!boardReady;
+  const hint=practice && active && boardReady && s.suggestion ? s.game_id+"-"+s.prompt_id+"-"+s.suggestion : null;
+  // Manabrew animates a draw or a resolution after the engine moves on.
+  // Drop obsolete hints immediately and wait for the new decision to settle.
+  if(hint!==lastHint){lastHint=hint;showHintAt=performance.now()+900}
+  advice.hidden=!(practice&&active);
+  const text=hint&&performance.now()>=showHintAt ? "Model suggestion · "+s.suggestion+
+    (s.suggestion==="Pass"?" · Use the orange next-step button.":"") : "Practice · Waiting for a hint";
+  if(advice.textContent!==text) advice.textContent=text;
+  const help=active && instructions[s.prompt_type] || "";
+  tip.hidden=!help;
+  if(tip.textContent!==help) tip.textContent=help;
 }
 async function syncStatus() {
   if(pending) return;
   pending=true;
   try {
-    const s=await api("/status"), opts=s.options, practice=opts.mode==="practice";
+    const s=await api("/status"), opts=s.options;
+    if(offline.open) offline.close();
     if(disconnected||s.error) note(s.error);
     disconnected=false;
-    busy(s.running);byId("progress").hidden=!s.running||!!s.page;
-    byId("progress").textContent="Opening your table. The first download may take a minute.";
-    if(s.page!==lastPage || s.in_game!==lastGame) {
-      const finished=s.page && s.page===lastPage && lastGame && !s.in_game;
-      if(s.page!==lastPage){
-        if(s.page) table.src=s.page; else table.removeAttribute("src");
-        byId("home").hidden=!!s.page;byId("game").hidden=!s.page;
+    busy(s.running);
+    const opening=s.running&&!s.page;
+    byId("progress").hidden=!opening;
+    if(opening && byId("progress").textContent!==s.progress) byId("progress").textContent=s.progress;
+    if(lastPage==="" && (s.running||s.finished_id)) useOptions(opts);
+    if(s.page!==lastPage || s.in_game!==lastGame || s.finished_id!==finishedId) {
+      const result=!!s.finished_id;
+      if(s.page!==lastPage || result) boardReady=false;
+      if(!s.page||result) {
+        table.removeAttribute("src");
+      } else if(s.page!==lastPage){
+        table.src=s.page;
       }
+      byId("home").hidden=!!s.page||result;byId("game").hidden=!s.page&&!result;
+      byId("result").hidden=!result;table.hidden=result;
+      if(s.page && opts.human_deck!==human.value) useOptions(opts);
       const recent=await refresh();
-      byId("saved").hidden=!(finished && recent && recent.status!=="in_progress");
-      if(!byId("saved").hidden){
-        const result=({win:"You won",loss:"You lost",draw:"Draw"})[recent.result]||
-          (recent.reason==="conceded"?"You conceded":"Game ended early");
-        byId("receipt").textContent=result+(practice?" · Practice game saved":" · Eval game saved");
-        byId("saved").querySelector(".export").hidden=practice;
-      }
-      lastPage=s.page;lastGame=s.in_game;
+      if(result && recent) showResult(s,recent);
+      lastPage=s.page;lastGame=s.in_game;finishedId=s.finished_id;
     }
     byId("concede").hidden=!s.game_id;byId("concede").dataset.gameId=s.game_id||"";
-    byId("back").disabled=s.in_game;byId("back").title=s.in_game?"Finish or concede your game first":"";
+    byId("back").hidden=s.in_game || !!s.finished_id;
     byId("vs").textContent="Basilisk "+opts.model+" · "+names[opts.policy];
-    byId("tag").textContent=s.saving?"Saving game…":(practice?"Practice":"Eval · No suggestions");
-    byId("advice").hidden=!practice||!s.in_game||s.saving;
-    byId("advice").textContent=practice?(s.suggestion?"Model suggestion · "+s.suggestion:"Practice · A suggestion will appear when the model can read your choice."):"";
+    byId("tag").textContent=s.saving?"Saving game…":(opts.mode==="practice"?"Practice":"Eval · No suggestions");
+    byId("matchup").textContent=s.matchup?s.matchup.join(" vs ")+" · "+(s.round%2?"You play first":"Basilisk plays first"):
+      (s.page&&!s.finished_id&&!s.saving?"Opening table…":"");
+    updatePrompt(s);
   } catch(e) {
+    if(disconnected && !offline.open) offline.showModal();
     disconnected=true;
-    note("Connection lost. Open Play Basilisk.cmd again to continue.");
-    byId("tag").textContent="Launcher disconnected. Reopen Play Basilisk.cmd.";
+    busy(true);
+    note("Launcher disconnected. Check the Play Basilisk window. If you closed it, reopen Play Basilisk.cmd and use the new tab.");
+    byId("tag").textContent="Launcher disconnected. Reopen Play Basilisk.cmd and use the new tab.";
+    byId("advice").hidden=true;
   } finally {pending=false;}
 }
-document.querySelectorAll(".history").forEach(b=>b.onclick=async()=>{byId("download").textContent="";historyDialog.showModal();await refresh()});
+document.querySelectorAll(".history").forEach(b=>b.onclick=async()=>{
+  byId("download").textContent="";
+  historyDialog.showModal();
+  try {await refresh()} catch(e) {byId("download").textContent="Could not load history. Check the launcher window."}
+});
 byId("dismiss").onclick=()=>historyDialog.close();
-byId("lobby").onclick=async()=>{
-  try{
-    const s=await api("/status");
-    if(s.page===lastPage && s.page && !s.in_game){
-      byId("saved").hidden=true;
-      table.src=s.page;
-    }
-  }catch(e){byId("tag").textContent=e.message}
-};
+document.querySelectorAll(".help").forEach(b=>b.onclick=()=>byId("controls").showModal());
+document.querySelectorAll(".dismiss").forEach(b=>b.onclick=()=>b.closest("dialog").close());
 document.querySelectorAll(".export").forEach(b=>b.onclick=exportGames);
-model.onchange=policy.onchange=updateForm;
 byId("start").onclick=async()=>{
   const mode=document.querySelector('input[name="mode"]:checked').value;
   busy(true);note("");
   try {
-    await api("/start",{model:model.value,mode,deck:deck.value,policy:policy.value,pace:Number(byId("pace").value)});
+    await api("/start",{model:model.value,mode,human_deck:human.value,deck:deck.value,policy:policy.value,pace:Number(pace.value)});
     await syncStatus();
   } catch(e) {busy(false);note(e.message);}
 };
 byId("concede").onclick=async()=>{
   const game_id=byId("concede").dataset.gameId;
   if(!game_id||!confirm("Concede this game? Your history will list it separately from finished games."))return;
-  try{await api("/concede",{game_id});await syncStatus()}catch(e){byId("tag").textContent=e.message}
+  try{await api("/concede",{game_id});await syncStatus()}catch(e){toast(e.message)}
 };
-byId("back").onclick=async()=>{try{await api("/stop",{});await syncStatus()}catch(e){byId("tag").textContent=e.message}};
-updateForm();syncStatus();setInterval(syncStatus,850);
+again.onclick=async()=>{
+  if(!finishedId||again.disabled) return;
+  again.disabled=true;
+  try {
+    await api("/rematch",{game_id:finishedId,human_deck:againDeck.value});
+    await syncStatus();
+  }catch(e){again.disabled=false;toast(e.message)}
+};
+byId("change").onclick=byId("back").onclick=async()=>{
+  try {await api("/stop",{});await syncStatus()}catch(e){toast(e.message)}
+};
+updateForm();syncStatus();setInterval(syncStatus,500);
 window.addEventListener("focus",()=>{syncStatus();refresh().catch(()=>{})});
 </script>
 </body>

@@ -19,10 +19,15 @@ from .host import HOST_NAME, PROTOCOL_VERSION, pool_deck
 
 class LocalRoom:
     def __init__(self, bot: str, *, opponent_deck: str = "mirror", practice: bool = False,
-                 choices: tuple[str, ...] = decks.ALL_DECKS, pending_save: Callable[[], bool] | None = None) -> None:
+                 choices: tuple[str, ...] = decks.ALL_DECKS, pending_save: Callable[[], bool] | None = None,
+                 human_deck: str | None = None, max_games: int = 16) -> None:
         self.bot = bot
         self.choices = choices
         self.opponent_deck = opponent_deck
+        self.human_deck = human_deck
+        self.finished_id: str | None = None
+        self.round = 1
+        self.max_games = max_games
         self.practice = practice
         self.pending_save = pending_save
         self._ended = False
@@ -36,6 +41,7 @@ class LocalRoom:
         self.connections: dict[str, Any] = {}
         self.seats: dict[str, dict[str, Any]] = {}
         self.player: str | None = None
+        self.browser_name: str | None = None
         self.room: dict[str, Any] = {}
         self.game: dict[str, Any] | None = None
         self.replay: dict[str, dict[str, Any]] = {}
@@ -51,12 +57,15 @@ class LocalRoom:
                 # must not tear down the separate host connection that sent the frame.
                 pass
 
-    def _info(self) -> dict[str, Any]:
-        return {**self.room, "players": list(self.seats.values()), "status": "InGame" if self.game else "Lobby"}
+    def _info(self, recipient: str | None = None) -> dict[str, Any]:
+        players = list(self.seats.values())
+        if recipient == self.player and self.browser_name and self.browser_name != self.player:
+            players = [{**p, "username": self.browser_name} if p["username"] == self.player else p for p in players]
+        return {**self.room, "players": players, "status": "InGame" if self.game else "Lobby"}
 
     def _update(self) -> None:
         for name in (HOST_NAME, *self.seats):
-            self._send(name, "RoomUpdate", room=self._info())
+            self._send(name, "RoomUpdate", room=self._info(name))
 
     def _auth(self, ws, request: dict[str, Any]) -> str | None:
         name = request.get("username")
@@ -66,7 +75,14 @@ class LocalRoom:
         if service:
             allowed = allowed and request.get("password") == self.host_key
         else:
-            allowed = allowed and request.get("password") == self.player_key and self.player in (None, name)
+            allowed = allowed and request.get("password") == self.player_key
+            # The stock client generates a new guest name on reload. Only an
+            # authenticated browser returning to the vacant local seat can
+            # reclaim its original name and the game's existing player order.
+            if (allowed and self.human_deck and self.game and self.player and self.player not in self.connections
+                    and self.seats.get(self.player, {}).get("connected") is False):
+                name = self.player
+            allowed = allowed and self.player in (None, name)
         if not allowed:
             ws.send(json.dumps({"type": "AuthResult", "success": False,
                                 "error": "Close the other Play tab and retry this connection."}))
@@ -74,14 +90,34 @@ class LocalRoom:
         self.connections[name] = ws
         if not service:
             self.player = name
+            self.browser_name = request["username"]
         back = name in self.seats
-        self._send(name, "AuthResult", success=True, username=name, player_id=name, reconnected=back,
-                   error=None, features=[])
         if back:
             self.seats[name]["connected"] = True
+        self._send(name, "AuthResult", success=True, username=request["username"], player_id=request["username"],
+                   reconnected=back, error=None, features=[])
+        if not service and self.human_deck and self.room and not self.finished_id:
+            # The launcher has already collected the human's deck. Open this
+            # private table directly, including on a fresh tab after a reload.
+            if not back:
+                self.seats[name] = {"username": name, "is_bot": False, "connected": True, "ready": True,
+                                    "selected_deck_name": self.human_deck}
+            self._send(name, "RoomCreated", room=self._info(name), room_id=self.room["room_id"],
+                       room_name=self.room["room_name"])
+            if not back:
+                self._update()
+                self._deal_if_ready()
+        if back:
             self._update()
             if self.game:
-                self._send(name, "GameStarted", **self.game)
+                # Manabrew matches the local seat using the name it sent, not
+                # the one in AuthResult. Keep the host's game identity stable.
+                game = self.game
+                if name == self.player and name != self.browser_name:
+                    human, bot = game["player_decks"]
+                    game = {**game, "player_order": [self.browser_name, self.bot],
+                            "player_decks": [{**human, "username": self.browser_name}, bot]}
+                self._send(name, "GameStarted", **game)
                 self._send(HOST_NAME, "PlayerConnected", username=name, room_id=self.room["room_id"])
         return name
 
@@ -105,6 +141,28 @@ class LocalRoom:
             return True
         self._ended = False
         return False
+
+    def _deal_if_ready(self) -> None:
+        # Wait for the host to replace the placeholder, especially for a
+        # random opponent. Use its actual draw throughout the table and game.
+        bot = self.seats.get(self.bot, {})
+        if (self.human_deck and not self.game and not self.finished_id and self.player
+                and self.seats.get(self.player, {}).get("ready") and bot.get("ready")
+                and decks.catalog_id(bot.get("selected_deck_name")) in self.choices):
+            self._start(self.player)
+
+    def rematch(self, game_id: str, human_deck: str) -> None:
+        with self.lock:
+            if self.round >= self.max_games:
+                raise ValueError("This table is complete. Choose Change setup to play more games.")
+            if human_deck not in self.choices:
+                raise ValueError("Pick a supported deck for the next game.")
+            if (not self.human_deck or not game_id or self.finished_id != game_id
+                    or self.game or self.closing or self.saving()):
+                raise ValueError("Wait for this game to finish saving before playing again.")
+            self.human_deck = human_deck
+            self.finished_id = None
+            self.round += 1
 
     def _start(self, name: str) -> None:
         if self.closing or self.saving():
@@ -141,9 +199,25 @@ class LocalRoom:
             self._send(HOST_NAME, "StateUpdate", from_player=self.player,
                        state={"kind": "directive", "fromPlayer": "player-0", "directive": {"type": "concede"}})
 
+    def _hand_labels(self, prompt: dict[str, Any]) -> None:
+        """The client's hand buttons append the card name. Don't repeat it for simple plays."""
+        choice = prompt.get("input", {})
+        if choice.get("type") != "chooseAction":
+            return
+        state = self.replay.get("state", {})
+        zones = state.get("state", {}).get("gameView", {}).get("zones", [])
+        hand = {c["id"]: c["identity"]["name"] for zone in zones
+                if zone["zone"] == "hand" and zone["ownerId"] == state.get("forPlayer")
+                for c in zone["cards"] if c.get("visibility") == "visible"}
+        for action in choice["actions"]:
+            name = hand.get(action.get("cardId"))
+            if name and action.get("type") == "cast" and action.get("label") in (f"Play {name}", f"Cast {name}"):
+                action["label"] = action["label"].split(" ", 1)[0]
+
     def _game_message(self, name: str, msg: dict[str, Any]) -> None:
         kind = msg["type"]
         if name == HOST_NAME and kind == "EndGame" and msg.get("game_id") == self.game["game_id"]:
+            self.finished_id = self.game["game_id"]
             self.game = None
             self._ended = True
             self._submitted = None
@@ -165,6 +239,8 @@ class LocalRoom:
                 if state.get("kind") in ("state", "prompt"):
                     self.replay[state["kind"]] = state
                 if state.get("kind") == "prompt":
+                    if self.human_deck:
+                        self._hand_labels(state["prompt"])
                     self._submitted = None
                 elif (state.get("kind") == "error" and self._submitted
                       and state.get("error", {}).get("promptId") == self._submitted["prompt"]["promptId"]):
@@ -183,13 +259,16 @@ class LocalRoom:
         if kind == "Ping":
             self._send(name, "Pong")
         elif kind == "ListRooms":
-            self._send(name, "RoomList", rooms=[self._info()] if self.room and self.bot in self.seats else [])
+            self._send(name, "RoomList", rooms=[self._info(name)] if self.room and self.bot in self.seats else [])
         elif kind == "ListPlayers":
             self._send(name, "PlayerList", players=[])
         elif kind == "LeaveRoom" and name == self.player and name in self.seats:
             self._leave(name, disconnected=False)
         elif self.game:
             self._game_message(name, msg)
+        elif self.human_deck and name == self.player:
+            # Only the launcher's explicit start/rematch can open a new deal.
+            return
         elif name == HOST_NAME and kind == "CreateRoom" and not self.room:
             self.room = {"room_id": secrets.token_hex(12), "room_name": msg["room_name"], "host": HOST_NAME,
                          "protocol_version": PROTOCOL_VERSION, "format": "Pauper", "engine": "Manabrew",
@@ -214,6 +293,7 @@ class LocalRoom:
             if name == self.bot and seat["ready"]:
                 self.ready.set()
             self._update()
+            self._deal_if_ready()
         elif kind == "StartGame" and name == self.player:
             self._start(name)
 

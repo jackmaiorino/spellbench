@@ -2,11 +2,16 @@
 
 **[Download the Windows player and start a game](https://jackmaiorino.github.io/spellbench/play/)**.
 
-Extract the ZIP and double-click `Play Basilisk.cmd`. Keep the console open. Pick
-a model, mode and opponent deck, then click **Open Manabrew**. The first use
-downloads the stock web client from GitHub (60 MiB). Click **Join table**,
-**Choose a deck**, **Starter Decks**, **Burn**, **Select Deck**, then **Start game**.
-Use a single browser tab. The browser and engines run on this computer.
+Extract the ZIP and double-click `Play Basilisk.cmd`. Keep the console open.
+Pick a model, mode and both decks, then click **Start game**. Try Burn with
+**Same as mine**. **View deck lists** shows the cards. The first use downloads
+the stock web client from GitHub (60 MiB) and opens your hand directly.
+
+Click a card to play it, or use **Hand list** for the names and actions.
+The orange button passes priority or advances the turn. **Controls** explains
+targets, combat and mulligans. The browser and engines run on this computer.
+Use one browser tab. If you lose it, reopen the address from the launcher
+within 90 seconds to return to your game.
 
 - **Eval** is the default. The session starts without a human advisor or planned line.
   The launcher keeps the settings fixed for the table and never displays suggestions.
@@ -27,10 +32,14 @@ Use a single browser tab. The browser and engines run on this computer.
   Nyxborn Hydra in Elves and Wildfire. **Basilisk 1 and 2** use all eight lists
   with seven-card starts, no mulligans and fewer priority stops.
 
-Games are unrated. Click **Back to lobby** and rejoin to alternate the starting seat. Each table
-allows up to 16 games. Choose **Change setup** between games to open another table.
-Press Ctrl+C in the launcher to quit. The same extracted folder keeps your local
-history. Use a new folder for a separate player.
+Games are unrated. Choose **Your next deck** and click **Play again** to alternate
+who plays first. Each table allows up to 16 games. Choose **Change setup** between
+games to open another table and play first. Press Ctrl+C in the launcher to quit.
+
+Each extracted folder keeps its own local history. Use a fresh folder for a
+separate player. To upgrade, close the launcher and extract the new ZIP in a
+new folder. Before first launch, copy the old `Play data` folder next to the new
+`Play Basilisk.cmd`. Keep the original until you've checked your history.
 
 ## Sharing Eval games
 
