@@ -139,6 +139,15 @@ dialog::backdrop{background:#030910bd}
  .primary{padding:10px}.small{padding:5px 10px}
  #bar{padding:3px 10px}#bar button{padding:4px 9px}
 }
+@media(max-height:660px) and (min-width:811px){
+ #setup{padding-block:8px}.intro{margin-bottom:8px}.panel{padding-block:12px}
+ legend,.field{padding-bottom:3px}.options span{padding-block:6px}
+ .pickers{margin-top:8px;row-gap:6px}.format,.note,.primary{margin-top:7px}
+ #start{padding-block:8px}
+}
+@media(min-width:951px) and (max-width:1199px){
+ #bar,#bar .group{font-size:13px;gap:5px}#bar button{padding-inline:6px}
+}
 @media(max-width:950px){#bar{font-size:13px}#bar .group{gap:5px}#bar button{padding:5px 7px}}
 @media(max-width:810px){.grid{grid-template-columns:1fr}.wrap{padding-inline:18px}.brand{font-size:16px}.group{gap:7px}.intro{font-size:15px}header small{display:none}}
 @media(max-width:500px){.options,.pickers{grid-template-columns:1fr}.pickers{gap:12px}.options span{padding:11px}.options small{margin-top:0}.brand svg{display:none}.wrap{padding-inline:12px}.panel{padding:17px}#cards{columns:1}#next .primary{padding:10px}#result{padding:10px}}
@@ -231,6 +240,7 @@ dialog::backdrop{background:#030910bd}
       <div class="outcome-name" id="receipt" role="status"></div>
       <h2 id="outcome"></h2>
       <p id="recap"></p>
+      <p class="sub" id="timeUsed" hidden></p>
       <button class="export" disabled>Export game history</button>
       <p class="note scope"></p>
       <p class="sub" id="share"></p>
@@ -336,7 +346,7 @@ function updateForm() {
   const help=byId("formatHelp");
   help.hidden=!bestOfThree.checked && !bestOfThree.disabled;
   help.textContent=bestOfThree.disabled?"Requires Basilisk 4 with Fast or Deep search.":
-    "First to two wins, up to three games. Fixed decks, no sideboarding. No increment. Running out of time loses the match.";
+    "Fixed decks, no sideboarding. No increment. At zero you lose the match.";
   byId("startLabel").textContent=bestOfThree.checked?"Start match":"Start game";
   choose(human,list,list.includes(wanted.human_deck)?wanted.human_deck:"Burn");
   choose(deck,["mirror","random",...list],wanted.deck);
@@ -385,6 +395,15 @@ function clockText(ms) {
 function matchScore(m) {
   return "Game "+m.game+" · "+m.human_wins+"–"+m.bot_wins;
 }
+function matchTimeUsed(m) {
+  function used(left){
+    const ms=25*60000-left;
+    if(ms<1000) return ms+" ms";
+    if(ms<60000) return (Math.floor(ms/100)/10).toFixed(1)+" s";
+    return Math.floor(ms/60000)+" min "+Math.floor(ms%60000/1000)+" s";
+  }
+  return "Time used this match · You "+used(m.human_ms)+" · Basilisk "+used(m.bot_ms);
+}
 function matchOutcome(m) {
   if(m.reason==="interrupted") return "Match interrupted";
   if(m.reason==="timeout") return m.winner==="human"?"You won the match on time":"You lost the match on time";
@@ -432,7 +451,7 @@ function rows(place,records) {
       col.append(summary);
       if(place.id==="records"){
         const times=document.createElement("span");times.className="sub";
-        times.textContent="You "+clockText(r.match.human_ms)+" · Basilisk "+clockText(r.match.bot_ms);
+        times.textContent=matchTimeUsed(r.match);
         col.append(times);
       }
     }
@@ -499,6 +518,8 @@ function showResult(s,r,match) {
   byId("recap").textContent=r?(match?.over?game+" · ":"")+r.human_deck+" vs "+r.opponent_deck+" · "+
     (r.human_seat===r.starting_seat?"You played first":"You played second"):
     "Couldn’t confirm this result. Check Game history before sharing.";
+  byId("timeUsed").hidden=!match;
+  byId("timeUsed").textContent=match?matchTimeUsed(match):"";
   byId("saved").querySelector(".export").hidden=practice;
   byId("saved").querySelector(".scope").hidden=practice;
   byId("share").textContent=practice?"Practice stays in your local history and is excluded from exports.":
