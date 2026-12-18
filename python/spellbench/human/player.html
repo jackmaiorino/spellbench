@@ -432,8 +432,10 @@ function updatePrompt(s) {
   if(hint!==lastHint){lastHint=hint;showHintAt=performance.now()+900}
   advice.hidden=!(practice&&active);
   const ready=hint && performance.now()>=showHintAt && (!s.hand_hint||handActions.includes(s.suggestion));
-  const text=ready ? "Model suggestion · "+s.suggestion+
-    (s.suggestion==="Pass"?" · Use the orange next-step button.":"") : "Practice · Waiting for the next decision";
+  let text="Practice · Waiting for the next decision";
+  if(s.prompt_type) text=s.suggestion?"Practice · Your choice":"Practice · Your choice. No suggestion right now.";
+  if(ready) text="Model suggestion · "+s.suggestion+
+    (s.suggestion==="Pass"?" · Use the orange next-step button.":"");
   if(advice.textContent!==text) advice.textContent=text;
   const help=active && instructions[s.prompt_type] || "";
   tip.hidden=!help;
