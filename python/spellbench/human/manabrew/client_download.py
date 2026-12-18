@@ -11,7 +11,10 @@ import json
 import shutil
 import tarfile
 import tempfile
+import urllib.error
 import urllib.request
+from collections.abc import Callable
+from http.client import HTTPException
 from pathlib import Path, PurePosixPath
 
 REPOSITORY = "witchesofthehill/manabrew-web"
@@ -40,8 +43,9 @@ def _contents(root: Path) -> str:
     return checksum.hexdigest()
 
 
-def _download(path: Path) -> None:
+def _download(path: Path, progress: Callable[[str], None]) -> None:
     print("First launch: getting Manabrew 3.80.0 from GitHub (60 MiB)...", flush=True)
+    progress("Connecting to GitHub for the first download (60 MiB)…")
     url = f"https://ghcr.io/token?scope=repository:{REPOSITORY}:pull&service=ghcr.io"
     with urllib.request.urlopen(url, timeout=30) as response:
         token = json.loads(response.read(32768))["token"]
@@ -52,6 +56,7 @@ def _download(path: Path) -> None:
             if dest.tell() + len(chunk) > SIZE:
                 raise ValueError("Manabrew download exceeded the expected size")
             dest.write(chunk)
+            progress(f"Downloading Manabrew from GitHub · {dest.tell() / 2**20:.0f} of {SIZE / 2**20:.0f} MiB")
             if dest.tell() % (10 * 1024 * 1024) == 0:
                 print(f"  {dest.tell() // (1024 * 1024)} MiB", flush=True)
     if not _verified(path):
@@ -75,14 +80,19 @@ def _unpack(archive: Path, root: Path) -> None:
         raise ValueError("No index.html in the Manabrew client")
 
 
-def install(cache: Path) -> Path:
+def install(cache: Path, *, progress: Callable[[str], None] = lambda _: None) -> Path:
     """Publish a verified client atomically. Keep only the web files between games."""
     cache.mkdir(parents=True, exist_ok=True)
     dist = cache / LAYER[:16]
     if not dist.exists():
         with tempfile.TemporaryDirectory(dir=cache) as tmp:
             download, stage = Path(tmp) / "download", Path(tmp) / "web"
-            _download(download)
+            try:
+                _download(download, progress)
+            except (urllib.error.URLError, HTTPException, TimeoutError, ConnectionError) as exc:
+                raise RuntimeError("Could not download Manabrew. Check your internet connection and access "
+                                   "to GitHub (ghcr.io), then click Start game to retry.") from exc
+            progress("Unpacking and checking Manabrew…")
             _unpack(download, stage)
             if _contents(stage) != CONTENTS:
                 raise ValueError("Manabrew web files failed verification")
@@ -92,6 +102,7 @@ def install(cache: Path) -> Path:
                 pass  # Another launcher finished first. Verify that copy below.
             else:
                 return dist
+    progress("Checking the saved Manabrew files…")
     if _contents(dist) != CONTENTS:
         raise ValueError(f"Damaged Manabrew cache. Close Play, remove {dist} and try again.")
     return dist

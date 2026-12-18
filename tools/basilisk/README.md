@@ -2,11 +2,21 @@
 
 **[Download the Windows player and start a game](https://jackmaiorino.github.io/spellbench/play/)**.
 
-Extract the ZIP and double-click `Play Basilisk.cmd`. Keep the console open. Pick
-a model, mode and opponent deck, then click **Open Manabrew**. The first use
-downloads the stock web client from GitHub (60 MiB). Click **Join table**,
-**Choose a deck**, **Starter Decks**, **Burn**, **Select Deck**, then **Start game**.
-Use a single browser tab. The browser and engines run on this computer.
+Choose **Extract All** and open the folder containing `Play Basilisk.cmd` and
+`runtime`. Windows may put it inside a second folder with the same name.
+Double-click `Play Basilisk.cmd`. Windows may show **Unknown Publisher**
+because the launcher is an unsigned command script. If you're unsure, cancel.
+The [guide](https://jackmaiorino.github.io/spellbench/play/) explains how to
+compare the ZIP with the release checksum. Keep the console open.
+Pick a model, mode and both decks, then click **Start game**. Try Burn with
+**Same as mine**. **View deck lists** shows the cards. The first use downloads
+the stock web client from GitHub (60 MiB) and opens your hand directly.
+
+Click a card to play it, or use **Hand list** for the names and actions.
+The orange button passes priority or advances the turn. **Controls** explains
+targets, combat and mulligans. The browser and engines run on this computer.
+Use one browser tab. If you lose it, reopen the address from the launcher
+within 90 seconds to return to your game.
 
 - **Eval** is the default. The session starts without a human advisor or planned line.
   The launcher keeps the settings fixed for the table and never displays suggestions.
@@ -27,10 +37,14 @@ Use a single browser tab. The browser and engines run on this computer.
   Nyxborn Hydra in Elves and Wildfire. **Basilisk 1 and 2** use all eight lists
   with seven-card starts, no mulligans and fewer priority stops.
 
-Games are unrated. Click **Back to lobby** and rejoin to alternate the starting seat. Each table
-allows up to 16 games. Choose **Change setup** between games to open another table.
-Press Ctrl+C in the launcher to quit. The same extracted folder keeps your local
-history. Use a new folder for a separate player.
+Games are unrated. Choose **Your next deck** and click **Play again** to alternate
+who plays first. Each table allows up to 16 games. Choose **Change setup** between
+games to open another table and play first. Press Ctrl+C in the launcher to quit.
+
+Each extracted folder keeps its own local history. Use a fresh folder for a
+separate player. To upgrade, close the launcher and extract the new ZIP in a
+new folder. Before first launch, copy the old `Play data` folder next to the new
+`Play Basilisk.cmd`. Keep the original until you've checked your history.
 
 ## Sharing Eval games
 
@@ -173,9 +187,17 @@ revision alone cannot establish which binaries were supplied.
 3. Verify `Basilisk-Windows-x64.zip.sha256`. Extract a fresh copy in a disposable
    folder. Run `python tools/basilisk/smoke.py "path\to\Basilisk-Windows-x64"`
    against that copy. It creates test records using a scripted human seat.
-4. Try the actual launcher with a desktop browser. Verify deck selection, a
-   legal play, hints in Practice, no suggestions in Eval, a rematch, history,
-   export and restart. Check the ZIP for machine paths, unrelated files and
+4. Try the actual launcher in a clean folder at 1100 × 620 and on a larger
+   desktop. Start directly from setup, play a card using **Hand list** and
+   confirm an attack. Check Practice hints against visible choices and play
+   an Eval game without hints. Reload mid-decision, then close and reopen the
+   tab within 90 seconds. Verify the same game resumes and accepts a move.
+   Rematch with a different deck and check who plays first. Confirm that the
+   result and history exports match, Practice stays out and a launcher restart
+   preserves the record. Check the ZIP for machine paths, unrelated files and
    session data. Ship only the untouched player ZIP and checksum.
 5. Use the tag and asset names from [the guide](../../python/spellbench/site/play.py).
-   Verify the deployed guide and release assets without signing in.
+   Verify the deployed guide and release assets without signing in. Download
+   the ZIP in a browser, verify its SHA-256 and use File Explorer’s **Extract
+   All**. Check the launcher name and any Windows prompt against the guide
+   with the original internet zone marking and Windows protections intact.

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from html import escape
 
-RELEASE = "play-v1.0.0"
+RELEASE = "play-v1.1.0"
 ARCHIVE = "Basilisk-Windows-x64.zip"
 
 STYLE = """
@@ -29,13 +29,16 @@ STYLE = """
 .play-guide h3 { font-size: 17px; margin-bottom: 6px; }
 .play-guide p, .play-help p { color: var(--muted); line-height: 1.55; }
 .play-guide strong, .play-guide code, .play-help strong { color: var(--text); font-weight: 600; }
+.play-guide details { margin: 8px 0 12px; }
+.play-guide details p { margin-top: 8px; }
+.play-guide details code { display: block; margin-top: 8px; white-space: normal; overflow-wrap: anywhere; }
 .play-guide aside { padding-left: 28px; border-left: 1px solid var(--border); align-self: start; }
 .play-guide aside h3 { margin-top: 26px; }
 .play-guide aside p { margin-top: 12px; }
 .play-help { border-top: 1px solid var(--border); margin: 15px 0 0; padding-top: 26px; }
 .play-help h2 { margin-bottom: 12px; }
 .play-help details { border-bottom: 1px solid var(--border); padding: 14px 0; }
-.play-help summary { font-weight: 600; cursor: pointer; }
+.play-guide summary, .play-help summary { font-weight: 600; cursor: pointer; }
 .play-help details p { max-width: 76ch; margin-top: 9px; }
 .play-help .credit { margin-top: 22px; font-size: 14px; }
 @media(max-width: 820px) {
@@ -91,37 +94,49 @@ def body(repo: str) -> str:
   <a class="download" href="{url}"><svg width="19" height="19" viewBox="0 0 20 20" aria-hidden="true">
     <path d="M10 2v11m-5-5 5 5 5-5M3 13v4h14v-4" fill="none" stroke="currentColor" stroke-width="2"
       stroke-linecap="round" stroke-linejoin="round"/></svg>Download for Windows</a>
-  <p class="small">x64 ZIP &nbsp; · &nbsp; Basilisk 1–4 &nbsp; · &nbsp; <a href="{url}.sha256">SHA-256</a></p>
+  <p class="small">x64 ZIP &nbsp; · &nbsp; v{RELEASE.removeprefix("play-v")} &nbsp; · &nbsp; Basilisk 1–4 &nbsp; · &nbsp; <a href="{url}.sha256">SHA-256</a></p>
 </div>
 <div class="play-guide">
   <section>
     <h2>Your first game</h2>
+    <p>You need Windows x64 and a desktop browser. No account, Python install or dedicated GPU is required.</p>
     <ol>
       <li><h3>Extract the ZIP</h3>
-        <p>Right-click the download and choose <strong>Extract All</strong>.
-        Open the <strong>Basilisk-Windows-x64</strong> folder that contains the launcher.
-        You’ll need a Windows x64 PC and a desktop browser. No account, separate Python install or dedicated GPU is required.</p></li>
+        <p>Right-click the download and choose <strong>Extract All</strong>. Open <strong>Basilisk-Windows-x64</strong>.
+        If you see another folder with the same name, open that one too. Look for <strong>Play Basilisk</strong>
+        next to the <strong>runtime</strong> folder. Windows may hide the <strong>.cmd</strong> extension.</p></li>
       <li><h3>Double-click <code>Play Basilisk.cmd</code></h3>
-        <p>Keep the launcher window open. In your browser, choose <strong>Eval</strong> to play without suggestions
-        or <strong>Practice</strong> for hints. Leave Basilisk 4 selected for a first game.</p></li>
-      <li><h3>Open Manabrew</h3>
-        <p>Click <strong>Open Manabrew</strong>. The first time, the launcher downloads the game client
-        from GitHub (60 MiB). Click <strong>Join table</strong>, then <strong>Choose a deck</strong>.</p></li>
-      <li><h3>Pick a starter deck</h3>
-        <p>Under <strong>Starter Decks</strong>, try <strong>Burn</strong>. Click <strong>Select Deck</strong>,
-        then <strong>Start game</strong>. By default Basilisk plays the same list as you.</p></li>
-      <li><h3>Play your turn</h3>
-        <p>Choose <strong>Keep</strong> or <strong>Mulligan</strong> for your opening hand.
-        On your turn, click a Mountain to play it, then a spell to cast it. Use <strong>Pass</strong> or
-        the space bar when you’re done.</p></li>
+        <p>The launcher is an unsigned Windows command script, so Windows may show <strong>Unknown Publisher</strong>.
+        If you’re unsure about the download, choose <strong>Cancel</strong>.</p>
+        <details><summary>How can I check the ZIP?</summary>
+          <p>Open PowerShell in the folder containing the original ZIP. This command reads the file and prints its SHA-256 hash.</p>
+          <code>(Get-FileHash -LiteralPath {ARCHIVE}).Hash</code>
+          <p>Compare all 64 characters with the SHA-256 on the
+          <a href="{source}/releases/tag/{RELEASE}">GitHub release</a>. Uppercase and lowercase are equivalent.
+          A match confirms the files are identical. It doesn’t verify the publisher. If the values differ,
+          don’t run the download. Leave Windows security protections on.</p></details>
+        <p>Keep the launcher window open.
+        In your browser, choose <strong>Eval</strong> for no suggestions or <strong>Practice</strong> for hints.</p></li>
+      <li><h3>Choose your decks and click Start game</h3>
+        <p>Try <strong>Burn</strong> against <strong>Basilisk 4</strong>. The bot uses the same deck unless
+        you change <strong>Basilisk’s deck</strong>. First use downloads Manabrew from GitHub (60 MiB).
+        You go straight to your opening hand.</p></li>
+      <li><h3>Keep or mulligan</h3>
+        <p>Choose <strong>Keep</strong> to play your hand. If you choose <strong>Mulligan</strong>,
+        select the requested cards to put on the bottom and confirm. Then choose whether to keep or mulligan again.</p></li>
+      <li><h3>Play your first turn</h3>
+        <p>If a card extends below the screen, hover to read it or use <strong>Hand list</strong> to play by name.
+        Click a Mountain to play it, then a spell to cast it. To target a player,
+        click their portrait. The orange button can say <strong>Pass</strong>, <strong>Go to attackers</strong>
+        or <strong>End turn</strong>. Click <strong>Controls</strong> for help during a game.</p></li>
     </ol>
   </section>
   <aside>
     <h2>Sharing Eval games</h2>
-    <p>Choose <strong>Eval</strong> before opening the table. It turns off the model’s suggestions for the whole game. Games are unrated and save on this PC.</p>
+    <p>Choose <strong>Eval</strong> before opening the table. It turns off the model’s suggestions for the whole game. Games are unrated and save in this copy of the player.</p>
     <p>Click <strong>Export game history</strong> after an Eval game or find it in <strong>Game history</strong>.
     Send the downloaded <strong>Basilisk-Eval.zip</strong> to the person reviewing your games.</p>
-    <p>The ZIP includes all finished Eval games from this folder. It saves conceded games separately and lists interruptions.
+    <p>Each ZIP includes <strong>all finished Eval games</strong> from this folder. It saves conceded games separately and lists interruptions.
     Practice and in-progress games stay out. Nothing is submitted automatically.</p>
     <h3>Which bot should I pick?</h3>
     <p><strong>Basilisk 4</strong> is the newest model here. <strong>Fast search</strong> compares possible moves
@@ -132,6 +147,11 @@ def body(repo: str) -> str:
 </div>
 <section class="play-help">
   <h2>Help and privacy</h2>
+  <details><summary>How do I attack, block or pass?</summary>
+    <p>Click an attacker and its target, then confirm with the single sword button. To block, pick your blocker
+    and the attacker it will block, then confirm. Hover over an icon for its label.</p>
+    <p>With the board focused, <strong>Space</strong> confirms the current action. Read the prompt first.
+    A Practice hint that says “Pass” refers to the orange button, even when it names the next step.</p></details>
   <details><summary>What’s in my export?</summary>
     <p>Each finished or conceded game includes decks, seats, bot settings, result and a record of your decisions.
     That can include your hand, the board you saw, legal moves, answers and timing.
@@ -143,15 +163,23 @@ def body(repo: str) -> str:
     Faeries, Rally or Spy. Elves and Wildfire use an X cost these models can’t handle.</p>
     <p>Basilisk 1 and 2 have all eight starter decks, keep seven cards without mulligans and offer fewer chances to respond.
     This table supports the built-in decks only. To pick a different opponent deck, change <strong>Basilisk’s deck</strong>
-    before you open Manabrew.</p></details>
+    before you start. <strong>View deck lists</strong> shows the cards in each deck.</p></details>
   <details><summary>How do I play again, change bots or quit?</summary>
-    <p>Finish the game or click <strong>Concede</strong>. Choose <strong>Back to lobby</strong> and rejoin the table for a rematch.
-    You alternate who plays first.
-    Use <strong>Change setup</strong> between games to switch models, deck settings or modes.
-    Press <strong>Ctrl+C</strong> in the launcher window to quit. Open the same launcher to see your history again.</p></details>
-  <details><summary>What if the browser or table doesn’t open?</summary>
-    <p>Copy the <strong>http://127.0.0.1:…/</strong> address from the open launcher into Chrome or Edge.
-    Use one tab. If the download failed, check your connection to GitHub and reopen the launcher.
+    <p>Finish or concede a game. On the result screen, choose <strong>Your next deck</strong> and click
+    <strong>Play again</strong> to alternate who plays first. <strong>Change setup</strong> opens a new matchup
+    with you on the play. Each table supports up to 16 games. <strong>Display speed</strong>
+    changes pauses between plays. The bot’s search effort stays the same.</p>
+    <p>Press <strong>Ctrl+C</strong> in the launcher to quit. This ends any active game.
+    Reopen the same launcher to see your saved history.</p></details>
+  <details><summary>Where are my earlier games? How do I update?</summary>
+    <p>Each extracted folder has its own history. If it looks empty, open the copy you used before.
+    To update, close the launcher, extract the new ZIP to a fresh folder and copy your old
+    <strong>Play data</strong> folder next to the new <strong>Play Basilisk.cmd</strong> before the first launch.
+    Keep the original until you’ve checked your history. Don’t overwrite a folder that already contains games.</p></details>
+  <details><summary>What if I closed the tab or the browser doesn’t open?</summary>
+    <p>Leave the launcher running. If you lose your tab mid-game, return within 90 seconds.
+    Copy the <strong>http://127.0.0.1:…/</strong> address from the open launcher into Chrome or Edge.
+    Use one tab. If the first download failed, check your connection to GitHub and click <strong>Start game</strong> again.
     For a missing or damaged file, extract the full ZIP to a fresh folder.</p></details>
   <details><summary>What needs internet access?</summary>
     <p>The ZIP includes the engine, the four models and a private copy of Python. The launcher checks and

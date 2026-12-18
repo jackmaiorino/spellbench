@@ -343,6 +343,9 @@ class Bridge:
                 self._maybe_start()
                 self._reseat_bot()
             elif kind == "GameStarted":
+                # This deal confirms the bot joined. The retry cooldown for that
+                # join must never suppress the next seat after a quick concession.
+                self._bot_join_at = 0.0
                 self.order = list(msg.get("player_order") or [])
                 self.game_id = msg.get("game_id")
                 # Until the session's next game begins, the play server still shows the last one: not this game's.
@@ -350,7 +353,7 @@ class Bridge:
                 self.starting = False
                 picked = next((decks.catalog_id(d.get("deck_name") or (d.get("deck") or {}).get("name"))
                                for d in msg.get("player_decks") or [] if d.get("username") == self.human), None)
-                self.starts.put({"human_pick": picked if picked is not None else self.human_pick,
+                self.starts.put({"game_id": self.game_id, "human_pick": picked if picked is not None else self.human_pick,
                                  "picked_name": next((d.get("deck_name") for d in msg.get("player_decks") or []
                                                       if d.get("username") == self.human), None)})
                 self._gone = None

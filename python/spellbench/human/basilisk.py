@@ -71,6 +71,45 @@ _ASSETS = r"""
 """
 
 
+# Focus the stock client's keyboard-accessible hand list. In Practice, also
+# wait for the client's own Play/Cast buttons before showing a hand hint.
+# No game actions or suggestions are sent to the client.
+_BOARD = """
+(() => {
+  const launcher = __LAUNCHER__;
+  if (parent === window) return;
+  const findHand = () => document.querySelector('nav[aria-label="Game board controls"] details > summary');
+  const ready = new MutationObserver(() => {
+    const hand = findHand();
+    if (!hand) return;
+    ready.disconnect();
+    parent.postMessage("board-ready", launcher);
+    if (__PRACTICE__) {
+      const list = hand.parentElement;
+      const report = () => {
+        const labels = Array.from(list.querySelectorAll("button"), b => b.textContent.trim());
+        parent.postMessage({type: "hand-actions", labels: labels.filter(s => /^(Play|Cast) /.test(s))}, launcher);
+      };
+      new MutationObserver(report).observe(list, {childList: true, subtree: true, characterData: true});
+      report();
+    }
+  });
+  ready.observe(document, {childList: true, subtree: true});
+  window.addEventListener("message", event => {
+    if (event.origin !== launcher || event.source !== parent || event.data !== "show-hand") return;
+    const hand = findHand();
+    if (hand && hand.textContent.startsWith("Your hand")) {
+      hand.parentElement.open = true;
+      hand.focus({preventScroll: true});
+      requestAnimationFrame(() => hand.scrollIntoView({block: "nearest"}));
+    } else {
+      parent.postMessage("hand-unavailable", launcher);
+    }
+  });
+})();
+"""
+
+
 @dataclass(frozen=True)
 class Options:
     model: str = "4"
@@ -78,6 +117,7 @@ class Options:
     policy: str = "fast"
     deck: str = "mirror"
     pace: float = 1.0
+    human_deck: str = "Burn"
 
     @property
     def london(self) -> bool:
@@ -91,6 +131,7 @@ class Options:
         if (not isinstance(self.model, str) or self.model not in MODELS
                 or self.mode not in ("evaluation", "practice") or self.policy not in ("sampled", "argmax", "fast")
                 or self.policy == "fast" and not self.london or self.deck not in ("mirror", "random", *self.choices)
+                or self.human_deck not in self.choices
                 or type(self.pace) not in (int, float) or self.pace not in (0, 0.5, 1, 1.5)):
             raise ValueError("Choose a supported model, play style, deck and speed.")
 
@@ -212,6 +253,9 @@ def table(dist: Path, symbols: Path, room: LocalRoom, *, parent: str | None = No
             config = {"relay": {"host": LOOPBACK, "port": port, "password": room.player_key},
                       "hubApiUrl": origin, "hostedAiEnabled": True}
             js = f"window.__MANABREW_RUNTIME__ = {json.dumps(config)};\n{_ASSETS}".encode()
+            if parent:
+                js += (_BOARD.replace("__LAUNCHER__", json.dumps(parent))
+                       .replace("__PRACTICE__", json.dumps(room.practice))).encode()
             cache = serve_client.SymbolCache(symbols)
 
             ancestors = parent or "'none'"
@@ -323,12 +367,14 @@ def command(root: Path, data: Path, folder: Path, room: LocalRoom, url: str, opt
 
 
 @contextlib.contextmanager
-def session(data: Path, opts: Options, *, parent: str | None = None, games: int = 16):
-    dist = client_download.install(data / "client")
+def session(data: Path, opts: Options, *, parent: str | None = None, games: int = 16, progress=lambda _: None):
+    dist = client_download.install(data / "client", progress=progress)
+    progress(f"Starting Basilisk {opts.model}…")
     folder = data / "sessions" / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     folder.mkdir(parents=True)
     room = LocalRoom(f"Basilisk {opts.model}", opponent_deck=opts.deck, practice=opts.mode == "practice",
-                     choices=opts.choices, pending_save=History(data).has_pending)
+                     choices=opts.choices, pending_save=History(data).has_pending,
+                     human_deck=opts.human_deck if parent else None, max_games=games)
     log = folder / "session.log"
     with table(dist, data / "symbols", room, parent=parent) as (page, url), log.open("wb") as stream:
         cmd, env = command(ROOT, data, folder, room, url, opts, games)

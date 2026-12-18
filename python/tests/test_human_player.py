@@ -46,6 +46,7 @@ def save(data, root, *, mode="evaluation", outcome="game_over"):
 
 @pytest.mark.parametrize("opts", [
     {"model": "2", "policy": "fast"}, {"model": "3", "deck": "Elves"}, {"deck": "Wildfire"},
+    {"human_deck": "Elves"}, {"human_deck": "random"}, {"human_deck": None},
     {"mode": "eval"}, {"deck": "custom"}, {"pace": True}, {"pace": float("nan")}, {"model": 4},
 ])
 def test_invalid_or_incompatible_settings_are_rejected(opts):
@@ -107,6 +108,8 @@ def test_framed_table_only_relaxes_the_document_policy(monkeypatch, tmp_path):
             assert f"frame-ancestors {origin};" in res.headers["Content-Security-Policy"]
             assert res.headers["Cross-Origin-Resource-Policy"] == ("cross-origin" if path == "/lobby" else "same-origin")
             body = res.read()
+            if path.endswith("config.js"):
+                assert origin.encode() in body and b"show-hand" in body and b"event.source !== parent" in body
             if path.endswith("index.json"):
                 assert len(json.loads(body)) == 6 and b"elves" not in body and b"wildfire" not in body
         conn.close()
@@ -121,13 +124,15 @@ def test_only_practice_can_present_an_advisor_read_and_only_for_the_open_prompt(
     room.connections[HOST_NAME] = SimpleNamespace(send=lambda data: messages.append(json.loads(data)))
     controller = player.Controller(tmp_path, history.History(tmp_path), None)
     controller.room = room
-    room.replay.update(prompt={"prompt": {"promptId": 12}}, state={})
+    room.replay.update(prompt={"prompt": {"promptId": 12, "input": {"type": "chooseAttackers"}}}, state={})
     advice = {"seq": 12, "rows": [{"text": "Play Mountain"}]}
     envelope = {"type": "BroadcastState", "target_player": "Test", "state": {"kind": "log", "entry": {"advisor": advice}}}
     room._message(HOST_NAME, envelope)
     assert room.advice is None
     room.advice = advice
     assert controller.status()["suggestion"] is None
+    assert controller.status()["prompt_type"] == "chooseAttackers"
+    assert "Play Mountain" not in json.dumps(controller.status())
     with pytest.raises(ValueError, match="Finish or concede"):
         controller.close()
     with pytest.raises(ValueError, match="already ended"):
@@ -139,8 +144,15 @@ def test_only_practice_can_present_an_advisor_read_and_only_for_the_open_prompt(
     room.practice = True
     room._message(HOST_NAME, envelope)
     assert controller.status()["suggestion"] == "Play Mountain"
+    assert not controller.status()["hand_hint"]
+    room.replay["prompt"]["prompt"]["input"] = {"type": "chooseAction", "actions": [
+        {"id": "7", "type": "cast", "label": "Play"}, {"id": "9", "type": "cast", "label": "Cast from exile"}]}
+    advice["rows"][0]["ids"] = [9]
+    assert not controller.status()["hand_hint"]
+    advice["rows"][0]["ids"] = [4, 7]
+    assert controller.status()["hand_hint"]
     room._message("Test", {"type": "BroadcastState", "state": {"kind": "response", "promptId": 12}})
-    assert controller.status()["suggestion"] is None
+    assert controller.status()["suggestion"] is None and not controller.status()["hand_hint"]
     assert "prompt" not in room.replay
     for seq in (11, 12):
         room._message(HOST_NAME, {"type": "BroadcastState", "target_player": "Test",
@@ -153,7 +165,7 @@ def test_concession_stays_busy_until_result_saved(tmp_path, monkeypatch):
     writer = history.History(tmp_path)
     game = save(writer, runtime(tmp_path), outcome="active")
     controller = player.Controller(tmp_path, history.History(tmp_path), None)
-    room = controller.room = LocalRoom("Basilisk 4", pending_save=controller.history.has_pending)
+    room = controller.room = LocalRoom("Basilisk 4", human_deck="Burn", pending_save=controller.history.has_pending)
     room.game = {"game_id": "busy"}
     room._message(HOST_NAME, {"type": "EndGame", "game_id": "busy"})
     assert controller.status()["in_game"] and controller.status()["saving"]
@@ -164,6 +176,8 @@ def test_concession_stays_busy_until_result_saved(tmp_path, monkeypatch):
     with local_player(controller) as request:
         auth = {"X-Basilisk": re.search(rb'<script nonce="([a-f0-9]+)"', request("/")[2]).group(1).decode()}
         assert request("/export", auth, {})[0] == 400
+        assert not controller.status()["finished_id"]
+        assert request("/rematch", auth, {"game_id": "busy", "human_deck": "Burn"})[0] == 400
         # Simulate a Windows reader briefly holding the summary open.
         replace, retries = Path.replace, []
 
@@ -176,6 +190,8 @@ def test_concession_stays_busy_until_result_saved(tmp_path, monkeypatch):
         monkeypatch.setattr(Path, "replace", busy_once)
         writer.finish(game, classification="forfeit", reason="conceded", winner="p1")
         assert retries and not controller.status()["in_game"]
+        assert controller.status()["finished_id"] == "busy"
+        assert json.loads(request("/history", auth)[2])["eval_concessions"] == 1
         with zipfile.ZipFile(io.BytesIO(request("/export", auth, {})[2])) as archive:
             assert json.loads(archive.read("manifest.json"))["conceded_games"] == [game]
     controller.close()
@@ -214,6 +230,8 @@ def test_history_download_is_local_excludes_active_and_practice_and_survives_res
     with local_player(controller) as request:
         status, headers, page = request("/")
         assert status == 200 and b"Export game history" in page and b"Eval" in page
+        assert b"Start game" in page and b"Hand list" in page and b"Play again" in page
+        assert b"__LISTS__" not in page and b"Lightning Bolt" in page and b"Join table" not in page
         assert "frame-ancestors 'none'" in headers["Content-Security-Policy"]
         token = re.search(rb'<script nonce="([a-f0-9]+)"', page).group(1).decode()
         auth = {"X-Basilisk": token}
@@ -225,6 +243,7 @@ def test_history_download_is_local_excludes_active_and_practice_and_survives_res
         assert request("/concede", auth, {"game_id": "ended"})[0] == 400
         local = json.loads(request("/history", auth)[2])
         assert len(local["recent"]) == 3 and local["summary"]["evaluation"]["in_progress"] == 1
+        assert local["eval_concessions"] == 0
         status, headers, blob = request("/export", auth, {})
         assert status == 200 and headers["Content-Type"] == "application/zip"
         assert 'filename="Basilisk-Eval.zip"' in headers["Content-Disposition"]
@@ -235,6 +254,103 @@ def test_history_download_is_local_excludes_active_and_practice_and_survives_res
         assert request("/export", auth, {})[2] == blob
     assert controller.history.recover_interrupted() == 1
     assert history.History(tmp_path).summary()["evaluation"]["completed"] == 1
+
+
+@pytest.mark.parametrize("path,authorized,missing,status", [
+    ("/rematch", False, 0, 403), ("/export", True, 0, 200), ("/stop", True, 0, 200),
+    ("/stop", True, 1, 400),
+])
+def test_launcher_reads_the_post_body_before_responding(tmp_path, path, authorized, missing, status):
+    # Closing with unread bytes can reset the connection on Windows.
+    data = history.History(tmp_path)
+    save(data, runtime(tmp_path))
+    controller = player.Controller(tmp_path, data, None)
+    body = b'{"game_id":"first","human_deck":"Burn"}' if path == "/rematch" else b"{}"
+    request = f"POST {path} HTTP/1.1\r\nContent-Length: {len(body) + missing}\r\n\r\n".encode() + body
+    replies = []
+
+    class Page(player.handler(controller, "http://127.0.0.1:9009")):
+        def setup(self):
+            self.rfile = io.BytesIO(request)
+            self.wfile = io.BytesIO()
+
+        def _api(self):
+            return authorized
+
+        def send_response(self, code, message=None):
+            replies.append((code, self.rfile.tell()))
+            super().send_response(code, message)
+
+    Page(None, ("127.0.0.1", 0), None)
+    assert replies == [(status, len(request))]
+    assert controller.stop.is_set() == (path == "/stop" and status == 200)
+
+
+def test_play_again_is_bound_to_the_saved_game_and_rechecks_the_deck(tmp_path):
+    controller = player.Controller(tmp_path, history.History(tmp_path), None)
+    controller.page = "http://127.0.0.1:1234/lobby"
+    room = controller.room = LocalRoom("Basilisk 4", choices=controller.options.choices, human_deck="Burn")
+    room.finished_id = "first"
+    with local_player(controller) as request:
+        auth = {"X-Basilisk": re.search(rb'<script nonce="([a-f0-9]+)"', request("/")[2]).group(1).decode()}
+        rematch = {"game_id": "first", "human_deck": "Faeries"}
+        assert controller.status()["page"].endswith("?round=1") and controller.status()["can_rematch"]
+        assert request("/rematch", body=rematch)[0] == 403
+        for invalid in ({"game_id": "old"}, {"human_deck": "Elves"}, {"human_deck": None}):
+            assert request("/rematch", auth, rematch | invalid)[0] == 400
+        assert room.human_deck == "Burn" and room.round == 1
+        assert request("/rematch", auth, rematch)[0] == 200
+        assert controller.options == basilisk.Options(human_deck="Faeries")
+        assert room.human_deck == "Faeries" and room.finished_id is None
+        assert controller.status()["page"].endswith("?round=2")
+        assert request("/rematch", auth, rematch)[0] == 400 and room.round == 2
+
+
+def test_receipt_survives_clock_changes_without_sharing_local_relay_ids(tmp_path):
+    root = runtime(tmp_path)
+    data = history.History(tmp_path)
+    old = save(data, root, mode="practice")
+    path = data.games / f"{old}.json"
+    row = json.loads(path.read_bytes())
+    row["started_at"] = "2099-12-01T12:00:00+00:00"
+    path.write_text(json.dumps(row))
+    relay_id = "acab" * 6
+    new = data.start(**basilisk.Options().profile(root), human_deck="Spy", opponent_deck="Burn",
+                     human_seat="p1", local_game_id=relay_id)
+    assert data.overview(relay_id)["receipt"] is None
+    data.finish(new, classification="forfeit", reason="conceded", winner="p0")
+    controller = player.Controller(tmp_path, history.History(tmp_path), None)
+    controller.last_result = relay_id
+    with local_player(controller) as request:
+        auth = {"X-Basilisk": re.search(rb'<script nonce="([a-f0-9]+)"', request("/")[2]).group(1).decode()}
+        local = json.loads(request("/history", auth)[2])
+        assert local["recent"][0]["id"] == old
+        assert local["receipt"]["id"] == new and local["receipt"]["reason"] == "conceded"
+        assert local["receipt"]["local_game_id"] == relay_id
+        with zipfile.ZipFile(io.BytesIO(request("/export", auth, {})[2])) as saved:
+            assert all(relay_id.encode() not in saved.read(n) for n in saved.namelist())
+        controller.close()
+        assert json.loads(request("/history", auth)[2])["receipt"] is None
+
+
+def test_last_game_keeps_its_receipt_after_the_table_exits(tmp_path):
+    room = LocalRoom("Basilisk 4", human_deck="Burn", max_games=1)
+    room.finished_id = "last"
+
+    @contextlib.contextmanager
+    def session(data, options, *, parent, progress):
+        progress("Started")
+        yield "http://127.0.0.1:1234/lobby", room, SimpleNamespace(poll=lambda: 0)
+
+    controller = player.Controller(tmp_path, history.History(tmp_path), session)
+    controller._run("http://127.0.0.1:9009")
+    status = controller.status()
+    assert not status["running"] and not status["can_rematch"] and status["progress"] == "Started"
+    assert status["finished_id"] == "last" and not status["page"]
+    with pytest.raises(ValueError, match="complete"):
+        room.rematch("last", "Burn")
+    controller.close()
+    assert not controller.status()["finished_id"]
 
 
 def test_receiving_repeated_or_conflicting_exports(tmp_path, monkeypatch):
