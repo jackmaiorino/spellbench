@@ -100,7 +100,10 @@ def test_the_policy_entrant_uses_the_base_form() -> None:
     assert entrant["checkpoint"] == "${FMW120B_Q3C_U0165248_CHECKPOINT}"
     assert entrant["display"]["label"] == "Basilisk 3"
     description = entrant["display"]["description"]
-    for phrase in ("q3 V7 London lineage", "promoted MW arm", "120-game fork", "165,248", "sampled, no search",
+    # Basilisk 3's line forked from chain c3 at 1,048,576 updates, Basilisk 2's sibling; Basilisk 2 is chain c4.
+    assert "Basilisk 2's descendant" not in description
+    for phrase in ("Basilisk 1's descendant through chain c3", "Basilisk 2 is chain c4", "q3 V7 London lineage",
+                   "promoted MW arm", "120-game fork", "165,248", "sampled, no search",
                    "MW line, trained with London mulligans and action windows; "
                    "this board plays without mulligans or action windows.", "forced X = 0 for Nyxborn Hydra",
                    "about 0.03% of decisions", "identical to the trainer's handling"):
