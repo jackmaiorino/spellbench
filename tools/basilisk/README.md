@@ -182,9 +182,14 @@ revision alone cannot establish which binaries were supplied.
 3. Verify `Basilisk-Windows-x64.zip.sha256`. Extract a fresh copy in a disposable
    folder. Run `python tools/basilisk/smoke.py "path\to\Basilisk-Windows-x64"`
    against that copy. It creates test records using a scripted human seat.
-4. Try the actual launcher with a desktop browser. Verify deck selection, a
-   legal play, hints in Practice, no suggestions in Eval, a rematch, history,
-   export and restart. Check the ZIP for machine paths, unrelated files and
+4. Try the actual launcher in a clean folder at 1100 × 620 and on a larger
+   desktop. Start directly from setup, play a card using **Hand list** and
+   confirm an attack. Check Practice hints against visible choices and play
+   an Eval game without hints. Reload mid-decision, then close and reopen the
+   tab within 90 seconds. Verify the same game resumes and accepts a move.
+   Rematch with a different deck and check who plays first. Confirm that the
+   result and history exports match, Practice stays out and a launcher restart
+   preserves the record. Check the ZIP for machine paths, unrelated files and
    session data. Ship only the untouched player ZIP and checksum.
 5. Use the tag and asset names from [the guide](../../python/spellbench/site/play.py).
    Verify the deployed guide and release assets without signing in.

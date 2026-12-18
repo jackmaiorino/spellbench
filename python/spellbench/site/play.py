@@ -112,7 +112,7 @@ def body(repo: str) -> str:
         <p>Choose <strong>Keep</strong> to play your hand. If you choose <strong>Mulligan</strong>,
         select the requested cards to put on the bottom and confirm. Then choose whether to keep or mulligan again.</p></li>
       <li><h3>Play your first turn</h3>
-        <p>Hover to read a card or use <strong>Hand list</strong> to play cards by name.
+        <p>If a card extends below the screen, hover to read it or use <strong>Hand list</strong> to play by name.
         Click a Mountain to play it, then a spell to cast it. To target a player,
         click their portrait. The orange button can say <strong>Pass</strong>, <strong>Go to attackers</strong>
         or <strong>End turn</strong>. Click <strong>Controls</strong> for help during a game.</p></li>
@@ -135,7 +135,7 @@ def body(repo: str) -> str:
 <section class="play-help">
   <h2>Help and privacy</h2>
   <details><summary>How do I attack, block or pass?</summary>
-    <p>Click an attacker and its target, then confirm with the sword button. To block, pick your blocker
+    <p>Click an attacker and its target, then confirm with the single sword button. To block, pick your blocker
     and the attacker it will block, then confirm. Hover over an icon for its label.</p>
     <p>With the board focused, <strong>Space</strong> confirms the current action. Read the prompt first.
     A Practice hint that says “Pass” refers to the orange button, even when it names the next step.</p></details>

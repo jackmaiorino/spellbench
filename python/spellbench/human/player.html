@@ -227,11 +227,11 @@ dialog::backdrop{background:#030910bd}
   <h3>Opening hand</h3>
   <p>With Basilisk 3 or 4, choose <strong>Keep</strong> or <strong>Mulligan</strong>. After each redraw, select the cards to put on the bottom and confirm. Then you can keep the smaller hand or mulligan again. Basilisk 1 and 2 start with seven cards.</p>
   <h3>Cards and targets</h3>
-  <p>Hover to read a card. When the enlarged name matches, click to play it. You can also open <strong>Hand list</strong> to inspect or play cards by name. Click outside the list to close it. The game can pay mana automatically. To target a player, click their portrait. Check the lower-right panel for any confirmation.</p>
+  <p>Cards can extend below the screen. Hover to enlarge one, check its name and click to play it. You can also open <strong>Hand list</strong> to inspect or play cards by name. Click outside the list to close it. The game can pay mana automatically. To target a player, click their portrait. Check the lower-right panel for any confirmation.</p>
   <h3>Pass priority</h3>
   <p>Use the orange button at the lower right. It can say <strong>Pass</strong>, <strong>Go to attackers</strong> or <strong>End turn</strong>. With the board focused, <kbd>Space</kbd> confirms the current action. Check the prompt before pressing it.</p>
   <h3>Combat</h3>
-  <p>Click each attacker, then its target. Use the sword button marked <strong>Attack</strong> when you hover, or press <kbd>Space</kbd> to confirm. To block, select a blocker and the attacker it will block, then confirm.</p>
+  <p>Click each attacker, then its target. Use the single sword marked <strong>Attack</strong> when you hover, or press <kbd>Space</kbd> to confirm. To block, select a blocker and the attacker it will block, then confirm.</p>
   <h3>Return to a game</h3>
   <p>Keep the launcher window open and use one browser tab. If you lose the tab, reopen the local address in the launcher within 90 seconds. Closing the launcher ends the session. Your history stays in this folder.</p>
 </dialog>
@@ -268,10 +268,11 @@ let lastPage="", lastGame=false, finishedId=null, pending=false, disconnected=fa
 let wanted={human_deck:"Burn",deck:"mirror",policy:"fast"};
 let lastHint=null, showHintAt=0, toastTimer;
 const hand=byId("hand");
-let boardReady=false;
+let boardReady=false, handActions=[];
 window.addEventListener("message",event=>{
   if(!table.hasAttribute("src") || event.source!==table.contentWindow || event.origin!==new URL(table.src).origin) return;
   if(event.data==="board-ready") boardReady=true;
+  if(event.data?.type==="hand-actions" && Array.isArray(event.data.labels)) handActions=event.data.labels;
   if(event.data==="hand-unavailable") toast("Wait for the board to open, then try Hand list again.");
 });
 hand.onclick=()=>{
@@ -368,7 +369,8 @@ async function refresh() {
     (e.attempts+p.attempts>h.recent.length?". Showing the latest "+h.recent.length+".":".");
   rows(byId("recent"),h.recent.slice(0,3));rows(byId("records"),h.recent);
   const scope=(included?"All Eval history in this folder · "+e.completed+" finished · "+h.eval_concessions+" conceded"+
-    (early?" · "+early+" other closed attempts (summaries only)":"")+".":"Finish an Eval game to enable export.")+
+    (early?" · "+early+(early===1?" other closed attempt (summary only)":" other closed attempts (summaries only)"):"")+
+    ".":"Finish an Eval game to enable export.")+
     " Active and Practice games stay out.";
   document.querySelectorAll(".scope").forEach(p=>p.textContent=scope);
   document.querySelectorAll(".export").forEach(button=>button.disabled=exporting||!included);
@@ -416,7 +418,7 @@ function showResult(s,r) {
 }
 const instructions={
   mulliganPutBack:"Select the cards to put on the bottom and confirm. You can still mulligan again.",
-  chooseAttackers:"Select each attacker and its target. Confirm with the sword button or Space.",
+  chooseAttackers:"Select each attacker and its target. Confirm with the single sword or Space.",
   chooseBlockers:"Select blockers and the attackers they block, then confirm.",
   chooseBoardTargets:"Select a card or player portrait, then check the lower-right panel to confirm."
 };
@@ -429,8 +431,9 @@ function updatePrompt(s) {
   // Drop obsolete hints immediately and wait for the new decision to settle.
   if(hint!==lastHint){lastHint=hint;showHintAt=performance.now()+900}
   advice.hidden=!(practice&&active);
-  const text=hint&&performance.now()>=showHintAt ? "Model suggestion · "+s.suggestion+
-    (s.suggestion==="Pass"?" · Use the orange next-step button.":"") : "Practice · Waiting for a hint";
+  const ready=hint && performance.now()>=showHintAt && (!s.hand_hint||handActions.includes(s.suggestion));
+  const text=ready ? "Model suggestion · "+s.suggestion+
+    (s.suggestion==="Pass"?" · Use the orange next-step button.":"") : "Practice · Waiting for the next decision";
   if(advice.textContent!==text) advice.textContent=text;
   const help=active && instructions[s.prompt_type] || "";
   tip.hidden=!help;
@@ -451,7 +454,7 @@ async function syncStatus() {
     if(lastPage==="" && (s.running||s.finished_id)) useOptions(opts);
     if(s.page!==lastPage || s.in_game!==lastGame || s.finished_id!==finishedId) {
       const result=!!s.finished_id;
-      if(s.page!==lastPage || result) boardReady=false;
+      if(s.page!==lastPage || result){boardReady=false;handActions=[]}
       if(!s.page||result) {
         table.removeAttribute("src");
       } else if(s.page!==lastPage){
@@ -460,7 +463,7 @@ async function syncStatus() {
       byId("home").hidden=!!s.page||result;byId("game").hidden=!s.page&&!result;
       byId("result").hidden=!result;table.hidden=result;
       if(s.page && opts.human_deck!==human.value) useOptions(opts);
-      const receipt=await refresh();
+      const receipt=await refresh().catch(()=>toast("Couldn’t load the records. Open Game history to retry."));
       if(result) showResult(s,receipt);
       lastPage=s.page;lastGame=s.in_game;finishedId=s.finished_id;
     }
@@ -472,7 +475,7 @@ async function syncStatus() {
       (s.page&&!s.finished_id&&!s.saving?"Opening table…":"");
     updatePrompt(s);
   } catch(e) {
-    if(disconnected && !offline.open) offline.showModal();
+    if(!offline.open) offline.showModal();
     disconnected=true;
     busy(true);
     note("Launcher disconnected. Check the Play Basilisk window. If you closed it, reopen Play Basilisk.cmd and use the new tab.");

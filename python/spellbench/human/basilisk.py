@@ -71,18 +71,28 @@ _ASSETS = r"""
 """
 
 
-# Focus the stock client's own keyboard-accessible hand list. The launcher
-# never reads the cards or sends a game action. Only the framed player needs
-# this shortcut. Keep the standalone client's deployment config unchanged.
+# Focus the stock client's keyboard-accessible hand list. In Practice, also
+# wait for the client's own Play/Cast buttons before showing a hand hint.
+# No game actions or suggestions are sent to the client.
 _BOARD = """
 (() => {
   const launcher = __LAUNCHER__;
   if (parent === window) return;
   const findHand = () => document.querySelector('nav[aria-label="Game board controls"] details > summary');
   const ready = new MutationObserver(() => {
-    if (!findHand()) return;
+    const hand = findHand();
+    if (!hand) return;
     ready.disconnect();
     parent.postMessage("board-ready", launcher);
+    if (__PRACTICE__) {
+      const list = hand.parentElement;
+      const report = () => {
+        const labels = Array.from(list.querySelectorAll("button"), b => b.textContent.trim());
+        parent.postMessage({type: "hand-actions", labels: labels.filter(s => /^(Play|Cast) /.test(s))}, launcher);
+      };
+      new MutationObserver(report).observe(list, {childList: true, subtree: true, characterData: true});
+      report();
+    }
   });
   ready.observe(document, {childList: true, subtree: true});
   window.addEventListener("message", event => {
@@ -244,7 +254,8 @@ def table(dist: Path, symbols: Path, room: LocalRoom, *, parent: str | None = No
                       "hubApiUrl": origin, "hostedAiEnabled": True}
             js = f"window.__MANABREW_RUNTIME__ = {json.dumps(config)};\n{_ASSETS}".encode()
             if parent:
-                js += _BOARD.replace("__LAUNCHER__", json.dumps(parent)).encode()
+                js += (_BOARD.replace("__LAUNCHER__", json.dumps(parent))
+                       .replace("__PRACTICE__", json.dumps(room.practice))).encode()
             cache = serve_client.SymbolCache(symbols)
 
             ancestors = parent or "'none'"

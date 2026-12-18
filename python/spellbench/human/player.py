@@ -127,6 +127,7 @@ class Controller:
             number = 1
             matchup = None
             suggestion = None
+            hand_hint = False
             prompt = {}
             if self.room is not None:
                 with self.room.lock:
@@ -146,13 +147,20 @@ class Controller:
                         advice = self.room.advice
                         if (advice and prompt.get("promptId") is not None and advice.get("seq") == prompt["promptId"]
                                 and advice.get("chosen") is None and advice.get("rows")):
-                            suggestion = advice["rows"][0]["text"]
+                            top = advice["rows"][0]
+                            suggestion = top["text"]
+                            # LocalRoom shortens only simple, visible hand actions.
+                            # Other casts (e.g. flashback) need no hand button.
+                            ids = {str(cid) for cid in top.get("ids", ())}
+                            hand_hint = any(a.get("id") in ids and a.get("label") in ("Play", "Cast")
+                                            for a in prompt.get("input", {}).get("actions", ()))
             page = f"{self.page}?round={number}" if self.page else None
             return {"running": self.thread is not None, "page": page, "in_game": in_game or saving,
                     "finished_id": finished_id, "can_rematch": can_rematch, "round": number, "matchup": matchup,
                     "saving": saving, "error": self.error, "progress": self.progress,
                     "prompt_type": prompt.get("input", {}).get("type"), "prompt_id": prompt.get("promptId"),
-                    "game_id": game_id, "options": asdict(self.options), "suggestion": suggestion}
+                    "game_id": game_id, "options": asdict(self.options), "suggestion": suggestion,
+                    "hand_hint": hand_hint}
 
 
 def handler(player: Controller, origin: str):

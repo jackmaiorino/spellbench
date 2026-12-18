@@ -144,8 +144,15 @@ def test_only_practice_can_present_an_advisor_read_and_only_for_the_open_prompt(
     room.practice = True
     room._message(HOST_NAME, envelope)
     assert controller.status()["suggestion"] == "Play Mountain"
+    assert not controller.status()["hand_hint"]
+    room.replay["prompt"]["prompt"]["input"] = {"type": "chooseAction", "actions": [
+        {"id": "7", "type": "cast", "label": "Play"}, {"id": "9", "type": "cast", "label": "Cast from exile"}]}
+    advice["rows"][0]["ids"] = [9]
+    assert not controller.status()["hand_hint"]
+    advice["rows"][0]["ids"] = [4, 7]
+    assert controller.status()["hand_hint"]
     room._message("Test", {"type": "BroadcastState", "state": {"kind": "response", "promptId": 12}})
-    assert controller.status()["suggestion"] is None
+    assert controller.status()["suggestion"] is None and not controller.status()["hand_hint"]
     assert "prompt" not in room.replay
     for seq in (11, 12):
         room._message(HOST_NAME, {"type": "BroadcastState", "target_player": "Test",
