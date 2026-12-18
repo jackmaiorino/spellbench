@@ -7,6 +7,7 @@ import json
 import os
 import re
 import tempfile
+import time
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -108,7 +109,16 @@ def _atomic_output(destination: Path, *, replace: bool = True):
     try:
         yield temporary
         if replace:
-            temporary.replace(destination)
+            # The launcher and the game process can read and publish a result at
+            # the same time. Windows denies replacement while a reader is open.
+            for delay in (0.01, 0.03, 0.1, 0.3, None):
+                try:
+                    temporary.replace(destination)
+                    break
+                except PermissionError:
+                    if delay is None:
+                        raise
+                    time.sleep(delay)
         elif os.name == "nt":
             temporary.rename(destination)  # Windows fails if the destination exists.
         else:
@@ -279,6 +289,10 @@ class History:
                 if row.get("id") != path.stem:
                     raise ValueError("History attempt ID does not match the stored record")
                 yield row
+
+    def has_pending(self) -> bool:
+        """Check disk because the game process owns the live attempt."""
+        return any(row["status"] == "in_progress" for row in self._rows())
 
     def recover_interrupted(self) -> int:
         """Close leftovers from a stopped controller. Call only when the installation is idle."""

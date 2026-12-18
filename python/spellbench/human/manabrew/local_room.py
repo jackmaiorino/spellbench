@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import secrets
 import threading
-from typing import Any
+from typing import Any, Callable
 
 from . import decks
 from .host import HOST_NAME, PROTOCOL_VERSION, pool_deck
@@ -19,11 +19,15 @@ from .host import HOST_NAME, PROTOCOL_VERSION, pool_deck
 
 class LocalRoom:
     def __init__(self, bot: str, *, opponent_deck: str = "mirror", practice: bool = False,
-                 choices: tuple[str, ...] = decks.ALL_DECKS) -> None:
+                 choices: tuple[str, ...] = decks.ALL_DECKS, pending_save: Callable[[], bool] | None = None) -> None:
         self.bot = bot
         self.choices = choices
         self.opponent_deck = opponent_deck
         self.practice = practice
+        self.pending_save = pending_save
+        self._ended = False
+        self.closing = False
+        self._submitted = None
         self.advice = None
         self.host_key = secrets.token_urlsafe(24)
         self.player_key = secrets.token_urlsafe(24)
@@ -95,7 +99,17 @@ class LocalRoom:
             self._send(name, "PlayerLeft", username=name, room_id=self.room.get("room_id"))
         self._update()
 
+    def saving(self) -> bool:
+        """Called under the room lock. EndGame can precede the ledger's final write."""
+        if self._ended and self.pending_save is not None and self.pending_save():
+            return True
+        self._ended = False
+        return False
+
     def _start(self, name: str) -> None:
+        if self.closing or self.saving():
+            self._send(name, "Error", code="players_not_ready", message="Wait for the previous game to save.")
+            return
         if not all(self.seats.get(p, {}).get("ready") for p in (name, self.bot)):
             self._send(name, "Error", code="players_not_ready", message="Pick a starter deck and wait for Basilisk.")
             return
@@ -131,6 +145,8 @@ class LocalRoom:
         kind = msg["type"]
         if name == HOST_NAME and kind == "EndGame" and msg.get("game_id") == self.game["game_id"]:
             self.game = None
+            self._ended = True
+            self._submitted = None
             self.advice = None
             self.replay.clear()
             if self.player not in self.connections:
@@ -148,11 +164,17 @@ class LocalRoom:
                     return
                 if state.get("kind") in ("state", "prompt"):
                     self.replay[state["kind"]] = state
+                if state.get("kind") == "prompt":
+                    self._submitted = None
+                elif (state.get("kind") == "error" and self._submitted
+                      and state.get("error", {}).get("promptId") == self._submitted["prompt"]["promptId"]):
+                    # A rejected selection leaves the same decision open, even on reload.
+                    self.replay["prompt"], self._submitted = self._submitted, None
                 self._send(self.player, "StateUpdate", from_player=HOST_NAME, state=state)
             elif name == self.player and name in self.seats and state.get("kind") in ("response", "directive"):
                 prompt = self.replay.get("prompt", {}).get("prompt", {})
                 if state.get("kind") == "response" and state.get("promptId") == prompt.get("promptId"):
-                    self.replay.pop("prompt", None)
+                    self._submitted = self.replay.pop("prompt", None)
                     self.advice = None
                 self._send(HOST_NAME, "StateUpdate", from_player=name, state=state)
 

@@ -305,6 +305,7 @@ class NativePeer:
         env.pop(FAST_ENV, None)
         if fast is not None:
             env.pop("MTG_V4_SEARCH_FAILURE_STATE", None)  # no full-state diagnostics from a live game
+            env.pop("MTG_V4_SEARCH_BOUNDARY_FAILURE_STATE", None)
             env[FAST_ENV] = json.dumps(fast)
         return subprocess.Popen([self.executable, *BRIDGE_FLAGS],
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
@@ -1074,6 +1075,15 @@ class KernelEngine:
                 index, count = 0, 1
             elif all(semantic["kind"] in ("choose_target", "choose_cost_target", "select_object") for semantic in semantics):
                 shape = semantics[0]
+                # A trainer seat pays the last forced sacrifice automatically. With
+                # exactly enough permanents, keep the whole payment native, like a
+                # trigger order. Posing its first pick would promise a final substep
+                # that the kernel will never ask for (protocol v2 section 8).
+                if (actor == self.native_seat and shape["kind"] == "choose_cost_target"
+                        and shape["cost_kind"] == "sacrifice" and shape["minimum"] == shape["maximum"] > 1
+                        and len(semantics) == shape["maximum"] - shape["selected_count"]):
+                    self.native_step(self.native_pick("sacrifice"))
+                    return self.respond(rid)
                 if shape["minimum"] == shape["maximum"]:
                     index, count = shape["selected_count"], shape["maximum"]
                 else:

@@ -203,12 +203,11 @@ PERSON_ENDED = ("conceded", "connection_lost", "relay_lost", "host_fault")
 
 def person_end(final: dict[str, Any] | None, ledger: Mapping[str, Any] | None) -> str | None:
     """Why the person's side ended game ``final`` (the page's result row), or None. The arena's ledger row is the
-    truth: a concession or lost connection counts only when the ledger filed the game as a forfeit. When the engine
-    had already ended the game (the bot's move won it a moment before the person gave up), the ledger keeps its
-    natural result and the page's row is corrected to it, so the ledger and the ends file never disagree."""
+    truth: a concession or lost connection counts only when the person forfeited. If the engine had already ended
+    the game or the bot forfeited first, correct the page's row so the ledger and the ends file agree."""
     if not final or final.get("reason") not in PERSON_ENDED:
         return None
-    if ledger is None or ledger.get("classification") == "forfeit":
+    if ledger is None or (ledger.get("classification") == "forfeit" and ledger.get("winner") != final.get("seat")):
         return final["reason"]
     winner = ledger.get("winner")
     final["reason"] = ledger.get("reason")
@@ -492,6 +491,13 @@ def play_picked_games(args: Any, base: dict[str, Any], hub: Hub, server: Any, st
                 if history is not None and not ledger:
                     began = (hub.game or {}).get("game_id") != before
                     history.interrupt(attempt, reason="session_failed" if began else "start_failed")
+            if ledger and (hub.game or {}).get("game_id") != ledger[0]["game_id"]:
+                # Failure to launch the engine can produce a ledger row before
+                # the human relay even starts. There is no Hub game to close.
+                message = "The engine stopped before this game could start. The table is closing."
+                print(f"\n  {message}", flush=True)
+                bridge.refuse_start(message)
+                return 2
             played += 1
             final = next((r for r in reversed(hub.results) if r.get("game_id") == (hub.game or {}).get("game_id")), None)
             ended = person_end(final, ledger[0] if ledger else None)

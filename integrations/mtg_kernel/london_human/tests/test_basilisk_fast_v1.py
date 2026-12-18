@@ -132,6 +132,34 @@ def test_live_choices_are_mapped_once_and_never_reach_the_advisor(game, first, n
     assert header["selection"] == bot.FAST_CHOICE and logged["candidate_id"] == chosen and logged["selected_row"] == 0
 
 
+@pytest.mark.parametrize("total", [2, 3])  # Fireblast and Dread Return
+def test_fast_keeps_a_forced_sacrifice_group_native(game, monkeypatch, total):
+    view = game.peer.view
+    convert = engine.ordinary_semantic
+
+    def payment(step):
+        if step == total - 1:  # the trainer pays the last sacrifice without asking
+            response = view(2)
+            response["step"] = step
+            return response
+        response = view(0)
+        response["step"] = step
+        response["candidates"] = [{"semantic": {"kind": "choose_cost_target", "cost_kind": "sacrifice",
+            "candidate": i, "minimum": total, "maximum": total, "selected_count": step}}
+            for i in range(total - step)]
+        response["extensions"][engine.FLAT]["row_candidate_ids"] = list(range(total - step))
+        return response
+
+    monkeypatch.setattr(game.peer, "view", payment)
+    monkeypatch.setattr(engine, "ordinary_semantic", lambda item, *a, **kw:
+                        item if item["kind"] == "choose_cost_target" else convert(item, *a, **kw))
+    human = start(game)["seat_decision"]
+    assert human["acting_seat"] == "p0" and "private_fast" not in json.dumps(human)
+    assert human["group"] == {"group_id": 0, "substep_index": 0, "substep_count": 1}
+    log = [json.loads(line) for line in game.native_log.read_text().splitlines()]
+    assert [item["rows"] for item in log if item.get("group") == "sacrifice"] == list(range(total, 1, -1))
+
+
 def test_bot_requires_both_opt_in_and_a_bound_choice(game):
     sd = start(game)["seat_decision"]
     decision = Decision.from_request({"game_id": game.game, "decision": sd})
@@ -171,6 +199,7 @@ def test_invalid_bridge_response_halts_before_any_selection(game, field, bad):
 def test_only_the_opted_in_child_gets_the_policy(monkeypatch):
     monkeypatch.setenv(engine.FAST_ENV, "ambient")
     monkeypatch.setenv("MTG_V4_SEARCH_FAILURE_STATE", "operator-debug")
+    monkeypatch.setenv("MTG_V4_SEARCH_BOUNDARY_FAILURE_STATE", "boundary-debug")
     spawn = Mock()
     monkeypatch.setattr(engine.subprocess, "Popen", spawn)
     peer = engine.NativePeer("bridge")
@@ -178,6 +207,7 @@ def test_only_the_opted_in_child_gets_the_policy(monkeypatch):
     peer.restart(fast={"seat": "p0"})
     assert json.loads(spawn.call_args.kwargs["env"][engine.FAST_ENV]) == {"seat": "p0"}
     assert "MTG_V4_SEARCH_FAILURE_STATE" not in spawn.call_args.kwargs["env"]
+    assert "MTG_V4_SEARCH_BOUNDARY_FAILURE_STATE" not in spawn.call_args.kwargs["env"]
     assert os.environ[engine.FAST_ENV] == "ambient"
 
 

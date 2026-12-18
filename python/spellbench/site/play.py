@@ -98,7 +98,8 @@ def body(repo: str) -> str:
     <h2>Your first game</h2>
     <ol>
       <li><h3>Extract the ZIP</h3>
-        <p>Right-click the download, choose <strong>Extract All</strong> and open the extracted folder.
+        <p>Right-click the download and choose <strong>Extract All</strong>.
+        Open the <strong>Basilisk-Windows-x64</strong> folder that contains the launcher.
         You’ll need a Windows x64 PC and a desktop browser. No account, separate Python install or dedicated GPU is required.</p></li>
       <li><h3>Double-click <code>Play Basilisk.cmd</code></h3>
         <p>Keep the launcher window open. In your browser, choose <strong>Eval</strong> to play without suggestions
@@ -118,7 +119,7 @@ def body(repo: str) -> str:
   <aside>
     <h2>Sharing Eval games</h2>
     <p>Choose <strong>Eval</strong> before opening the table. It turns off the model’s suggestions for the whole game. Games are unrated and save on this PC.</p>
-    <p>After playing, open <strong>Game history</strong> and click <strong>Export game history</strong>.
+    <p>Click <strong>Export game history</strong> after an Eval game or find it in <strong>Game history</strong>.
     Send the downloaded <strong>Basilisk-Eval.zip</strong> to the person reviewing your games.</p>
     <p>The ZIP includes all finished Eval games from this folder. It saves conceded games separately and lists interruptions.
     Practice and in-progress games stay out. Nothing is submitted automatically.</p>
@@ -144,7 +145,8 @@ def body(repo: str) -> str:
     This table supports the built-in decks only. To pick a different opponent deck, change <strong>Basilisk’s deck</strong>
     before you open Manabrew.</p></details>
   <details><summary>How do I play again, change bots or quit?</summary>
-    <p>Finish the game or click <strong>Concede</strong>, then rejoin the table for a rematch. You alternate who plays first.
+    <p>Finish the game or click <strong>Concede</strong>. Choose <strong>Back to lobby</strong> and rejoin the table for a rematch.
+    You alternate who plays first.
     Use <strong>Change setup</strong> between games to switch models, deck settings or modes.
     Press <strong>Ctrl+C</strong> in the launcher window to quit. Open the same launcher to see your history again.</p></details>
   <details><summary>What if the browser or table doesn’t open?</summary>

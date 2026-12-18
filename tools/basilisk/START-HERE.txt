@@ -16,18 +16,20 @@ Spellbench for Windows x64
    start with seven cards and offer fewer chances to respond. Click
    a Mountain to play it, then a spell to cast it. Use Pass to advance.
 
-These games are unrated. Rejoin the table to alternate who plays first.
-Use Change setup between games to switch opponents or modes. Press
-Ctrl+C in the launcher to quit. Open the same launcher to play again.
+These games are unrated. Click Back to lobby and rejoin the table to
+alternate who plays first. Use Change setup between games to switch
+opponents or modes. Press Ctrl+C in the launcher to quit. Open the
+same launcher to play again.
 
 SHARE YOUR EVAL GAMES
 
-Open Game history and click Export game history. Send Basilisk-Eval.zip
-to your reviewer. The ZIP includes all finished Eval games, your visible
-cards, legal moves, choices, timing, deck names, settings, results and
-a random ID that links your exports. Concessions include decisions but
-are kept separate. Interruptions are listed. Practice and active games
-are excluded. Your games are never submitted automatically.
+Click Export game history after playing or find it in Game history.
+Send Basilisk-Eval.zip to your reviewer. It includes all finished Eval
+games, your visible cards, legal moves, choices, timing, deck names,
+settings, results and a random ID that links your exports. Concessions
+include decisions but are kept separate. Interruptions are listed.
+Practice and active games are excluded. Your games are never submitted
+automatically.
 
 Keep Play data private. It contains local logs, file paths and hidden
 cards. The client can request images, symbols and other assets online.

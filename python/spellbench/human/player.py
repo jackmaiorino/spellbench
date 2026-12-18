@@ -81,6 +81,9 @@ class Controller:
                 with self.room.lock:
                     if self.room.game:
                         raise ValueError("Finish or concede the current game in Manabrew first.")
+                    if self.room.saving():
+                        raise ValueError("Wait for the game result to save.")
+                    self.room.closing = True
             self.stop.set()
             thread = self.thread
         if thread is not None:
@@ -95,11 +98,13 @@ class Controller:
     def status(self) -> dict:
         with self.lock:
             in_game = False
+            saving = False
             game_id = None
             suggestion = None
             if self.room is not None:
                 with self.room.lock:
                     in_game = self.room.game is not None
+                    saving = self.room.saving()
                     if in_game and "state" in self.room.replay:
                         game_id = self.room.game["game_id"]
                     if in_game and self.options.mode == "practice":
@@ -108,7 +113,8 @@ class Controller:
                         if (advice and advice.get("seq") == prompt.get("promptId")
                                 and advice.get("chosen") is None and advice.get("rows")):
                             suggestion = advice["rows"][0]["text"]
-            return {"running": self.thread is not None, "page": self.page, "in_game": in_game, "error": self.error,
+            return {"running": self.thread is not None, "page": self.page, "in_game": in_game or saving,
+                    "saving": saving, "error": self.error,
                     "game_id": game_id, "options": asdict(self.options), "suggestion": suggestion}
 
 
@@ -183,6 +189,8 @@ def handler(player: Controller, origin: str):
                 elif self.path == "/stop":
                     player.close()
                 elif self.path == "/export":
+                    if player.status()["saving"]:
+                        raise ValueError("Wait for the game result to save, then export again.")
                     with tempfile.TemporaryDirectory(dir=player.data) as tmp:
                         path = player.history.export(Path(tmp) / "Basilisk-Eval.zip")
                         with path.open("rb") as archive:

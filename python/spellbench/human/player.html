@@ -84,6 +84,9 @@ dialog::backdrop{background:#030910bd}
 #bar{background:#0b1826;border-bottom:1px solid #3d4a59;padding:7px 14px;font-size:14px;flex-wrap:wrap}
 #tag{color:var(--mint);white-space:nowrap}
 #advice{padding:7px 14px;background:#29221c;color:var(--gold)}
+#saved{background:#153534;border-bottom:1px solid #477f7b;padding:8px 14px;flex-wrap:wrap}
+#saved .group{flex-wrap:wrap}
+#saved .export{width:auto;margin:0}
 iframe{display:block;flex:1;border:none;width:100%;background:#171419}
 #exported{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);padding:12px 18px;background:#204443;border:1px solid var(--mint);border-radius:12px;z-index:3}
 @media(max-width:810px){.grid{grid-template-columns:1fr}.wrap{padding-inline:18px}#setup{padding-block:28px}.brand{font-size:16px}.group{gap:7px}.intro{font-size:15px}}
@@ -151,6 +154,13 @@ iframe{display:block;flex:1;border:none;width:100%;background:#171419}
     <div class="group"><button class="small history">Game history</button><button class="small" id="concede" hidden>Concede</button><button class="small" id="back">Change setup</button></div>
   </div>
   <div id="advice" aria-live="polite" hidden></div>
+  <div id="saved" class="between" hidden>
+    <strong id="receipt" role="status"></strong>
+    <div class="group">
+      <button class="small export" disabled>Export game history</button>
+      <button class="small" id="lobby">Back to lobby</button>
+    </div>
+  </div>
   <iframe title="Manabrew table" id="table" allow="cross-origin-isolated; fullscreen; autoplay"></iframe>
 </div>
 <dialog id="history" aria-labelledby="title">
@@ -216,6 +226,7 @@ async function refresh() {
       (e.attempts+p.attempts-e.completed-p.completed-e.in_progress-p.in_progress)+" closed early. Showing the latest 100.";
   rows(byId("recent"),h.recent.slice(0,3));rows(byId("records"),h.recent);
   document.querySelectorAll(".export").forEach(button=>button.disabled=e.attempts===e.in_progress);
+  return h.recent[0];
 }
 async function exportGames() {
   const d=byId("download");
@@ -240,18 +251,26 @@ async function syncStatus() {
     busy(s.running);byId("progress").hidden=!s.running||!!s.page;
     byId("progress").textContent="Opening your table. The first download may take a minute.";
     if(s.page!==lastPage || s.in_game!==lastGame) {
+      const finished=s.page && s.page===lastPage && lastGame && !s.in_game;
       if(s.page!==lastPage){
         if(s.page) table.src=s.page; else table.removeAttribute("src");
         byId("home").hidden=!!s.page;byId("game").hidden=!s.page;
       }
+      const recent=await refresh();
+      byId("saved").hidden=!(finished && recent && recent.status!=="in_progress");
+      if(!byId("saved").hidden){
+        const result=({win:"You won",loss:"You lost",draw:"Draw"})[recent.result]||
+          (recent.reason==="conceded"?"You conceded":"Game ended early");
+        byId("receipt").textContent=result+(practice?" · Practice game saved":" · Eval game saved");
+        byId("saved").querySelector(".export").hidden=practice;
+      }
       lastPage=s.page;lastGame=s.in_game;
-      await refresh();
     }
     byId("concede").hidden=!s.game_id;byId("concede").dataset.gameId=s.game_id||"";
     byId("back").disabled=s.in_game;byId("back").title=s.in_game?"Finish or concede your game first":"";
     byId("vs").textContent="Basilisk "+opts.model+" · "+names[opts.policy];
-    byId("tag").textContent=practice?"Practice":"Eval · No suggestions";
-    byId("advice").hidden=!practice||!s.in_game;
+    byId("tag").textContent=s.saving?"Saving game…":(practice?"Practice":"Eval · No suggestions");
+    byId("advice").hidden=!practice||!s.in_game||s.saving;
     byId("advice").textContent=practice?(s.suggestion?"Model suggestion · "+s.suggestion:"Practice · A suggestion will appear when the model can read your choice."):"";
   } catch(e) {
     disconnected=true;
@@ -261,6 +280,15 @@ async function syncStatus() {
 }
 document.querySelectorAll(".history").forEach(b=>b.onclick=async()=>{byId("download").textContent="";historyDialog.showModal();await refresh()});
 byId("dismiss").onclick=()=>historyDialog.close();
+byId("lobby").onclick=async()=>{
+  try{
+    const s=await api("/status");
+    if(s.page===lastPage && s.page && !s.in_game){
+      byId("saved").hidden=true;
+      table.src=s.page;
+    }
+  }catch(e){byId("tag").textContent=e.message}
+};
 document.querySelectorAll(".export").forEach(b=>b.onclick=exportGames);
 model.onchange=policy.onchange=updateForm;
 byId("start").onclick=async()=>{

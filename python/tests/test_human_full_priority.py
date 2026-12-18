@@ -460,6 +460,21 @@ def test_a_game_the_engine_refuses_at_reset_is_ended_at_the_table_with_the_reaso
         session.play_picked_games(args, base, hub, Server(), threading.Event(), out=tmp_path, name="s2", shown="bot")
     assert [kind for kind, _ in calls if kind == "refuse"] == [] and calls[-1] == ("close", "")
 
+    # A post-preflight launch failure can return a halt without ever
+    # opening the game on the relay. Do not wait forever for a rematch.
+    calls.clear()
+
+    def halted(*args, on_game, **kwargs):
+        from types import SimpleNamespace
+        on_game(SimpleNamespace(to_json=lambda: {"game_id": "unstarted", "classification": "halted",
+                                                 "outcome": None, "winner": None, "reason": "host_engine_fault"}))
+
+    monkeypatch.setattr(runner, "run_tournament", halted)
+    code = session.play_picked_games(args, base, Hub(opponent="bot"), Server(), threading.Event(), out=tmp_path,
+                                     name="s3", shown="bot")
+    assert code == 2
+    assert [kind for kind, _ in calls] == ["announce", "refuse", "close"]
+
 
 def test_the_session_finds_no_reader_in_any_pair_of_the_training_decks() -> None:
     from spellbench.human import graveyard_order

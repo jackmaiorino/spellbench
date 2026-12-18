@@ -68,13 +68,15 @@ def check_frames(row, frames):
     require(counts == row["analysis"]["answered_decisions"], "decision counts disagree")
 
 
-def records(path: Path):
+def records(path: Path, *, large_export=False):
     with ZipFile(path) as archive:
         entries = archive.infolist()
         names = set(archive.namelist())
-        require(len(entries) == len(names) <= MAX_FILES and sum(e.file_size for e in entries) <= MAX_BYTES
-                and all(e.file_size <= history.CAPTURE_LIMIT + 65536 for e in entries),
-                "duplicate entry or archive too large")
+        require(len(entries) == len(names), "duplicate entry")
+        require(large_export or (len(entries) <= MAX_FILES and sum(e.file_size for e in entries) <= MAX_BYTES),
+                "archive exceeds the default read budget. Use --large-export for a known large history")
+        require(all(e.filename == "attempts.jsonl" or e.file_size <= history.CAPTURE_LIMIT + 65536 for e in entries),
+                "oversized record")
         metadata = json.loads(archive.read("manifest.json"))
         player = metadata["player_id"]
         require(metadata["schema"] == history.SCHEMA and history.ID.fullmatch(player), "unexpected manifest")
@@ -89,7 +91,8 @@ def records(path: Path):
         require(expected == names, "unexpected or missing files")
         closed = {}
         with archive.open("attempts.jsonl") as attempts:
-            for line in attempts:
+            while line := attempts.readline(65537):
+                require(len(line) <= 65536, "oversized attempt")
                 row = json.loads(line)
                 outcome = read_game(row, closed=True)
                 require(row["id"] not in closed, "duplicate closed attempt")
@@ -114,12 +117,12 @@ def records(path: Path):
                 yield player, row, outcome, hashlib.sha256(data).digest()
 
 
-def summarize(paths, *, by_deck=False, by_seat=False):
+def summarize(paths, *, by_deck=False, by_seat=False, large_export=False):
     totals, seen = defaultdict(Counter), {}
     duplicates = 0
     for path in paths:
         try:
-            for player, row, outcome, digest in records(path):
+            for player, row, outcome, digest in records(path, large_export=large_export):
                 key = row["id"]
                 if key in seen:
                     require(seen[key] == (player, digest), "conflicting records for a previously submitted game")
@@ -144,9 +147,12 @@ def main():
     parser.add_argument("archives", nargs="+", type=Path)
     parser.add_argument("--by-deck", action="store_true", help="separate human and opponent deck pairs")
     parser.add_argument("--by-seat", action="store_true", help="separate games on the play and draw")
+    parser.add_argument("--large-export", action="store_true",
+                        help="allow large cumulative histories beyond 512 MiB or 10,000 files, retaining per-game limits")
     args = parser.parse_args()
     try:
-        totals, duplicates = summarize(args.archives, by_deck=args.by_deck, by_seat=args.by_seat)
+        totals, duplicates = summarize(args.archives, by_deck=args.by_deck, by_seat=args.by_seat,
+                                       large_export=args.large_export)
     except ValueError as exc:
         parser.error(str(exc))
     print("Player-submitted Eval records. Human wins, losses and draws count only games played to the end.")

@@ -141,6 +141,45 @@ def test_only_practice_can_present_an_advisor_read_and_only_for_the_open_prompt(
     assert controller.status()["suggestion"] == "Play Mountain"
     room._message("Test", {"type": "BroadcastState", "state": {"kind": "response", "promptId": 12}})
     assert controller.status()["suggestion"] is None
+    assert "prompt" not in room.replay
+    for seq in (11, 12):
+        room._message(HOST_NAME, {"type": "BroadcastState", "target_player": "Test",
+                                  "state": {"kind": "error", "error": {"promptId": seq}}})
+        assert ("prompt" in room.replay) == (seq == 12)
+    assert room.replay["prompt"]["prompt"]["promptId"] == 12
+
+
+def test_concession_stays_busy_until_result_saved(tmp_path, monkeypatch):
+    writer = history.History(tmp_path)
+    game = save(writer, runtime(tmp_path), outcome="active")
+    controller = player.Controller(tmp_path, history.History(tmp_path), None)
+    room = controller.room = LocalRoom("Basilisk 4", pending_save=controller.history.has_pending)
+    room.game = {"game_id": "busy"}
+    room._message(HOST_NAME, {"type": "EndGame", "game_id": "busy"})
+    assert controller.status()["in_game"] and controller.status()["saving"]
+    assert controller.status()["game_id"] is None
+    with pytest.raises(ValueError, match="save"):
+        controller.close()
+    assert not controller.stop.is_set()
+    with local_player(controller) as request:
+        auth = {"X-Basilisk": re.search(rb'<script nonce="([a-f0-9]+)"', request("/")[2]).group(1).decode()}
+        assert request("/export", auth, {})[0] == 400
+        # Simulate a Windows reader briefly holding the summary open.
+        replace, retries = Path.replace, []
+
+        def busy_once(path, destination):
+            if not retries:
+                retries.append(destination)
+                raise PermissionError("sharing violation")
+            return replace(path, destination)
+
+        monkeypatch.setattr(Path, "replace", busy_once)
+        writer.finish(game, classification="forfeit", reason="conceded", winner="p1")
+        assert retries and not controller.status()["in_game"]
+        with zipfile.ZipFile(io.BytesIO(request("/export", auth, {})[2])) as archive:
+            assert json.loads(archive.read("manifest.json"))["conceded_games"] == [game]
+    controller.close()
+    assert controller.stop.is_set()
 
 
 @contextlib.contextmanager
@@ -198,7 +237,7 @@ def test_history_download_is_local_excludes_active_and_practice_and_survives_res
     assert history.History(tmp_path).summary()["evaluation"]["completed"] == 1
 
 
-def test_receiving_repeated_or_conflicting_exports(tmp_path):
+def test_receiving_repeated_or_conflicting_exports(tmp_path, monkeypatch):
     summarize = runpy.run_path(str(Path(__file__).resolve().parents[2] / "tools/basilisk/summarize.py"))["summarize"]
     root = runtime(tmp_path)
     data = history.History(tmp_path)
@@ -211,6 +250,12 @@ def test_receiving_repeated_or_conflicting_exports(tmp_path):
     totals, duplicates = summarize([first, second])
     assert duplicates == 2
     assert list(totals.values()) == [{"loss": 1, "conceded": 1, "other_closed": 1}]
+    with monkeypatch.context() as patch:
+        patch.setitem(summarize.__globals__, "MAX_BYTES", 128)
+        patch.setitem(summarize.__globals__, "MAX_FILES", 2)
+        with pytest.raises(ValueError, match="large-export"):
+            summarize([second])
+        assert summarize([second], large_export=True) == (totals, 0)
     row = json.loads((data.games / f"{full}.json").read_bytes())
     row.update(result="win", winner="p0")
     (data.games / f"{full}.json").write_text(json.dumps(row))

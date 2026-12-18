@@ -271,7 +271,7 @@ def test_shareable_play_page_links_the_release_and_first_game(tree: Path, tmp_pa
     assert f'href="{release}.sha256"' in page
     for text in ("Play Basilisk.cmd", "Open Manabrew", "Join table", "Starter Decks",
                  "Select Deck", "Start game", "unrated", "Fast search", "Basilisk 4", "Practice",
-                 "Eval", "Export game history", "Basilisk-Eval.zip", "Play data", "experimental"):
+                 "Eval", "Back to lobby", "Export game history", "Basilisk-Eval.zip", "Play data", "experimental"):
         assert text in page
     assert not re.search(r"Play Basilisk \d\.cmd", page)
     assert "<script" not in page

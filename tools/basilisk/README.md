@@ -27,14 +27,14 @@ Use a single browser tab. The browser and engines run on this computer.
   Nyxborn Hydra in Elves and Wildfire. **Basilisk 1 and 2** use all eight lists
   with seven-card starts, no mulligans and fewer priority stops.
 
-Games are unrated. Rejoin the table to alternate the starting seat. Each table
+Games are unrated. Click **Back to lobby** and rejoin to alternate the starting seat. Each table
 allows up to 16 games. Choose **Change setup** between games to open another table.
 Press Ctrl+C in the launcher to quit. The same extracted folder keeps your local
 history. Use a new folder for a separate player.
 
 ## Sharing Eval games
 
-Choose **Game history** and click **Export game history**. Send the downloaded
+Click **Export game history** after playing or find it in **Game history**. Send the downloaded
 `Basilisk-Eval.zip` to your reviewer. It includes all finished and conceded Eval
 games in this installation plus a list of interrupted or otherwise closed attempts.
 It skips active games and Practice. Sharing is manual.
@@ -62,6 +62,10 @@ and draws are from the human perspective and count natural endings only.
 **Conceded** and **Other closed** help you account for games that ended early.
 Submissions are self-reported. The files cannot prove who played or rule out
 outside assistance.
+
+For a known large history, add `--large-export` to read more than 512 MiB
+uncompressed or 10,000 ZIP entries. The tool still limits each game and
+reads one game at a time.
 
 The `spellbench-human-evaluation/v1` format uses UTF-8 JSON and JSON Lines.
 
@@ -141,12 +145,13 @@ python tools/basilisk/fast/install.py $london
 $env:CARGO_INCREMENTAL = '0'
 $env:CARGO_PROFILE_RELEASE_LTO = 'off'
 $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '32'
+$cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
 $env:CARGO_TARGET_DIR = Join-Path $build 'classic-target'
-$env:RUSTFLAGS = "--remap-path-prefix=$kernel=mtg-kernel --remap-path-prefix=$env:USERPROFILE\.cargo=cargo --remap-path-prefix=$build=build"
+$env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$kernel=mtg-kernel", "--remap-path-prefix=$cargoHome=cargo", "--remap-path-prefix=$build=build" -join [char]31
 Set-Location -LiteralPath $kernel
 cargo build --release --locked -p mtg-kernel --bin agent_bridge_v1 --bin spellbench_scorer_v1 --bin spellbench_kernel_catalog
 $env:CARGO_TARGET_DIR = Join-Path $build 'london-target'
-$env:RUSTFLAGS = "--remap-path-prefix=$london=mtg-kernel --remap-path-prefix=$env:USERPROFILE\.cargo=cargo --remap-path-prefix=$build=build"
+$env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$london=mtg-kernel", "--remap-path-prefix=$cargoHome=cargo", "--remap-path-prefix=$build=build" -join [char]31
 Set-Location -LiteralPath $london
 cargo build --release --locked -p mtg-kernel --bin agent_bridge_v1
 Set-Location -LiteralPath $repo

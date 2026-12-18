@@ -19,6 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
+from .history import History
 from .manabrew import client_download, decks, serve_client
 from .manabrew.local_room import LocalRoom
 
@@ -327,7 +328,7 @@ def session(data: Path, opts: Options, *, parent: str | None = None, games: int 
     folder = data / "sessions" / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     folder.mkdir(parents=True)
     room = LocalRoom(f"Basilisk {opts.model}", opponent_deck=opts.deck, practice=opts.mode == "practice",
-                     choices=opts.choices)
+                     choices=opts.choices, pending_save=History(data).has_pending)
     log = folder / "session.log"
     with table(dist, data / "symbols", room, parent=parent) as (page, url), log.open("wb") as stream:
         cmd, env = command(ROOT, data, folder, room, url, opts, games)
@@ -355,7 +356,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.games < 1:
         parser.error("choose at least one game")
     from .player import exclusive, serve_player
-    from .history import History
 
     try:
         data = args.data.resolve()
