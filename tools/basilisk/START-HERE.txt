@@ -1,9 +1,13 @@
 PLAY AGAINST BASILISK
 Spellbench for Windows x64
 
-1. Right-click the ZIP and choose Extract All. Open the extracted
-   Basilisk-Windows-x64 folder and double-click Play Basilisk.cmd.
-   Leave the launcher open. Windows may hide the .cmd extension.
+1. Right-click the ZIP and choose Extract All. Open Basilisk-Windows-x64.
+   If another folder has the same name, open it too.
+   Look for Play Basilisk.cmd next to runtime. Windows may hide .cmd.
+   Double-click Play Basilisk.cmd and leave the launcher open.
+   The launcher is an unsigned Windows command script. If Windows shows
+   Unknown Publisher and you are unsure about the download, choose
+   Cancel. The guide below explains how to check the original ZIP.
 2. Use one browser tab. Pick Eval for no suggestions or Practice for
    hints. Basilisk 4 is the newest bot. Fast search is experimental
    on 4 and was tested with 3. Sample moves skips search.

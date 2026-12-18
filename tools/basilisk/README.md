@@ -2,7 +2,12 @@
 
 **[Download the Windows player and start a game](https://jackmaiorino.github.io/spellbench/play/)**.
 
-Extract the ZIP and double-click `Play Basilisk.cmd`. Keep the console open.
+Choose **Extract All** and open the folder containing `Play Basilisk.cmd` and
+`runtime`. Windows may put it inside a second folder with the same name.
+Double-click `Play Basilisk.cmd`. Windows may show **Unknown Publisher**
+because the launcher is an unsigned command script. If you're unsure, cancel.
+The [guide](https://jackmaiorino.github.io/spellbench/play/) explains how to
+compare the ZIP with the release checksum. Keep the console open.
 Pick a model, mode and both decks, then click **Start game**. Try Burn with
 **Same as mine**. **View deck lists** shows the cards. The first use downloads
 the stock web client from GitHub (60 MiB) and opens your hand directly.
@@ -192,4 +197,7 @@ revision alone cannot establish which binaries were supplied.
    preserves the record. Check the ZIP for machine paths, unrelated files and
    session data. Ship only the untouched player ZIP and checksum.
 5. Use the tag and asset names from [the guide](../../python/spellbench/site/play.py).
-   Verify the deployed guide and release assets without signing in.
+   Verify the deployed guide and release assets without signing in. Download
+   the ZIP in a browser, verify its SHA-256 and use File Explorer’s **Extract
+   All**. Check the launcher name and any Windows prompt against the guide
+   with the original internet zone marking and Windows protections intact.

@@ -269,6 +269,12 @@ def test_shareable_play_page_links_the_release_and_first_game(tree: Path, tmp_pa
     release, = re.findall(r'href="(https://github.com/jackmaiorino/spellbench/releases/download/'
                           r'play-v[\d.]+/Basilisk-Windows-x64\.zip)"', page)
     assert f'href="{release}.sha256"' in page
+    tag_page = release.rsplit("/", 1)[0].replace("/releases/download/", "/releases/tag/")
+    assert "How can I check the ZIP?" in page
+    verification = page.split("How can I check the ZIP?", 1)[1].split("</details>", 1)[0]
+    assert f'href="{tag_page}"' in verification
+    assert f"(Get-FileHash -LiteralPath {release.rsplit('/', 1)[1]}).Hash" in verification
+    assert "Unknown Publisher" in page and "Cancel" in page
     for text in ("Play Basilisk.cmd", "View deck lists", "Start game", "Hand list", "Controls", "Mulligan",
                  "unrated", "Fast search", "Basilisk 4", "Practice", "Eval", "Play again", "Change setup",
                  "Export game history", "Basilisk-Eval.zip", "Play data", "90 seconds", "experimental"):

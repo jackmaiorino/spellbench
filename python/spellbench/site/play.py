@@ -29,13 +29,16 @@ STYLE = """
 .play-guide h3 { font-size: 17px; margin-bottom: 6px; }
 .play-guide p, .play-help p { color: var(--muted); line-height: 1.55; }
 .play-guide strong, .play-guide code, .play-help strong { color: var(--text); font-weight: 600; }
+.play-guide details { margin: 8px 0 12px; }
+.play-guide details p { margin-top: 8px; }
+.play-guide details code { display: block; margin-top: 8px; white-space: normal; overflow-wrap: anywhere; }
 .play-guide aside { padding-left: 28px; border-left: 1px solid var(--border); align-self: start; }
 .play-guide aside h3 { margin-top: 26px; }
 .play-guide aside p { margin-top: 12px; }
 .play-help { border-top: 1px solid var(--border); margin: 15px 0 0; padding-top: 26px; }
 .play-help h2 { margin-bottom: 12px; }
 .play-help details { border-bottom: 1px solid var(--border); padding: 14px 0; }
-.play-help summary { font-weight: 600; cursor: pointer; }
+.play-guide summary, .play-help summary { font-weight: 600; cursor: pointer; }
 .play-help details p { max-width: 76ch; margin-top: 9px; }
 .play-help .credit { margin-top: 22px; font-size: 14px; }
 @media(max-width: 820px) {
@@ -96,13 +99,23 @@ def body(repo: str) -> str:
 <div class="play-guide">
   <section>
     <h2>Your first game</h2>
+    <p>You need Windows x64 and a desktop browser. No account, Python install or dedicated GPU is required.</p>
     <ol>
       <li><h3>Extract the ZIP</h3>
-        <p>Right-click the download and choose <strong>Extract All</strong>. Open the extracted
-        <strong>Basilisk-Windows-x64</strong> folder. You need Windows x64 and a desktop browser.
-        No account, Python install or dedicated GPU is required.</p></li>
+        <p>Right-click the download and choose <strong>Extract All</strong>. Open <strong>Basilisk-Windows-x64</strong>.
+        If you see another folder with the same name, open that one too. Look for <strong>Play Basilisk</strong>
+        next to the <strong>runtime</strong> folder. Windows may hide the <strong>.cmd</strong> extension.</p></li>
       <li><h3>Double-click <code>Play Basilisk.cmd</code></h3>
-        <p>Windows may hide the <strong>.cmd</strong> extension. Keep the launcher window open.
+        <p>The launcher is an unsigned Windows command script, so Windows may show <strong>Unknown Publisher</strong>.
+        If you’re unsure about the download, choose <strong>Cancel</strong>.</p>
+        <details><summary>How can I check the ZIP?</summary>
+          <p>Open PowerShell in the folder containing the original ZIP. This command reads the file and prints its SHA-256 hash.</p>
+          <code>(Get-FileHash -LiteralPath {ARCHIVE}).Hash</code>
+          <p>Compare all 64 characters with the SHA-256 on the
+          <a href="{source}/releases/tag/{RELEASE}">GitHub release</a>. Uppercase and lowercase are equivalent.
+          A match confirms the files are identical. It doesn’t verify the publisher. If the values differ,
+          don’t run the download. Leave Windows security protections on.</p></details>
+        <p>Keep the launcher window open.
         In your browser, choose <strong>Eval</strong> for no suggestions or <strong>Practice</strong> for hints.</p></li>
       <li><h3>Choose your decks and click Start game</h3>
         <p>Try <strong>Burn</strong> against <strong>Basilisk 4</strong>. The bot uses the same deck unless
