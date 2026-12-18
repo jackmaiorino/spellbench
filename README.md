@@ -7,6 +7,10 @@ Magic: The Gathering AI bots, with every Elo re-derived from committed match led
 [mtg-kernel](https://github.com/jackmaiorino/mtg-kernel) rules engine and its reinforcement-learning stack are
 developed alongside Spellbench.
 
+**[Play against Basilisk](https://jackmaiorino.github.io/spellbench/play/)** in Manabrew.
+The Windows x64 player includes Basilisk 1–4 and Fast search for 3 and 4.
+Practice with hints or play unrated Eval games without suggestions and export your history for review.
+
 Independently built rules engines (mtg-kernel, gorge, XMage, Manafold) and
 independently built bots meet here: one wire protocol
 (`spec/SPELLBENCH_PROTOCOL_V2.md`) and one arena that pairs bots, adjudicates

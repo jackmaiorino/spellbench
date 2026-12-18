@@ -15,6 +15,8 @@ import base64
 import hashlib
 import hmac
 import json
+import os
+import secrets
 import subprocess
 import sys
 import threading
@@ -23,6 +25,7 @@ import zlib
 from collections import OrderedDict
 from copy import deepcopy
 from pathlib import Path
+from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "python"))
 # The pinned helper modules (history, combat, arrangement, order) are imported
@@ -49,6 +52,8 @@ from spellbench.builtins.uniform import SplitMix64
 import kernel_flat_bot_london_human_v1 as flat_bot
 
 FLAT = "x_kernel_flat_v7"
+FAST_ENV = "BASILISK_FAST_V1"
+FAST_COUNTERS = frozenset({"questions", "worlds", "transitions", "switches", "refusals", "nonnatural"})
 # The bot's seat answering its grouped decisions natively (``--native-seat``): its block declaration, card
 # arrangement, selection order and trigger order are the engine's own questions, each put to the bot's model (its own
 # scorer, ``--native-scorer``) with the engine's model input and sampled once, as the trainer's session samples
@@ -283,12 +288,27 @@ def alias_flat(response):
     return response
 
 
+class FastPolicy(NamedTuple):
+    config: Path
+    model_state: str
+
+
 class NativePeer:
     def __init__(self, executable):
         self.executable = executable
-        self.child = subprocess.Popen([executable, *BRIDGE_FLAGS],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.child = self.launch()
         self.serial = 0
+
+    def launch(self, fast=None):
+        # Never inherit a policy from the operator or export one to the advisor.
+        env = os.environ.copy()
+        env.pop(FAST_ENV, None)
+        if fast is not None:
+            env.pop("MTG_V4_SEARCH_FAILURE_STATE", None)  # no full-state diagnostics from a live game
+            env.pop("MTG_V4_SEARCH_BOUNDARY_FAILURE_STATE", None)
+            env[FAST_ENV] = json.dumps(fast)
+        return subprocess.Popen([self.executable, *BRIDGE_FLAGS],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
 
     def request(self, value):
         self.serial += 1
@@ -299,7 +319,12 @@ class NativePeer:
         if not line or len(line) > wire.MAX_LINE_BYTES:
             raise ProjectionError("native bridge ended or exceeded its line bound")
         self.last_line_bytes = len(line)
-        return alias_flat(json.loads(line))
+        response = json.loads(line)
+        if value["request_type"] == "private_fast" and (
+                not isinstance(response, dict) or response.get("request_id") != message["request_id"]
+                or response.get("protocol") != message["protocol"]):
+            raise ProjectionError("invalid envelope for the Fast response")
+        return alias_flat(response)
 
     def close(self):
         if not self.child.stdin.closed:
@@ -310,10 +335,9 @@ class NativePeer:
             self.child.kill()
             self.child.wait(timeout=10)
 
-    def restart(self):
+    def restart(self, *, fast=None):
         self.close()
-        self.child = subprocess.Popen([self.executable, *BRIDGE_FLAGS],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.child = self.launch(fast)
 
 
 class KernelEngine:
@@ -322,7 +346,7 @@ class KernelEngine:
     def __init__(self, peer, catalog, *, source_revision=None, known_cards=False, engine_windows_seat=None,
                  auto_graveyard_order=False, line_seat=None, line_scorer=None, line_timing=None,
                  action_windows_seat=None, action_windows_rule=ACTION_WINDOWS_RULE, native_seat=None,
-                 native_scorer=None, native_seed=0, native_log=None, native_trace=None):
+                 native_scorer=None, native_seed=0, native_log=None, native_trace=None, fast=None):
         # known_cards needs a bridge that exports public history: `known` then
         # follows the Section 6.7 update table instead of the current look.
         self.peer, self.catalog, self.known_cards = peer, catalog, known_cards
@@ -349,7 +373,14 @@ class KernelEngine:
         # The bot's seat (p0 or p1 of the reset request) whose grouped decisions are played natively, the bot's own
         # scorer (``flat_bot.ScorerProcess``, ready-checked by ``check_native_scorer``), the bot's seed and a
         # JSON-lines log of every native question asked, or None.
-        if native_seat is not None and (native_scorer is None or native_seat in (engine_windows_seat, line_seat)):
+        self.fast = fast
+        if fast is not None:
+            if (native_seat is None or native_seat != action_windows_seat or action_windows_rule != ACTION_WINDOWS_RULE
+                    or not auto_graveyard_order or engine_windows_seat is None or native_seat == line_seat
+                    or native_scorer is not None):
+                raise ValueError("Fast requires the native bot, action windows, full human priority and automatic "
+                                 "graveyard order, with no separate bot scorer")
+        elif native_seat is not None and (native_scorer is None or native_seat in (engine_windows_seat, line_seat)):
             raise ValueError("the native seat is the bot's: it needs the bot's scorer and is not the person's seat")
         self.native_seat, self.native_scorer, self.native_seed = native_seat, native_scorer, native_seed
         self.native_log = native_log
@@ -359,6 +390,7 @@ class KernelEngine:
         if native["response_type"] != "hello_ok":
             raise ProjectionError("native bridge did not handshake")
         identity = native["engine"]
+        self.bridge_identity = identity
         identity = {**identity, "version": ENGINE_VERSION, "source_revision": source_revision,
                     "rules_snapshot_id": identity["rules_snapshot_id"] + SNAPSHOT_SUFFIX}
         self.provenance = {"engine_name": identity["name"], "engine_version": identity["version"],
@@ -445,8 +477,23 @@ class KernelEngine:
             return error(rid, "unsupported_rule", "unsupported rules or extensions")
         if LINE in rules["extensions"] and (self.line_seat is None or FLAT not in rules["extensions"]):
             return error(rid, "unsupported_rule", "the planned line needs --line-seat and the model input")
+        first = rules["starting_seat"]
+        readers = graveyard_readers(decks, request["seats"]) if self.auto_graveyard_order else []
+        if self.fast is not None and (FLAT not in rules["extensions"] or readers):
+            return error(rid, "unsupported_rule", "Fast requires FlatV7 and decks without graveyard order readers")
         self.used.add(request["game_id"])
-        if self.game and self.current["response_type"] == "decision":
+        if self.fast is not None:
+            # Only reset establishes the bridge's turn-order seat. Start a fresh policy for each game.
+            self.fast_seat = native_seat_of(self.native_seat, first)
+            try:
+                self.peer.restart(fast={"seat": self.fast_seat, "scorer_config": str(self.fast.config),
+                                        "model_state_sha256": self.fast.model_state, "seed": secrets.randbits(64)})
+                restarted = self.peer.request({"request_type": "hello"})
+            except (OSError, ValueError):
+                return error(rid, "unsupported_rule", "Fast bridge failed to start with the selected model")
+            if restarted.get("response_type") != "hello_ok" or restarted.get("engine") != self.bridge_identity:
+                return error(rid, "unsupported_rule", "Fast bridge handshake or engine identity mismatch")
+        elif self.game and self.current["response_type"] == "decision":
             # A neutral cap ends the game before an internal buffered group
             # commits. Reset the private child before accepting a new game.
             self.peer.restart()
@@ -460,7 +507,12 @@ class KernelEngine:
         self.seat_steps, self.group_ids = {"p0": 0, "p1": 0}, {"p0": 0, "p1": 0}
         self.buffer = self.previews = None
         self.graveyard_order = None
-        if self.native_seat is not None:
+        if self.fast is not None:
+            self.fast_counters = dict.fromkeys(FAST_COUNTERS, 0)
+            self.write_native({"kind": "header", "schema": NATIVE_LOG_SCHEMA, "game": self.game,
+                               "seat": self.native_seat, "selection": flat_bot.FAST_CHOICE,
+                               "model_state_sha256": self.fast.model_state})
+        elif self.native_seat is not None:
             stream = flat_bot.seat_stream_seed(self.native_seed, self.game + NATIVE_STREAM_SUFFIX, self.native_seat)
             self.native_rng, self.native_asked = SplitMix64(stream), 0
             self.write_native({"kind": "header", "schema": NATIVE_LOG_SCHEMA, "game": self.game,
@@ -468,7 +520,6 @@ class KernelEngine:
                                "model_state_sha256": self.native_scorer.ready.get("model_state_sha256"),
                                "selection": self.native_scorer.ready.get("selection")})
         secret = bytes.fromhex(request["game_secret"])
-        first = rules["starting_seat"]
         self.projection = LondonHumanProjection(self.catalog, secret, first_seat=first, keywords=True)
         self.native_group = None
         self.history = PublicHistory()
@@ -488,7 +539,6 @@ class KernelEngine:
         if self.native_seat is not None:
             # Likewise only when asked for: a bridge without the field refuses it.
             native["trainer_choice_seats"] = [native_seat_of(self.native_seat, first)]
-        readers = graveyard_readers(decks, request["seats"]) if self.auto_graveyard_order else []
         if self.auto_graveyard_order and not readers:
             # Likewise only when asked for, and only where no card reads graveyard order.
             native["auto_graveyard_order"] = True
@@ -510,6 +560,8 @@ class KernelEngine:
                                                native_seat_of(self.native_seat, first))})
         if self.current.get("response_type") == "error":
             self.game = self.pending = None
+            if self.fast is not None:
+                return error(rid, "unsupported_rule", "the Fast bridge refused this game")
             print(f"kernel_engine_london_human_v1: the bridge refused the reset: {self.current.get('error')}",
                   file=sys.stderr, flush=True)
             if self.native_seat is not None:
@@ -555,6 +607,9 @@ class KernelEngine:
         if request["selection"]["semantic_echo"] != sd["candidates"][candidate]["semantic"]:
             return error(rid, "semantic_echo_mismatch", "candidate semantic differs")
         seat = sd["acting_seat"]
+        if self.fast is not None and seat == self.native_seat:
+            if candidate != sd["extensions"][FLAT][flat_bot.FAST_CHOICE]["candidate_id"]:
+                return error(rid, "malformed_request", "bot selection differs from the Fast choice")
         self.answered += 1
         self.seat_steps[seat] += 1
         if sd["group"]["substep_index"] + 1 == sd["group"]["substep_count"]:
@@ -639,8 +694,7 @@ class KernelEngine:
         raise ProjectionError("the bot's native group exceeded its bound")
 
     def native_pick(self, kind):
-        """The bot's answer to the engine's current question: the row its model samples from the engine's own model
-        input (the bot process's request, with a seed of the native-question stream), as a native candidate id."""
+        """The bot's answer as a native candidate id. Fast uses the same policy for every question."""
         view = self.current
         flat = view["extensions"].get(FLAT)
         if not isinstance(flat, dict) or flat.get("schema") != flat_bot.EXTENSION_SCHEMA:
@@ -654,8 +708,11 @@ class KernelEngine:
                                "rows": rows, "tensor": flat.get("tensor")})
         if (not rows or len(set(rows)) != len(rows) or sorted(rows) != list(range(candidates))
                 or (flat["feature_contract_digest"], flat["feature_encoding_digest"])
-                != (flat_bot.FEATURE_CONTRACT_DIGEST, flat_bot.FEATURE_ENCODING_DIGEST)
-                or flat.get("card_db_hash") != self.native_scorer.ready.get("card_db_hash")):
+                != (flat_bot.FEATURE_CONTRACT_DIGEST, flat_bot.FEATURE_ENCODING_DIGEST)):
+            raise ProjectionError("the bot's native model input does not match the question or the scorer's cards")
+        if self.fast is not None:
+            return self.fast_pick(kind, rows)
+        if flat.get("card_db_hash") != self.native_scorer.ready.get("card_db_hash"):
             raise ProjectionError("the bot's native model input does not match the question or the scorer's cards")
         ready = self.native_scorer.ready
         self.native_asked += 1
@@ -682,6 +739,32 @@ class KernelEngine:
                            "selected_row": row, "sample_seed": seed, "logits_bits": choice.get("logits_bits"),
                            "request_sha256": choice["request_sha256"]})
         return rows[row]
+
+    def fast_pick(self, kind, rows):
+        """Ask the live bridge once. Only the selected candidate may cross the bot wire."""
+        view = self.current
+        registry = view["extensions"][FLAT].get("card_db_hash")
+        if (acting_player(view) != self.fast_seat or not registry or any(type(row) is not int for row in rows)
+                or not self.provenance["card_pool_identity"].endswith(f"carddb-{registry}")):
+            raise ProjectionError("Fast question has the wrong seat, rows or card registry")
+        answer = self.peer.request({"request_type": "private_fast", "game_id": self.game,
+                                    "expected_step": view["step"]})
+        candidate = answer.get("candidate_id")
+        counters = answer.get("counters")
+        if (answer.get("response_type") != "private_fast" or answer.get("game_id") != self.game
+                or type(answer.get("step")) is not int or answer["step"] != view["step"]
+                or answer.get("seat") != self.fast_seat or answer.get("model_state_sha256") != self.fast.model_state
+                or type(candidate) is not int or candidate not in rows):
+            raise ProjectionError("missing or mismatched Fast choice from the bridge")
+        if (not isinstance(counters, dict) or counters.keys() != FAST_COUNTERS
+                or any(type(n) is not int or n < self.fast_counters[key] for key, n in counters.items())
+                or counters["questions"] != self.fast_counters["questions"] + 1):
+            raise ProjectionError("invalid Fast counters from the bridge")
+        self.fast_counters = counters
+        self.write_native({"kind": "question", "game": self.game, "group": kind, "native_step": view["step"],
+                           "asked": counters["questions"], "rows": len(rows), "candidate_id": candidate,
+                           "selected_row": rows.index(candidate), "counters": counters})
+        return candidate
 
     def trace_native(self, record):
         """One line of this game's replay trace (``--native-trace``): the bridge reset, then every native step the
@@ -955,7 +1038,8 @@ class KernelEngine:
                 self.root = deepcopy(self.current)
             if self.buffer is not None:
                 self.previews = PreviewCache()
-        if (self.graveyard_order or {}).get("how") == "settled" and settle_graveyard_order(self.buffer):
+        if ((self.fast is None or actor != self.native_seat)
+                and (self.graveyard_order or {}).get("how") == "settled" and settle_graveyard_order(self.buffer)):
             # Either seat: nothing is posed, and the bridge gets the native picks of a seat that took the first
             # candidate of every ordering substep.
             self.commit_buffer()
@@ -991,6 +1075,15 @@ class KernelEngine:
                 index, count = 0, 1
             elif all(semantic["kind"] in ("choose_target", "choose_cost_target", "select_object") for semantic in semantics):
                 shape = semantics[0]
+                # A trainer seat pays the last forced sacrifice automatically. With
+                # exactly enough permanents, keep the whole payment native, like a
+                # trigger order. Posing its first pick would promise a final substep
+                # that the kernel will never ask for (protocol v2 section 8).
+                if (actor == self.native_seat and shape["kind"] == "choose_cost_target"
+                        and shape["cost_kind"] == "sacrifice" and shape["minimum"] == shape["maximum"] > 1
+                        and len(semantics) == shape["maximum"] - shape["selected_count"]):
+                    self.native_step(self.native_pick("sacrifice"))
+                    return self.respond(rid)
                 if shape["minimum"] == shape["maximum"]:
                     index, count = shape["selected_count"], shape["maximum"]
                 else:
@@ -1000,6 +1093,12 @@ class KernelEngine:
                 extension = deepcopy(self.current["extensions"][FLAT])
                 extension["acting_seat"], extension["step"] = actor, self.seat_steps[actor]
                 extension["row_candidate_ids"] = [self.native_candidates.index(i) for i in ids]
+                if self.fast is not None and actor == self.native_seat:
+                    # Candidate order changes in the neutral projection. The bot returns exactly this mapped id.
+                    selected = self.native_pick("ordinary")
+                    extension[flat_bot.FAST_CHOICE] = {
+                        "game_id": self.game, "seat": actor, "seat_step": self.seat_steps[actor],
+                        "model_state_sha256": self.fast.model_state, "candidate_id": self.native_candidates.index(selected)}
                 extensions[FLAT] = extension
         if HISTORY in self.rules["extensions"]:
             extensions[HISTORY] = self.history.drain(("p0", "p1").index(raw["acting_player"]), self.projection)
@@ -1070,6 +1169,8 @@ def main():
     parser.add_argument("--line-scorer", default=None,
                         help="with --line-seat: the advisor's scorer command line, as a JSON list (the session's "
                              "advisor scorer: spellbench.human.advisor.scorer_argv)")
+    parser.add_argument("--basilisk-fast", action="store_true",
+                        help="use the London bridge's Fast policy for every native and ordinary bot question")
     parser.add_argument("--native-seat", choices=("p0", "p1"),
                         help="the seat of a bot whose block declarations, card arrangements, selection orders and "
                              "trigger orders are the engine's own questions, each sampled once by the bot's model "
@@ -1105,6 +1206,22 @@ def main():
         parser.error("--native-seat names the bot's seat, not the person's")
     if args.native_seed < 0:
         parser.error("--native-seed must be nonnegative")
+    fast = None
+    if args.basilisk_fast:
+        if (args.native_seat is None or args.action_windows_seat != args.native_seat
+                or args.action_windows_rule != ACTION_WINDOWS_RULE or not args.auto_graveyard_order
+                or args.engine_windows_seat is None):
+            parser.error("--basilisk-fast needs --native-seat, matching --action-windows-seat (action-windows-v1), "
+                         "--engine-windows-seat and --auto-graveyard-order")
+        try:
+            command = json.loads(args.native_scorer)
+            if (not isinstance(command, list) or len(command) != 3 or command[1] != "--config"
+                    or not all(isinstance(word, str) and word for word in command)):
+                parser.error("--basilisk-fast needs the bot's scorer with only --config and its path")
+            fast = FastPolicy(Path(command[2]).resolve(strict=True),
+                              flat_bot.fast_model_state(args.native_expect_model_state))
+        except (ValueError, OSError) as exc:
+            parser.error(f"--basilisk-fast: {exc}")
     if args.known_cards:
         # The Section 6.7 knowledge tracker has not been taught the pregame's draws and bottoms; the London human
         # board does not declare known_cards.
@@ -1119,7 +1236,7 @@ def main():
         except AdvisorError as exc:
             parser.error(f"--line-scorer: {exc}")
     native = None
-    if args.native_scorer is not None:
+    if args.native_scorer is not None and fast is None:
         argv = json.loads(args.native_scorer)
         if not isinstance(argv, list) or not argv or not all(isinstance(word, str) for word in argv):
             parser.error("--native-scorer must be a JSON list of strings")
@@ -1139,7 +1256,7 @@ def main():
                              action_windows_seat=args.action_windows_seat,
                              action_windows_rule=args.action_windows_rule, native_seat=args.native_seat,
                              native_scorer=native, native_seed=args.native_seed, native_log=args.native_log,
-                             native_trace=args.native_trace)
+                             native_trace=args.native_trace, fast=fast)
         while True:
             try:
                 payload = wire.read_line(sys.stdin.buffer)

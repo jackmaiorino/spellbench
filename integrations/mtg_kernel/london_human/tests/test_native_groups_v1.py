@@ -36,6 +36,7 @@ import kernel_flat_bot_london_human_v1 as flat_bot  # noqa: E402
 from kernel_engine_london_human_v1 import (FLAT, PROPOSALS, KernelEngine, NativePeer,  # noqa: E402
                                            check_native_scorer)
 from test_bot_windows_v1 import Recorder, pick, reset_value, send  # noqa: E402
+from spellbench.host.tracking import GroupTracker  # noqa: E402
 
 PERSON, BOT = "p0", "p1"
 # The card registry the pinned bridges encode (FlatV7 card_db_hash): the stand-in scorer reports it, as a real one does.
@@ -133,6 +134,51 @@ def play(seed: int, *, native: bool, first: str, person: str, bot: str, log: Pat
     finally:
         world.peer.close()
     return {"posed": posed, "proposals": proposals, "requests": world.scorer.requests if world.scorer else []}
+
+
+@needs_bridge
+@pytest.mark.parametrize("first,caster,lands,posed", [
+    (PERSON, BOT, 2, []), (BOT, BOT, 2, []), (PERSON, BOT, 3, [3, 2]), (PERSON, PERSON, 2, [2, 1]),
+])
+def test_fireblast_payment_finishes_before_the_opponent_can_respond(first, caster, lands, posed, tmp_path):
+    """The trainer silently pays a forced last Mountain. The human always chooses both."""
+    log = tmp_path / "native.jsonl"
+    world = World(1, native=True, first=first, person="Burn", bot="Burn", log=log)
+    tracker = GroupTracker()
+    played, cast, costs = 0, False, []
+    try:
+        for _ in range(100):
+            sd = world.current["seat_decision"]
+            tracker.check(sd)
+            choices = [c["semantic"] for c in sd["candidates"]]
+            kinds = [c["kind"] for c in choices]
+            action = 0
+            if "mulligan" in kinds:
+                action = next(i for i, c in enumerate(choices) if c["keep"])
+            elif "choose_cost_target" in kinds:
+                assert sd["acting_seat"] == caster
+                costs.append(len(choices))
+            elif "pass" in kinds:
+                if cast:
+                    assert tracker.partial_seat is None and costs == posed
+                    picks = [json.loads(line) for line in log.read_text().splitlines()]
+                    assert [r["rows"] for r in picks if r.get("group") == "sacrifice"] == ([] if posed else [2])
+                    return
+                action = kinds.index("pass")
+                if sd["acting_seat"] == caster:
+                    if played < lands and "play_land" in kinds:
+                        action = kinds.index("play_land")
+                        played += 1
+                    elif played == lands:
+                        for i, candidate in enumerate(choices):
+                            if candidate["kind"] == "cast_spell" and candidate["source"]["card_name"] == "Fireblast":
+                                cast, action = True, i
+                                break
+            tracker.answered(sd, chosen_kind=kinds[action])
+            world.answer(action)
+        pytest.fail("No priority after Fireblast")
+    finally:
+        world.peer.close()
 
 
 @needs_bridge

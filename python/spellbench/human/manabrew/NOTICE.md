@@ -12,9 +12,16 @@ by acting as a room host on a Manabrew relay. It contains no code from the Manab
   BroadcastState, StateUpdate) and the envelope that carries engine messages were read from the upstream
   repository https://github.com/witchesofthehill/manabrew at commit
   8c1d79da381e785faa8df063ce5e047f7ad6d4a2, for interoperability only.
+- The portable Basilisk player implements a single local table in `local_room.py`. It downloads the stock
+  web client from the Manabrew project's public image `ghcr.io/witchesofthehill/manabrew-web:3.80.0`
+  on the player's machine. See [Manabrew source](https://github.com/witchesofthehill/manabrew/tree/2c5829c8da3c857b083347584c14bc92d78241cf).
+  The ZIP includes neither the client nor the upstream relay. The web application files are unchanged.
+  The player supplies its own deployment configuration in `/config.js`. For the assets whose upstream mirror
+  disallows loopback origins, it directs the client's browser fetches to Scryfall for the card back and set icons
+  and to the local symbol cache for mana symbols.
 - The Manabrew relay (`manabrew-server`) and client are separate programs licensed AGPL-3.0-or-later. Spellbench
   runs them as separate processes on the player's own machine; it does not link, vendor or redistribute them.
-  The relay is unmodified. The launcher serves, by default, a client built on the player's machine from the pinned
+  The relay is unmodified. The separate developer launcher serves, by default, a client built locally from the pinned
   commit plus one local patch (a side panel that lists the engine's game-log messages, which the stock client
   receives but does not display); `-Stock` serves the unmodified build instead. The patch keeps their license
   headers, stays on that machine, and is not part of this repository or offered upstream.

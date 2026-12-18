@@ -1,0 +1,181 @@
+# Play against Basilisk
+
+**[Download the Windows player and start a game](https://jackmaiorino.github.io/spellbench/play/)**.
+
+Extract the ZIP and double-click `Play Basilisk.cmd`. Keep the console open. Pick
+a model, mode and opponent deck, then click **Open Manabrew**. The first use
+downloads the stock web client from GitHub (60 MiB). Click **Join table**,
+**Choose a deck**, **Starter Decks**, **Burn**, **Select Deck**, then **Start game**.
+Use a single browser tab. The browser and engines run on this computer.
+
+- **Eval** is the default. The session starts without a human advisor or planned line.
+  The launcher keeps the settings fixed for the table and never displays suggestions.
+  Normal rules assistance, such as paying mana and passing forced decisions, still runs.
+- **Practice** shows the model's suggestion when it can score the current human choice.
+  It uses the policy itself even when the opponent uses search. Practice results appear
+  in local history only.
+- **Basilisk 4** is the newest model included. **Fast search** tries a second move in
+  matching simulations of possible hidden cards and future plays. Some positions
+  use the model directly. Search was tested for playing strength with Basilisk 3.
+  Its combination with Basilisk 4 is experimental. Neither the launcher nor its
+  scripted release checks establish a ranking.
+- **Sample moves** samples from the model and **Top choice** plays its best-scored
+  move. Both run without search. The display speed setting changes pauses between
+  plays. It does not change search effort.
+- **Basilisk 3 and 4** use London mulligans and full human priority with Affinity,
+  Burn, CawGates, Faeries, Rally and Spy. They cannot represent the X cost of
+  Nyxborn Hydra in Elves and Wildfire. **Basilisk 1 and 2** use all eight lists
+  with seven-card starts, no mulligans and fewer priority stops.
+
+Games are unrated. Click **Back to lobby** and rejoin to alternate the starting seat. Each table
+allows up to 16 games. Choose **Change setup** between games to open another table.
+Press Ctrl+C in the launcher to quit. The same extracted folder keeps your local
+history. Use a new folder for a separate player.
+
+## Sharing Eval games
+
+Click **Export game history** after playing or find it in **Game history**. Send the downloaded
+`Basilisk-Eval.zip` to your reviewer. It includes all finished and conceded Eval
+games in this installation plus a list of interrupted or otherwise closed attempts.
+It skips active games and Practice. Sharing is manual.
+
+**Keep `Play data` private.** This folder holds the installation ID, caches, private
+session files, paths and engine logs that can include hidden cards. It also holds
+`History/games`, where summaries and human decisions are saved as you play.
+If you close the launcher during a game, reopening it marks that game interrupted.
+The arena stops each unrated run after one result, so a local run manifest can say
+`aborted` even after a completed game.
+
+## Reviewing submissions
+
+With Python 3.11 or later, run this from a Spellbench checkout.
+
+```console
+python tools/basilisk/summarize.py first.zip later.zip
+python tools/basilisk/summarize.py first.zip later.zip --by-deck --by-seat
+```
+
+The tool reads each ZIP in place, checks identities, result consistency and
+decision counts, and skips identical resubmissions. It rejects conflicting copies
+of a game. The report groups by model, policy, bundle and weights. Wins, losses
+and draws are from the human perspective and count natural endings only.
+**Conceded** and **Other closed** help you account for games that ended early.
+Submissions are self-reported. The files cannot prove who played or rule out
+outside assistance.
+
+For a known large history, add `--large-export` to read more than 512 MiB
+uncompressed or 10,000 ZIP entries. The tool still limits each game and
+reads one game at a time.
+
+The `spellbench-human-evaluation/v1` format uses UTF-8 JSON and JSON Lines.
+
+| File | Contents |
+| --- | --- |
+| `manifest.json` | Schema, a random installation ID, completed and conceded game IDs, and count of closed attempts |
+| `games/<id>.jsonl` | A game summary, then human-seat decisions in order |
+| `attempts.jsonl` | One summary per closed attempt, including concessions, disconnects, errors and interruptions |
+| `concessions/<id>.jsonl` | The conceded game's summary and decisions before the concession. The same ID appears in `attempts.jsonl` |
+
+Each summary includes deck names, seats, model and engine identities, settings,
+status, end reason, result and capture counts. Check `analysis.snapshot_status`
+before analyzing decisions. A trace can be partial or unavailable if capture
+fails or reaches the per-game size limit. The game result remains available.
+
+Each decision records the board visible to the player, their hand, public events,
+legal candidates, answer, elapsed milliseconds and whether it was presented.
+Use `how` to separate direct answers (`human`) from parts of a submitted choice
+(`plan`), forced choices (`single`), automatic passes (`auto_pass`) and graveyard
+ordering (`auto_order`). The stock client can send the same pass for a click
+and a countdown. Such frames can carry `client_autopass_possible`. Timing
+includes client and display delays. This is a player-perspective record with
+no wall-clock timestamps, secret seeds, raw engine states or hidden bot hand.
+
+## Components and pins
+
+- The packager checks the public [Basilisk 1](https://huggingface.co/mtg-kernel/basilisk-1-pauper)
+  and [Basilisk 2](https://huggingface.co/mtg-kernel/basilisk-2-pauper) downloads.
+  All four inference files preserve the model parameters. The legacy scorer
+  requires optimizer fields, so the player uses synthetic zero-filled slots,
+  step zero and empty trajectory lists. The play-only boards pin those new
+  state hashes. The rated boards and results in the repository stay unchanged.
+- The engine builds use the pinned public [mtg-kernel](https://github.com/mtg-kernel/mtg-kernel)
+  release histories. Both apply the public name-level hand knowledge rules
+  from [#548](https://github.com/mtg-kernel/mtg-kernel/pull/548) and
+  [#570](https://github.com/mtg-kernel/mtg-kernel/pull/570) as needed. If a
+  previously revealed Island might have been the one played, the opponent
+  cannot tell which copy left the hand. Both live and lockstep states opt in.
+- The [London overlay](fast/fast.rs) applies Fast only to the bot seat. The
+  bridge uses fresh randomness and a fixed nine-deck prior, then pairs each
+  comparison in the same sampled world. Response windows in a simulation
+  are independent of the human's live stops. If a hand ability such as
+  ninjutsu could distinguish interchangeable cards during sampling, the
+  bot uses its policy for either copy. The player build differs from a
+  benchmark or research run. `runtime/bundle.json` records the base commits,
+  hand rule, Spellbench revision, model identities and hashes of the shipped files.
+- [Manabrew 3.80.0](https://github.com/witchesofthehill/manabrew/tree/2c5829c8da3c857b083347584c14bc92d78241cf)
+  runs as a separate application. The launcher verifies the image layer and
+  web files on the player's machine, serves the client on loopback, and supplies
+  a local table and runtime configuration. See the [interoperability notice](../../python/spellbench/human/manabrew/NOTICE.md)
+  for licensing and asset requests.
+
+## Rebuilding the Windows ZIP
+
+Use a clean Spellbench checkout of the release tag, Windows x64, Git, Python
+3.11+, rustup, the toolchains pinned in mtg-kernel and the Visual Studio C++
+build tools. Start in the Spellbench root. Supply the extracted release's
+`runtime\weights` directory for Basilisk 3 and 4. Only the two exact, pinned
+inference files are read from that directory. No training checkpoint is needed.
+
+Use an empty directory with room for two release builds. On a shared machine
+use the host's normal build reservations. Run the following in PowerShell,
+stopping if a command fails.
+
+```powershell
+$repo = (Get-Location).Path
+$weights = (Resolve-Path 'Basilisk-Windows-x64\runtime\weights').Path
+$build = Join-Path $env:TEMP 'spellbench-player-build'
+$kernel = Join-Path $build 'classic'
+$london = Join-Path $build 'london'
+git clone --filter=blob:none --no-checkout https://github.com/mtg-kernel/mtg-kernel.git $kernel
+git -C $kernel checkout --detach d11d986d9db790425584512de1757d240a8553ff
+git -C $kernel worktree add --detach $london 279c17bd1f78f063e6a27f2c34fc31bbfb9f8fc9
+python tools/basilisk/fast/check_fast.py --source $london
+python tools/basilisk/fast/install.py $kernel
+python tools/basilisk/fast/install.py $london
+$env:CARGO_INCREMENTAL = '0'
+$env:CARGO_PROFILE_RELEASE_LTO = 'off'
+$env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '32'
+$cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
+$env:CARGO_TARGET_DIR = Join-Path $build 'classic-target'
+$env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$kernel=mtg-kernel", "--remap-path-prefix=$cargoHome=cargo", "--remap-path-prefix=$build=build" -join [char]31
+Set-Location -LiteralPath $kernel
+cargo build --release --locked -p mtg-kernel --bin agent_bridge_v1 --bin spellbench_scorer_v1 --bin spellbench_kernel_catalog
+$env:CARGO_TARGET_DIR = Join-Path $build 'london-target'
+$env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$london=mtg-kernel", "--remap-path-prefix=$cargoHome=cargo", "--remap-path-prefix=$build=build" -join [char]31
+Set-Location -LiteralPath $london
+cargo build --release --locked -p mtg-kernel --bin agent_bridge_v1
+Set-Location -LiteralPath $repo
+python tools/basilisk/package.py --kernel $kernel --binaries "$build\classic-target\release" --london $london --london-binaries "$build\london-target\release" --inference $weights --cache "$build\downloads" --out "$build\dist"
+```
+
+The packager verifies the installed source overlays and public downloads,
+including embedded Python and websockets. It copies dependency notices and
+generates the catalog. Use the binaries from the builds above. A source
+revision alone cannot establish which binaries were supplied.
+
+## Release checks
+
+1. Run the human-session, inference, London adapter and site tests. Build the
+   full site with `uv run spellbench site benchmarks site`.
+2. In each engine tree, with its own target directory, run
+   `cargo test --locked -p mtg-kernel --lib -- issue567 a_named_same_name_departure stage4a::fast::tests fast_skips_either_hidden_copy`.
+   The Fast-specific tests are London only.
+3. Verify `Basilisk-Windows-x64.zip.sha256`. Extract a fresh copy in a disposable
+   folder. Run `python tools/basilisk/smoke.py "path\to\Basilisk-Windows-x64"`
+   against that copy. It creates test records using a scripted human seat.
+4. Try the actual launcher with a desktop browser. Verify deck selection, a
+   legal play, hints in Practice, no suggestions in Eval, a rematch, history,
+   export and restart. Check the ZIP for machine paths, unrelated files and
+   session data. Ship only the untouched player ZIP and checksum.
+5. Use the tag and asset names from [the guide](../../python/spellbench/site/play.py).
+   Verify the deployed guide and release assets without signing in.

@@ -420,6 +420,10 @@ def test_a_concession_after_the_engine_ended_the_game_leaves_the_ledger_and_the_
     assert session.person_end(row, {"classification": "forfeit", "reason": "forfeit:agent_error", "winner": OPP}) == "conceded"
     assert row["reason"] == "conceded"
     assert session.person_end(dict(row), None) == "conceded"  # no ledger row to compare: the hub's word stands
+    # A concession during the bot's turn can race the bot's own forfeit.
+    bot_fault = {"classification": "forfeit", "reason": "forfeit:agent_error", "winner": ME}
+    assert session.person_end(row, bot_fault) is None
+    assert row["result"] == "win" and row["reason"] == "forfeit:agent_error"
     natural = {"game_id": "g-1", "result": "win", "reason": "natural", "seat": ME}
     assert session.person_end(natural, won_by_the_person) is None and natural["reason"] == "natural"
     assert session.person_end(None, None) is None

@@ -120,7 +120,8 @@ class SymbolCache:
             return body
 
 
-def make_handler(dist: Path, config_js: bytes, symbols: SymbolCache | None = None):
+def make_handler(dist: Path, config_js: bytes, symbols: SymbolCache | None = None, *, preset=decks.preset,
+                 framed: bool = False):
     root = dist.resolve()
     presets = decks.by_preset_id()
     symbols = symbols if symbols is not None else SymbolCache(root / "scryfall-symbols")
@@ -135,7 +136,10 @@ def make_handler(dist: Path, config_js: bytes, symbols: SymbolCache | None = Non
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cross-Origin-Opener-Policy", "same-origin")
             self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
-            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+            # The portable launcher frames only the HTML document, from another
+            # loopback port. Its frame-ancestors policy names that exact origin.
+            document = framed and content_type == "text/html"
+            self.send_header("Cross-Origin-Resource-Policy", "cross-origin" if document else "same-origin")
             self.send_header("Cache-Control", cache_control)
             self.end_headers()
             self.wfile.write(body)
@@ -160,7 +164,7 @@ def make_handler(dist: Path, config_js: bytes, symbols: SymbolCache | None = Non
                 if catalog is None:
                     self._send(404, b"", "text/plain")
                 else:
-                    self._send(200, json.dumps(decks.preset(catalog)).encode(), "application/json")
+                    self._send(200, json.dumps(preset(catalog)).encode(), "application/json")
                 return
             target = (root / path.lstrip("/")).resolve()
             if root not in target.parents and target != root or not target.is_file():
