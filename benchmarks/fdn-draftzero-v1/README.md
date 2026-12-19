@@ -8,6 +8,8 @@ The definition pins the model build (`--model-build-sha256`, every class and res
 
 Runtime placeholders are resolved from the environment or ignored `benchmarks/local.json`: `PYTHON`, `JAVA`, `XMAGE_VERIFIED_ENTRY`, `XMAGE_BUILD`, `XMAGE_BUILD_MANIFEST`, `XMAGE_MODEL_BUILD`, `XMAGE_SEARCH_MATH`, `XMAGE_DB`, `XMAGE_ENGINE_WORK`, `XMAGE_AGENT_WORK`, `XMAGE_GNN_RUNTIME` (`python/tools/xmage_gnn_runtime.py`), `XMAGE_GNN_SOURCE` (that tools directory), `XMAGE_GNN_MODEL_BUILD`, `XMAGE_GNN_MANIFEST` (the `engines/xmage/releases.json` it was built with) and `XMAGE_GNN_ROOT` (the release inputs). A relocated Commons Math jar must match the build manifest's declared SHA256. A different build identity needs a reviewed definition and a new public commitment before rating.
 
+For a local replay, follow [the setup and verification steps](LOCAL.md). The published run uses older Python sources. Pointing the placeholders at the current checkout changes the launch identity.
+
 Throughput qualification uses scheduled games 0 (uniform/heuristic), 128 (uniform/GNN), 257 and 258 (heuristic/GNN, the GNN in both seats on two decks). Serial and parallel trials use the same games and secret and select by completed wall time; this sample changes no rated game.
 
 Version history: the DraftZero Exp1 checkpoints (gen0, gen10, gen33) were removed from this version before any rated game (issue #36). On the pinned build, a 32-game coverage sweep of GNN games ended 31 naturally and 1 by forfeit (a numeric callback whose offered range the search's copied game did not reproduce). Forfeits are rated as losses for the forfeiting seat and their count is shown; the receipts are on issue #36.

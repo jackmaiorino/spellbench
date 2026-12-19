@@ -4,6 +4,26 @@ This backend prepares real neural inputs for the XMage game adapter. It does
 not speak Spellbench's agent protocol or claim full-game qualification.
 See [the coverage inventory](../../engines/xmage/BOTS.md) for unfinished work.
 
+## DraftZero FDN graph network
+
+For the historical board, start with the [October setup check](../../benchmarks/fdn-draftzero-v1/LOCAL.md).
+The default Docker target below serves Exp1. To test a new GNN image,
+build the `gnn` target explicitly. With the four serving assets and the
+environment from the setup guide, add the golden examples and run the
+confined inference check. Use a fresh report path.
+
+```powershell
+uv run --locked python python/tools/xmage_release_assets.py fetch --manifest $env:XMAGE_GNN_MANIFEST --root $env:XMAGE_GNN_ROOT --asset draftzero-gnn-goldens
+docker build --target gnn --tag spellbench-xmage-models:gnn integrations/xmage-models
+$image = docker image inspect --format '{{.Id}}' spellbench-xmage-models:gnn
+uv run --locked python python/tools/xmage_gnn_backend.py check --manifest $env:XMAGE_GNN_MANIFEST --root $env:XMAGE_GNN_ROOT --image $image --report "$job/gnn-check.json"
+```
+
+This tests the observed image. Replaying the published games requires their
+exact image ID even when another image passes the golden examples.
+
+## Exp1 checkpoints
+
 Fetch all public inputs as opaque, hash-verified files into an owned job root:
 
 ```powershell
