@@ -1200,15 +1200,16 @@ def test_swapped_replay_runs_fresh_processes_and_assigns_seat_seeds(tmp_path: Pa
     log_b = log_dir / "logger-b.jsonl"
     bot_script = tmp_path / "seed_logger_bot.py"
     bot_script.write_text(
-        "import json, os, sys\n"
+        "import json, sys, uuid\n"
         "from pathlib import Path\n"
         "from spellbench.bot import serve\n"
+        "process_id = uuid.uuid4().hex\n"
         "log_dir = Path(sys.argv[1])\n"
         "bot_name = sys.argv[2]\n"
         "log_file = log_dir / f'{bot_name}.jsonl'\n"
         "class LoggerBot:\n"
         "    def on_game_start(self, game):\n"
-        "        entry = {'pid': os.getpid(), 'bot': bot_name, 'game_id': game.game_id, "
+        "        entry = {'process': process_id, 'bot': bot_name, 'game_id': game.game_id, "
         "'seat': game.seat, 'agent_seed': game.agent_seed}\n"
         "        with open(log_file, 'a', encoding='utf-8') as handle:\n"
         "            handle.write(json.dumps(entry) + '\\n')\n"
@@ -1233,7 +1234,7 @@ def test_swapped_replay_runs_fresh_processes_and_assigns_seat_seeds(tmp_path: Pa
         for path in (log_a, log_b)
         for line in path.read_text(encoding="utf-8").splitlines()
     ]
-    orig_pids = {entry["pid"] for entry in orig_entries}
+    assert {entry["bot"] for entry in orig_entries} == {"logger-a", "logger-b"}
     log_a.write_text("", encoding="utf-8")
     log_b.write_text("", encoding="utf-8")
 
@@ -1253,8 +1254,10 @@ def test_swapped_replay_runs_fresh_processes_and_assigns_seat_seeds(tmp_path: Pa
     # Original game 0 had p0=logger-a, p1=logger-b; swapped replay has p0=logger-b, p1=logger-a.
     assert by_seat["p0"]["bot"] == "logger-b"
     assert by_seat["p1"]["bot"] == "logger-a"
-    # Fresh processes were spawned for the replay.
-    assert {entry["pid"] for entry in target_entries}.isdisjoint(orig_pids)
+    # Windows can recycle a PID as soon as a bot exits. The token is created
+    # once at process startup, so reusing a bot for any game still fails here.
+    processes = [entry["process"] for entry in orig_entries + replay_entries]
+    assert len(set(processes)) == len(processes)
     # Agent seeds follow the seat (seat_seed policy).
     assert by_seat["p0"]["agent_seed"] == TEST_RUN_SECRET.agent_seed(0, "p0")
     assert by_seat["p1"]["agent_seed"] == TEST_RUN_SECRET.agent_seed(0, "p1")
