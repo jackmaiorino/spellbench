@@ -31,6 +31,13 @@ engines/xmage/scripts/build.sh --out ENGINE --xmage-repo XMAGE    # the engine, 
 engines/xmage/kit/build.sh --engine-build ENGINE --out KIT        # KIT/lib/kit-core.jar, kit-xmage.jar, KIT-MANIFEST.json
 ```
 
+When using the historical FDN engine jars, add `--current-overlay` to the
+kit build. Those jars predate the priority-mana argument to `Seats.connect`
+and the stack text renderer. This option compiles the current overlay and
+includes its sources and resources in the kit digest. It leaves the engine
+directory alone. The pinned panel launcher below uses a separate combined
+model build with its own `--current-overlay` option.
+
 ## Run one agent
 
 ```bash

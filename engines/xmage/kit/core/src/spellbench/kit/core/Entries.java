@@ -209,7 +209,7 @@ public final class Entries {
                 Map<String, Object> row = Json.obj(r);
                 Object cardName = row.get("name");
                 Object count = row.get("count");
-                if (!validName(cardName) || !(count instanceof Long)
+                if (row.size() != 2 || !validName(cardName) || !(count instanceof Long)
                         || (long) count < 1 || (long) count > Integer.MAX_VALUE - size) {
                     throw new IllegalArgumentException("--deck-pool: deck " + name + " has a malformed row");
                 }
@@ -225,9 +225,21 @@ public final class Entries {
         return out;
     }
 
+    // Java's UTF-16 order differs from spec 4.3 for names outside the basic multilingual plane.
+    private static int compareNames(String left, String right) {
+        int i = 0, j = 0;
+        while (i < left.length() && j < right.length()) {
+            int a = left.codePointAt(i), b = right.codePointAt(j);
+            if (a != b) return Integer.compare(a, b);
+            i += Character.charCount(a);
+            j += Character.charCount(b);
+        }
+        return Integer.compare(left.length() - i, right.length() - j);
+    }
+
     // Spec 4.3 hashes the canonical rows. Never trust a supplied pool label or ID for membership.
     private static String deckId(List<Object> rows) {
-        rows.sort(java.util.Comparator.comparing(r -> Json.str(Json.obj(r), "name")));
+        rows.sort(java.util.Comparator.comparing(r -> Json.str(Json.obj(r), "name"), Entries::compareNames));
         String previous = null;
         for (Object row : rows) {
             String card = Json.str(Json.obj(row), "name");

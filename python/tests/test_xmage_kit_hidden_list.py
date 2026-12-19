@@ -87,3 +87,26 @@ def test_the_pool_tool_refuses_a_deck_outside_the_catalog_or_format() -> None:
         xmage_kit_deck_pool.deck_pool({"format": "fdn-limited-bo1", "deck_pool": ["B"]}, catalog)
     with pytest.raises(ValueError, match="not a pauper-bo1 deck"):
         xmage_kit_deck_pool.deck_pool({"format": "pauper-bo1", "deck_pool": ["A"]}, catalog)
+
+
+def test_pool_ids_use_spec_order_and_refuse_malformed_rows_in_both_runtimes(kit_core: Path, tmp_path: Path) -> None:
+    from spellbench import digests
+
+    rows = [{"name": "\U00010000", "count": 1}, {"name": "\ue000", "count": 39}]
+    deck = {"name": "ordering", "decklist": rows, "deck_id": digests.deck_id(rows)}
+    path = tmp_path / "order.json"
+
+    def write_pool():
+        path.write_text(json.dumps({"schema": xmage_kit_deck_pool.SCHEMA, "decks": [deck]}), encoding="utf-8")
+
+    write_pool()
+    args = ("spellbench.kit.core.Entries", "mad7-s5", "--deck-pool", str(path))
+    assert _java(kit_core, *args).startswith("xmage-mad7-fair-s5")
+    assert xmage_kit_deck_pool.load_pool(path)[0]["decklist"] == list(reversed(rows))
+    for bad in ({**rows[0], "extra": True}, {**rows[0], "count": 2}, rows[1]):
+        deck["decklist"] = [bad, rows[1]]
+        write_pool()
+        with pytest.raises((ValueError, digests.ValidationError)):
+            xmage_kit_deck_pool.load_pool(path)
+        with pytest.raises(subprocess.CalledProcessError):
+            _java(kit_core, *args)

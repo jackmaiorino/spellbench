@@ -78,7 +78,7 @@ def main(argv: list[str] | None = None) -> int:
     pool = deck_pool(json.loads(args.benchmark.read_text(encoding="utf-8")),
                      json.loads(args.catalog.read_text(encoding="utf-8")))
     args.out.write_text(json.dumps(pool, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n",
-                        encoding="utf-8")
+                        encoding="utf-8", newline="\n")
     return 0
 
 

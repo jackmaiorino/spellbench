@@ -62,6 +62,23 @@ def reviewed_model_register(raw: bytes) -> bytes:
     return (json.dumps(register, indent=1, sort_keys=True) + "\n").encode()
 
 
+def portable_manifest(result: dict, repo: Path, out: Path) -> dict:
+    """Bind the same source and dependency bytes independently of the operator's directories."""
+    def source_name(name):
+        path = Path(name).resolve()
+        if path.is_relative_to(out):
+            return "staged/" + path.relative_to(out).as_posix()
+        return "repo/" + path.relative_to(repo).as_posix()
+
+    portable = dict(result)
+    for field, key in (("source_sha256", source_name), ("dependency_sha256", lambda name: Path(name).name),
+                       ("class_files_sha256", lambda name: Path(name).as_posix())):
+        portable[field] = {key(name): digest for name, digest in result[field].items()}
+        if len(portable[field]) != len(result[field]):
+            raise ValueError(f"ambiguous {field} in a portable model build")
+    return portable
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--inputs", type=Path, required=True)
@@ -78,7 +95,13 @@ def main() -> int:
     parser.add_argument("--maintainer-manifest", type=Path, help="private pinned maintainer input manifest")
     parser.add_argument("--current-overlay", action="store_true",
                         help="compile the current public observation/decision overlay into the pinned kit classpath")
+    parser.add_argument("--portable-manifest", action="store_true",
+                        help="use logical source names for a new public build, supply --search-math at runtime")
     args = parser.parse_args()
+    if args.portable_manifest:
+        if args.maintainer_inputs:
+            raise ValueError("portable manifests are for public builds only")
+        args.out = args.out.resolve()
     if bool(args.maintainer_inputs) != bool(args.maintainer_manifest):
         raise ValueError("the maintainer's build needs both its private inputs and manifest")
     if args.magezero_search_inputs and not args.magezero_inputs:
@@ -208,8 +231,10 @@ def main() -> int:
     if args.compile_only:
         result.update(schema="spellbench-draftzero-model-compile/v1", reviewed_runtime=False,
                       scope="compilation only; no runtime, checkpoint, game or rating qualification")
-    with (args.out / "BUILD.json").open("x", encoding="utf-8") as output:
-        json.dump(result, output, indent=2)
+    if args.portable_manifest:
+        result = portable_manifest(result, repo, args.out)
+    with (args.out / "BUILD.json").open("x", encoding="utf-8", newline="\n" if args.portable_manifest else None) as output:
+        json.dump(result, output, indent=2, sort_keys=args.portable_manifest)
         output.write("\n")
     print(json.dumps({"out": str(args.out), "jdk": version, "compiled": list(source_sets)}))
     return 0

@@ -246,6 +246,12 @@ public final class Front {
         if (gameId != null) {
             return error(requestId, "game_already_active", "a game is active");
         }
+        Map<String, Object> start;
+        try {
+            start = runnerGameStart(req, deckPool);
+        } catch (IllegalArgumentException e) {
+            return error(requestId, "internal_error", e.getMessage());
+        }
         gameStart = req;
         gameId = Json.str(req, "game_id");
         cardOrigins.clear();
@@ -258,7 +264,7 @@ public final class Front {
         }
         long agentSeed = Json.num(req, "agent_seed", 0);
         gameKey = Seeds.gameKey(agentSeed);
-        Map<String, Object> game = Json.map("op", "game", "game_start", runnerGameStart(req, deckPool),
+        Map<String, Object> game = Json.map("op", "game", "game_start", start,
                 "id_seed", Seeds.hex(Seeds.hmac(gameKey, "ids")));
         deckEvidence = Sampler.Evidence.forGame(Json.obj(game, "game_start"));
         runner.setGame(game);
@@ -311,11 +317,14 @@ public final class Front {
     }
 
     static Map<String, Object> withoutExtensions(Map<String, Object> d) {
-        if (d == null || !d.containsKey("extensions")) {
+        if (d == null || (!d.containsKey("extensions") && !d.containsKey(Sampler.DECK_CANDIDATES_KEY)
+                && !d.containsKey(Sampler.DECK_POOL_KEY))) {
             return d;
         }
         Map<String, Object> m = new LinkedHashMap<>(d);
         m.remove("extensions");
+        m.remove(Sampler.DECK_CANDIDATES_KEY);
+        m.remove(Sampler.DECK_POOL_KEY);
         return m;
     }
 
@@ -325,6 +334,12 @@ public final class Front {
      */
     static Map<String, Object> runnerGameStart(Map<String, Object> req, List<Object> deckPool) {
         Map<String, Object> m = stripEnvelope(req);
+        m.remove(Sampler.DECK_POOL_KEY);
+        m.remove(Sampler.DECK_CANDIDATES_KEY);
+        Map<String, Object> rules = Json.obj(req, "rules");
+        if (rules != null && "hidden".equals(rules.get("opponent_decklist")) && req.get("opponent_deck") != null) {
+            throw new IllegalArgumentException("hidden opponent deck was supplied to the kit");
+        }
         if (deckPool != null && req.get("opponent_deck") == null) {
             Entries.requireOwnDeck(Json.obj(req, "own_deck"), deckPool);
             m.put(Sampler.DECK_POOL_KEY, Json.copy(deckPool));

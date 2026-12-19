@@ -376,6 +376,20 @@ public final class HiddenListCheck {
             rejected = e.getMessage().contains("own deck_id");
         }
         check("front.wrong_pool_is_refused", rejected, null);
+        Map<String, Object> injected = hiddenStart(pool());
+        injected.put(Sampler.DECK_CANDIDATES_KEY, Arrays.asList(0L));
+        Map<String, Object> cleaned = Front.runnerGameStart(injected, null);
+        check("front.ignores_injected_prior", !cleaned.containsKey(Sampler.DECK_POOL_KEY)
+                && !cleaned.containsKey(Sampler.DECK_CANDIDATES_KEY)
+                && !Front.withoutExtensions(injected).containsKey(Sampler.DECK_CANDIDATES_KEY), null);
+        injected.put("opponent_deck", C);
+        rejected = false;
+        try {
+            Front.runnerGameStart(injected, pool());
+        } catch (IllegalArgumentException e) {
+            rejected = e.getMessage().contains("hidden opponent deck");
+        }
+        check("front.rejects_true_hidden_list", rejected, null);
     }
 
     static void poolIsPartOfTheIdentity() throws Exception {
