@@ -150,11 +150,13 @@ def send(ws, kind, **fields):
     ws.send(json.dumps({"type": kind, **fields}))
 
 
-def receive(ws, kind):
+def receive(ws, kind, *, when=None):
     for _ in range(20):
         msg = json.loads(ws.recv(timeout=5))
-        if msg["type"] == kind:
+        if msg["type"] == kind and (when is None or when(msg)):
             return msg
+        if msg["type"] == "Error":
+            pytest.fail(f"unexpected {msg['code']} while waiting for {kind}")
     pytest.fail(f"no {kind} received")
 
 
@@ -213,6 +215,15 @@ def test_local_table_real_bridge_and_browser_contract(monkeypatch, tmp_path):
                 assert receive(browser, "Error")["code"] == "players_not_ready"
                 send(browser, "SetDeckSelection", deck_name="Burn")
                 send(browser, "SetReady", ready=True)
+                # The bot replaces its ready placeholder on a separate socket.
+                # Its real deck selection clears readiness until its next frame.
+                def both_ready(update):
+                    players = update["room"]["players"]
+                    return len(players) == 2 and all(
+                        p["ready"] and decks.catalog_id(p.get("selected_deck_name")) == "Burn" for p in players
+                    )
+
+                receive(browser, "RoomUpdate", when=both_ready)
                 send(browser, "StartGame", format=None)
                 game = receive(browser, "GameStarted")
                 assert game["player_order"] == ["Guest", room.bot]
