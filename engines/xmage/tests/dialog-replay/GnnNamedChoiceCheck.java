@@ -8,7 +8,7 @@ import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.Map;
 
-/** Only a different option count in the copied game is eligible for a graph replay refusal. */
+/** A copied choice needs at least two options and the same count as the offered candidates. */
 public final class GnnNamedChoiceCheck {
     static Map<String, Object> option(String label) {
         return Json.map("semantic", Json.map("kind", "choose_option", "option_label", label));
@@ -17,7 +17,8 @@ public final class GnnNamedChoiceCheck {
     static void check(boolean recoverable, String second, String... copied) {
         Choice choice = new ChoiceImpl(true);
         choice.setChoices(new LinkedHashSet<>(Arrays.asList(copied)));
-        Map<String, Object> decision = Json.map("candidates", Arrays.asList(option("A"), option(second)));
+        Map<String, Object> decision = Json.map("candidates", second == null
+                ? Arrays.asList(option("A")) : Arrays.asList(option("A"), option(second)));
         try {
             MageZeroSearchReplay.bindChoices(choice, decision);
             throw new AssertionError("a mismatched or ambiguous choice was rebound");
@@ -30,6 +31,8 @@ public final class GnnNamedChoiceCheck {
     }
 
     public static void main(String[] args) {
+        // A locally answered singleton can be in the replay prefix of a later callback.
+        check(true, null, "A");
         check(true, "B", "A");
         check(true, "B", "A", "B", "C");
         check(false, "B", "A", "C");

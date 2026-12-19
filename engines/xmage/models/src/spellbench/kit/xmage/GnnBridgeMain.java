@@ -33,7 +33,7 @@ public final class GnnBridgeMain {
 
     static String unsupported(RuntimeException e) {
         if (!(e instanceof IllegalArgumentException) || e.getMessage() == null) return null;
-        // A copied game can offer a different number of choices. Never relax label or alias checks.
+        // Replay needs at least two options and matching counts. Never relax label or alias checks.
         if (MageZeroSearchReplay.NAMED_COUNT_MISMATCH.equals(e.getMessage())) return e.getMessage();
         for (String prefix : UNSUPPORTED) if (e.getMessage().startsWith(prefix)) return e.getMessage();
         return null;
