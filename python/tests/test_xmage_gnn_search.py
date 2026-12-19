@@ -385,6 +385,42 @@ def test_numeric_offered_range_refusal_falls_back_to_declining_at_zero_calls():
     assert '"numeric offered range exceeds the actual callback", "callback replay diverges: "};' in (root / "GnnBridgeMain.java").read_text()
 
 
+def test_named_option_count_mismatch_uses_offered_answer_and_keeps_pipe_in_step():
+    record, _, settings = fixture()
+    refusal = {"unsupported": "named callback options differ from the offered root", "neural_calls": 0}
+    with pytest.raises(ValueError, match="priority root"):
+        search.unsupported_result(record, refusal, 0)
+    candidates = [{"candidate_id": cid, "semantic": {"kind": "choose_option", "option_label": name,
+                  "purpose": "effect_option", "option_count": 2, "option_index": i}}
+                  for i, (cid, name) in enumerate(((41, "Island"), (7, "Swamp")))]
+    record["decision"].update(context={"kind": "choice", "rewind": False}, candidates=candidates)
+    record.update(anchor={"decision": {}, "selection": {}}, replay={"priority_passes": [], "earlier": []})
+    priority, result, _ = fixture()
+    peer = Peer([{"id": "1", "operation": "search", "event": "result", "ok": True, "result": refusal},
+                 {"id": "2", "event": "infer", "call": 1, "graph": GRAPH},
+                 {"id": "2", "operation": "search", "event": "result", "ok": True, "result": result}])
+    model = Model()
+    session = search.BridgeSession(peer, model)
+    out = session.choose(record, settings=settings, timeout_s=30)
+    assert out["selection"] == {"candidate_id": 41, "semantic_echo": candidates[0]["semantic"]}
+    assert out["world_flags"] == ["unreproduced_callback"]
+    assert out["fallback"] == "kit_declining_unsearched_world" and out["neural_calls"] == 0
+    assert not model.calls
+    assert session.choose(priority, settings=settings, timeout_s=30)["selection"] == result["selection"]
+    assert model.calls == [GRAPH] and not peer.closed
+
+    # An earlier named choice can diverge while replaying a later binary callback.
+    record["decision"]["candidates"] = [
+        {"candidate_id": 5, "semantic": {"kind": "optional_cost", "pay": True}},
+        {"candidate_id": 6, "semantic": {"kind": "optional_cost", "pay": False}}]
+    assert search.unsupported_result(record, refusal, 0)["selection"]["candidate_id"] == 6
+    for wrong, calls in ((refusal, 1), ({**refusal, "neural_calls": 1}, 0), ({**refusal, "neural_calls": False}, 0),
+                         ({**refusal, "unsupported": refusal["unsupported"] + " (other error)"}, 0),
+                         ({**refusal, "unsupported": "named callback option is unbound or aliased"}, 0)):
+        with pytest.raises(ValueError, match="invalid unsupported"):
+            search.unsupported_result(record, wrong, calls)
+
+
 def test_unreproduced_root_options_refuse_before_any_graph_call():
     record, _, settings = fixture()
     refusal = {"unsupported": "search world is unsupported: unsupported:unreproduced_root_options", "neural_calls": 0}
