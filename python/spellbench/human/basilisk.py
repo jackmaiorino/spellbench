@@ -84,7 +84,10 @@ _AUTOPASS = """
     let enabled = false;
     try {
       const value = localStorage.getItem(key);
-      enabled = value === null || JSON.parse(value)?.state?.fullControl === false;
+      const prefs = value === null ? {} : JSON.parse(value)?.state;
+      // The stock client merges older settings over a default of fullControl: false.
+      enabled = prefs != null && typeof prefs === "object" && !Array.isArray(prefs)
+        && (prefs.fullControl === undefined || prefs.fullControl === false);
     } catch { /* Unavailable or malformed preferences keep the clock running. */ }
     if (enabled !== last) {
       table.send(JSON.stringify({type: "BasiliskAutopass", enabled}));

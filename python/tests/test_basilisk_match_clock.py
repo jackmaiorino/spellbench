@@ -67,6 +67,17 @@ class MatchTests(unittest.TestCase):
             self.assertEqual(clock.snapshot(self.path)["human_ms"], 100)
             self.assertFalse(clock.snapshot(self.path)["over"])
 
+    def test_long_full_control_does_not_spend_the_autopass_allowance(self):
+        hub = self.mana_prompt(91_100)
+        with patch.object(clock.time, "monotonic_ns", return_value=0) as now:
+            hub.presented(13, choose_action=True)
+            now.return_value = 91_000 * clock.MS
+            hub.set_autopass(True)
+            now.return_value += 1_500 * clock.MS
+            self.assertIsNone(clock.snapshot(self.path)["active"])
+            self.assertIsNone(hub.answer_with(13, 4))
+            self.assertEqual(clock.snapshot(self.path)["human_ms"], 100)
+
     def test_full_control_disconnect_and_replay_preserve_only_unspent_time(self):
         hub = self.mana_prompt()
         bridge = Mock(hub=hub, human="Player", last_human="Player", lock=threading.RLock())
@@ -89,7 +100,8 @@ class MatchTests(unittest.TestCase):
             self.assertEqual(clock.snapshot(self.path)["human_ms"], 400)
             host.Bridge._handle_host(bridge, None, mode)
             hub.presented(13, choose_action=True)
-            now.return_value = (clock.AUTOPASS_LIMIT_MS + 50) * clock.MS
+            # The earlier 600 ms of charged time didn't use any of the pause.
+            now.return_value = (clock.AUTOPASS_LIMIT_MS + 600 + 50) * clock.MS
             self.assertEqual(clock.snapshot(self.path)["active"], "human")
             self.assertEqual(clock.snapshot(self.path)["human_ms"], 350)
             self.assertIsNone(hub.answer_with(13, 3))  # Mana abilities remain available.

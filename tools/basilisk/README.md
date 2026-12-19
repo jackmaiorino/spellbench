@@ -57,7 +57,7 @@ Your clock runs from the displayed prompt until an accepted answer. When
 your only choices are mana abilities and passing, the Autopass countdown
 is free. You can still activate a mana ability during the countdown.
 Switching to Full control or disconnecting starts the clock again. A
-stalled countdown cannot pause the clock past 90 seconds from the first
+stalled countdown can pause the clock for up to 90 seconds total per
 prompt, even across reloads. Basilisk’s clock covers
 its native decisions, including choices within a larger action. Startup,
 display pauses and breaks between games are off the clock.

@@ -109,9 +109,11 @@ class MatchClock:
             if state["active"]:
                 raise ValueError("Another decision is on the clock")
             now = time.monotonic_ns()
-            state["autopass_until"] = now + AUTOPASS_LIMIT_MS * MS if mana_only else 0
-            start = state["autopass_until"] if mana_only and autopass else now
-            state.update(active=side, deadline=start + state[side])
+            # Time on this prompt is either charged or exempt. Its latest
+            # possible deadline stays fixed across toggles and reconnects.
+            deadline = now + state[side]
+            state["latest_deadline"] = deadline + (AUTOPASS_LIMIT_MS * MS if mana_only else 0)
+            state.update(active=side, deadline=state["latest_deadline"] if autopass else deadline)
             return state["deadline"], max(1, state[side] // MS // (40 * max(1, 4 - state["game"])))
 
     def present(self, game_id: str, *, mana_only: bool = False, autopass: bool = False) -> int:
@@ -123,10 +125,9 @@ class MatchClock:
             if state["active"] != "human":
                 raise ValueError("No human question is on the clock")
             now = time.monotonic_ns()
-            if now < state["autopass_until"] and now < state["deadline"]:
+            if now < state["deadline"]:
                 state["human"] = min(state["human"], state["deadline"] - now)
-                start = state["autopass_until"] if enabled else now
-                state["deadline"] = start + state["human"]
+                state["deadline"] = state["latest_deadline"] if enabled else now + state["human"]
             return state["deadline"]
 
     def answer(self, game_id: str) -> bool:
