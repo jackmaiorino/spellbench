@@ -512,9 +512,10 @@ class TournamentConfig:
     ladder: Ladder | None = None
     deck_pairing: str = "mirror"
     validity: ValidityUnit | None = None  # the board's validity unit; None for boards that name none
-    deck_slices: bool = True  # False: the leaderboard publishes no per-deck ratings (too few pairs per deck)
+    deck_slices: bool = True  # False: the leaderboard publishes no per-deck bot ratings (too few pairs per deck)
     bootstrap_unit: str = "pair"  # "deck": intervals resample pool decks (a deck_pool mirror board only)
     export_blocks: ExportBlocks | None = None  # a ladder's second set of conditions; only a whole-board config has it
+    scoped_deck_notes: bool = False  # opt in to revised text without rewriting published leaderboards
 
     def form_of(self, pair: Any) -> str:
         """The form the block of ``pair`` (two bot names) is played under: the export form when the board names
@@ -693,6 +694,8 @@ class TournamentConfig:
             doc["deck_slices"] = False
         if self.bootstrap_unit != "pair":  # likewise
             doc["bootstrap_unit"] = self.bootstrap_unit
+        if self.scoped_deck_notes:
+            doc["scoped_deck_notes"] = True
         if self.export_blocks is not None:  # likewise
             doc["export_blocks"] = self.export_blocks.to_json()
         return doc
@@ -739,6 +742,7 @@ class TournamentConfig:
             "deck_pairing",
             "validity",
             "deck_slices",
+            "scoped_deck_notes",
             "bootstrap_unit",
             "export_blocks",
         }
@@ -876,6 +880,9 @@ class TournamentConfig:
         deck_slices = value.get("deck_slices", True)
         if type(deck_slices) is not bool:
             raise TournamentError(f"{context}.deck_slices: must be true or false")
+        scoped_deck_notes = value.get("scoped_deck_notes", False)
+        if type(scoped_deck_notes) is not bool:
+            raise TournamentError(f"{context}.scoped_deck_notes: must be true or false")
         bootstrap_unit = value.get("bootstrap_unit", "pair")
         if bootstrap_unit not in BOOTSTRAP_UNITS:
             raise TournamentError(f"{context}.bootstrap_unit: must be one of {', '.join(BOOTSTRAP_UNITS)}")
@@ -993,6 +1000,7 @@ class TournamentConfig:
             deck_pairing=deck_pairing,
             validity=validity,
             deck_slices=deck_slices,
+            scoped_deck_notes=scoped_deck_notes,
             bootstrap_unit=bootstrap_unit,
             export_blocks=export_blocks,
         )
