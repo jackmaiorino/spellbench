@@ -551,6 +551,7 @@ def run_benchmark(
     # Absolute, so "." has a folder name and the parent holds local.json.
     benchmark_dir = Path(benchmark_dir).resolve()
     benchmark = definition.load_benchmark(benchmark_dir)
+    benchmark.check_qualification_sample()
     if benchmark.opponent_panel:
         from ..arena.snapshot import contract
         config = _config(benchmark, "check")
@@ -653,6 +654,7 @@ def _committed_run(
         # plays that one.
         commit.check_definition(benchmark_dir, pushed)
         checked = definition.load_benchmark(benchmark_dir)
+        checked.check_qualification_sample()
         local = definition.load_local_values(benchmark_dir.parent)
         values = definition.placeholder_values(definition.placeholder_names(checked), local, environ)
         config = _config(checked, name)

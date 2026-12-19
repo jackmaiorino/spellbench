@@ -247,6 +247,22 @@ class Benchmark:
     deferred_entrants: tuple[str, ...] = ()  # ladder entrants bench prepare does not schedule yet
     export_blocks: ExportBlocks | None = None  # the second set of conditions, for the blocks of the bots it lists
 
+    def check_qualification_sample(self) -> None:
+        """Validate only when preparing or launching a schedule. A stale definition
+        must still load for recovery, including the reveal of an old commitment.
+        """
+        if not self.qualification_sample:
+            return
+        config = TournamentConfig.from_json(self.tournament_config(_CHECK_DIR))
+        # The schedule numbers games from zero and plays both seats for every pair.
+        games = 2 * config.pairs_per_matchup * len(config.scheduled_pairs())
+        for index in self.qualification_sample:
+            if index >= games:
+                raise BenchmarkError(
+                    f"benchmark.qualification_sample: index {index} is outside the {games} scheduled games. "
+                    "Remove the sample or choose zero-based indices for this schedule."
+                )
+
     def qualification_rules(self):
         from ..arena.qualification import current_rules
         rules = current_rules()
@@ -636,20 +652,10 @@ def _check_arena_config(benchmark: Benchmark, context: str) -> None:
     bot and pool indices are the definition's.
     """
     try:
-        whole = replace(benchmark, evaluation_targets=None, evaluation_matchups=None)
-        config = TournamentConfig.from_json(whole.tournament_config(_CHECK_DIR))
-        if benchmark.evaluation_matchups is not None or benchmark.evaluation_targets is not None:
-            config = TournamentConfig.from_json(benchmark.tournament_config(_CHECK_DIR))
-        # Game indices are contiguous from zero, with both seats played for every pair.
-        # Check the actual targets or shard before prepare writes or commit publishes.
-        if benchmark.qualification_sample:
-            games = 2 * config.pairs_per_matchup * len(config.scheduled_pairs())
-            for index in benchmark.qualification_sample:
-                if index >= games:
-                    raise BenchmarkError(
-                        f"{context}.qualification_sample: index {index} is outside the {games} scheduled games. "
-                        "Remove the sample or choose zero-based indices for this schedule."
-                    )
+        TournamentConfig.from_json(replace(benchmark, evaluation_targets=None, evaluation_matchups=None)
+                                   .tournament_config(_CHECK_DIR))
+        if benchmark.evaluation_matchups is not None:
+            TournamentConfig.from_json(benchmark.tournament_config(_CHECK_DIR))  # the shard lies in the schedule
     except TournamentError as exc:
         raise BenchmarkError(f"{context}: the arena refuses its config: {exc}") from exc
 

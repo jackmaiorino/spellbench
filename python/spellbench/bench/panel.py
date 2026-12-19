@@ -231,7 +231,7 @@ def _prepared(directory: Path, *, unrated: bool, environ: Mapping[str, str]) -> 
     elif any(set(pair) <= panel for pair in missing):
         pending.update(panel)
     raw["evaluation_targets"] = sorted(pending)
-    definition.parse_benchmark(raw)
+    definition.parse_benchmark(raw).check_qualification_sample()
     return (json.dumps(raw, ensure_ascii=False, indent=2) + "\n").encode("utf-8"), tuple(raw["evaluation_targets"])
 
 
