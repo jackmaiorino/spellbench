@@ -67,6 +67,7 @@ def _receipts(result: dict, calls: int) -> None:
 UNSUPPORTED = ("search world is unsupported: ", "callback anchor is unsupported: ", "combat world is unsupported: ")
 UNREPRODUCED = ("callback replay observation differs: ", "callback replay diverges: ",
                 "numeric offered range exceeds the actual callback")
+NAMED_COUNT_MISMATCH = "named callback options differ from the offered root"
 
 
 def declining(decision: dict) -> dict:
@@ -88,16 +89,19 @@ def unsupported_result(record: dict, result: dict, calls: int) -> dict:
     """A world the kit does not search (horizon or unsupported flag), refused before any network call."""
     refusal = result.get("unsupported")
     if (set(result) != {"unsupported", "neural_calls"} or not isinstance(refusal, str)
-            or not refusal.startswith((*UNSUPPORTED, *UNREPRODUCED)) or result["neural_calls"] != 0 or calls != 0):
+            or type(result["neural_calls"]) is not int or result["neural_calls"] != 0
+            or type(calls) is not int or calls != 0):
         raise ValueError("graph search reported an invalid unsupported world")
-    if refusal.startswith(UNREPRODUCED):
+    if refusal == NAMED_COUNT_MISMATCH or refusal.startswith(UNREPRODUCED):
         if root_family(record["decision"]) == "priority":
             raise ValueError("a priority root has no callback replay to refuse")
         flag = "unreproduced_callback"
-    else:
+    elif refusal.startswith(UNSUPPORTED):
         flag = refusal.split(": ", 1)[1]
         if not flag.startswith(("horizon:", "unsupported:")):
             raise ValueError("graph search refused a world without a horizon or unsupported flag")
+    else:
+        raise ValueError("graph search reported an invalid unsupported world")
     return {"selection": declining(record["decision"]), "neural_calls": 0, "world_flags": [flag],
             "fallback": "kit_declining_unsearched_world", "unsupported": refusal}
 

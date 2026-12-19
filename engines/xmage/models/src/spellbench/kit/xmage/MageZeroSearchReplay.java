@@ -576,12 +576,14 @@ final class MageZeroSearchReplay {
             }
         }
     }
-    private static Map<String, Map<String, Object>> bindChoices(Choice choice, Map<String, Object> decision) {
+    static final String NAMED_COUNT_MISMATCH = "named callback options differ from the offered root";
+
+    static Map<String, Map<String, Object>> bindChoices(Choice choice, Map<String, Object> decision) {
         Map<String, String> options = new LinkedHashMap<>(choice.getKeyChoices());
         if (options.isEmpty()) for (String option : choice.getChoices()) options.put(option, option);
         List<Object> candidates = Json.arr(decision, "candidates");
         if (options.size() < 2 || options.size() != candidates.size()) {
-            throw new IllegalArgumentException("named callback options differ from the offered root");
+            throw new IllegalArgumentException(NAMED_COUNT_MISMATCH);
         }
         Map<String, Map<String, Object>> result = new LinkedHashMap<>();
         java.util.Set<String> used = new java.util.HashSet<>();
