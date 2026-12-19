@@ -299,6 +299,45 @@ def test_every_benchmark_bot_has_a_models_section_with_its_display_text(tree: Pa
             assert "builtin reference bot" in text and f"version {bot['version']}" in text, bot["name"]
 
 
+def test_an_unplayed_board_cannot_relabel_a_published_model_or_hero_row(copy_tree: Path, tmp_path: Path) -> None:
+    prepared = _definition("ahead", labels={"heuristic": "Experimental replacement"})
+    prepared["bots"][1].update(type="subprocess", version="future", command=cli_bot("heuristic"))
+    prepared["bots"][1]["display"]["description"] = "Uses an unpublished policy."
+    prepared["bots"].append(_bot("pending", "Next entrant", "baseline",
+                                 type="subprocess", command=cli_bot("first")))
+    _write_definition(copy_tree / "ahead", prepared)
+    out = tmp_path / "site"
+    build_site(copy_tree, out)
+    models = (out / "models.html").read_text(encoding="utf-8")
+    section = _element(models, "section", "id", "model-heuristic")
+    hero = _html((out / "index.html").read_text(encoding="utf-8"), "li", "data-bot", "heuristic")
+    assert "Experimental replacement" not in section + hero and "unpublished policy" not in section + hero
+    assert "version 2.0.0" in section and "heuristic bot" in section and "heuristic bot" in hero
+    pending = _element(models, "section", "id", "model-pending")
+    assert "Next entrant" in pending and "No rated benchmark yet" in pending
+
+
+def test_published_fdn_models_keep_the_versions_that_earned_their_ratings() -> None:
+    root = REPO / "benchmarks"
+    boards = [definition.load_benchmark(root / name) for name in
+              ("fdn-draftzero-v1", "fdn-hidden-v1", "fdn-native-v1", "fdn-panel-v1")]
+    runs = {"fdn-draftzero-v1": build._read_run(_FDN_RUN, ()),
+            "fdn-panel-v1": build._read_snapshot(root / "fdn-panel-v1/snapshots/2026-12-06", ())}
+    stale = {board.id: build._board_run_check(board, runs[board.id])[1] for board in boards if board.id in runs}
+    models = render.render_models(build._models_view(boards, runs, stale))
+    mad = _element(models, "section", "id", "model-xmage-mad7-fair-s5")
+    assert "version 0.3.0+bd1013c8bc4c" in mad and "fdn-panel-v1" in mad
+    assert "0.3.0+cff5b52f0dbd" not in mad and "0.3.0+e45b9fbc466f" not in mad
+    assert "hidden opponent deck" not in mad
+    name = "draftzero-fdn-gnn-100-fair"
+    section = _html(models, "section", "id", "model-" + name)
+    lines = re.findall(r"<li>(.*?)</li>", section)
+    assert len(lines) == 2
+    for board, run in runs.items():
+        line, = [item for item in lines if f"b/{board}/" in item]
+        assert run.entries[name].version in line
+
+
 def test_the_models_page_shows_each_bots_rating_on_each_benchmark(tree: Path, tmp_path: Path) -> None:
     out = tmp_path / "site"
     build_site(tree, out)
@@ -575,6 +614,14 @@ def test_the_hero_warns_when_one_name_covers_different_registry_bots(copy_tree: 
         in warnings
     )
     assert not [warning for warning in warnings if "'first'" in warning]  # the same builtin everywhere
+    # The same name and version describe two registry entries here.
+    models = (tmp_path / "site/models.html").read_text(encoding="utf-8")
+    section = _html(models, "section", "id", "model-heuristic")
+    for bench in ("alpha", "beta", "delta"):
+        board = json.loads((copy_tree / bench / "runs/2026-09-26/leaderboard.json").read_text(encoding="utf-8"))
+        row = next(row for row in board["rows"] if row["name"] == "heuristic")
+        line, = [line for line in section.splitlines() if f"b/{bench}/" in line]
+        assert f'version 2.0.0 ({row["bot_id"][:12]})' in line and row["bot_id"] in line
 
 
 def test_hostile_labels_are_escaped(tmp_path: Path) -> None:
@@ -1469,9 +1516,17 @@ def test_a_legacy_board_run_is_shown_with_its_label(tree: Path, tmp_path: Path, 
     assert "first 1.0.0" in re.sub(r"<[^>]+>", " ", first)                # the v1 bot that was rated
     models = (tmp_path / "site" / "models.html").read_text(encoding="utf-8")
     link = f'<a href="b/pauper-kernel/index.html">pauper-kernel</a> {V1}'
-    assert f"<li>{link}: reference</li>" in _html(models, "section", "id", "model-uniform")
+
+    def recorded(name: str) -> str:
+        row = next(row for row in board["rows"] if row["name"] == name)
+        return (f'<span class="ident" title="Bot ID {row["bot_id"]}">'
+                f'version 1.0.0 ({row["bot_id"][:12]})</span>')
+
+    assert f"<li>{link} {recorded('uniform')}: reference</li>" in _html(models, "section", "id", "model-uniform")
     heuristic = _html(models, "section", "id", "model-heuristic")
-    assert f"<li>{link}: " in heuristic and '<li><a href="b/alpha/index.html">alpha</a>: ' in heuristic
+    assert f"<li>{link} {recorded('heuristic')}: " in heuristic
+    alpha = next(line for line in heuristic.splitlines() if '<li><a href="b/alpha/index.html">alpha</a>' in line)
+    assert "version 2.0.0" in alpha and "</span>: " in alpha
 
     # each chip and rating row says whether its own benchmark's board run is protocol v1
     [home_view] = views["render_home"]

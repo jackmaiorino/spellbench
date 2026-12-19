@@ -650,27 +650,36 @@ def _deck_pairing(run: _Run) -> str | None:
     return None if config is None or config.deck_pool is None else config.deck_pairing
 
 
+def _published_bot(
+    benchmark: definition.Benchmark, run: _Run, name: str, stale: Mapping[str, frozenset[str]]
+) -> definition.BenchmarkBot | None:
+    """Display text for a recorded entrant, including the version check missing from name-only v1 matching."""
+    bot = benchmark.bot(name)
+    if bot is None or name in stale.get(benchmark.id, ()) or bot.entry["version"] != run.entries[name].version:
+        return None
+    return bot
+
+
 def _hero_row(
     row: hero.HeroRow,
     benchmarks: Sequence[definition.Benchmark],
     runs: Mapping[str, _Run],
     stale: Mapping[str, frozenset[str]],
 ) -> dict[str, Any]:
-    """A Hero row, labelled by the first benchmark (the caller's order) whose definition lists the bot.
+    """A Hero row, labelled by the first contributing benchmark in the caller's order.
 
     As on that benchmark's page, a bot whose arena entry changed since its run
     (in ``stale``) shows its registry name and owner instead. Each chip says
     whether its benchmark's board run is protocol v1 (Decision 1, R3-20).
     """
     label, author, description = row.name, "", ""
+    contributors = {chip.benchmark_id for chip in row.chips}
     for benchmark in benchmarks:
-        bot = benchmark.bot(row.name)
-        if bot is None:
+        if benchmark.id not in contributors:
             continue
-        if row.name in stale.get(benchmark.id, frozenset()):
-            label, author = row.name, runs[benchmark.id].owners[row.name]
-        else:
-            label, author, description = bot.display.label, bot.display.author, bot.display.description
+        run = runs[benchmark.id]
+        display = _display_of(_published_bot(benchmark, run, row.name, stale), row.name, run.owners[row.name])
+        label, author, description = display["label"], display["author"], display["description"]
         break
     return {
         "name": row.name,
@@ -703,39 +712,31 @@ def _models_view(
 ) -> dict[str, Any]:
     """The view of ``models.html``: one section per bot, linked from every bot name on the site.
 
-    A bot's text comes from the first benchmark (id order) whose definition
-    lists it. A bot whose arena entry changed since that benchmark's run (in
-    ``stale``), or that no definition lists, shows its registry name and owner
-    with the recorded entry's facts instead, as on the benchmark pages.
+    A bot's profile comes from the first published board listing it in
+    benchmark id order. A stale or removed entry uses its registry facts.
+    Definitions without a board row supply profiles only for new names.
     Ratings come from each benchmark's board run leaderboard, each saying
     whether that run is protocol v1. Sections order submitted models by best
     rating first, the anchor and builtins after them, ties by name.
     """
     sections: dict[str, dict[str, Any]] = {}
     for benchmark in benchmarks:
-        for bot in benchmark.bots:
-            if bot.name in sections:
-                continue
-            if bot.name in stale.get(benchmark.id, frozenset()):
-                sections[bot.name] = _recorded_section(bot.name, runs[benchmark.id])
-            else:
-                sections[bot.name] = _definition_section(bot)
-    for benchmark in benchmarks:
-        run = runs.get(benchmark.id)
-        if run is None:
-            continue
-        for row in run.board["rows"]:
-            if row["name"] not in sections:
-                sections[row["name"]] = _recorded_section(row["name"], run)
-    for benchmark in benchmarks:
         run = runs.get(benchmark.id)
         if run is None:
             continue
         anchor_id = run.board["anchor"]["bot_id"]
         for row in run.board["rows"]:
+            name = row["name"]
+            if name not in sections:
+                bot = _published_bot(benchmark, run, name, stale)
+                sections[name] = _recorded_section(name, run) if bot is None else _definition_section(bot)
             rating = _model_rating(benchmark.id, row, anchor_id, run.legacy)
             rating["reference_panel"] = bool(run.config and run.config.opponent_panel)
-            sections[row["name"]]["benchmarks"].append(rating)
+            sections[name]["benchmarks"].append(rating)
+    for benchmark in benchmarks:
+        for bot in benchmark.bots:
+            if bot.name not in sections:
+                sections[bot.name] = _definition_section(bot)
     return {"site": _SITE, "models": sorted(sections.values(), key=_model_order)}
 
 
@@ -788,6 +789,8 @@ def _model_rating(bench_id: str, row: Mapping[str, Any], anchor_id: str, legacy:
     return {
         "id": bench_id,
         "href": f"b/{bench_id}/index.html",
+        "version": row["version"],
+        "bot_id": row["bot_id"],
         "reference": anchor,
         "margin": None if elo is None else (elo - _ANCHOR_ELO_MILLI) / 1000,
         "lower": None if interval is None else (interval[0] - _ANCHOR_ELO_MILLI) / 1000,
