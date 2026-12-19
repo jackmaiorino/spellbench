@@ -527,8 +527,13 @@ def test_the_session_end_closes_a_scorer_that_stopped_reading_in_bounded_time(tm
 class GatedAdvisor(StalledAdvisor):
     """Every read waits until ``release`` is set."""
 
+    def __init__(self) -> None:
+        super().__init__()
+        self.entered = threading.Event()
+
     def read(self, game_id, decision, extension) -> dict:
         self.reads += 1
+        self.entered.set()
         self.release.wait(20)
         rows = [{"id": c["candidate_id"], "p": 1 / len(decision["candidates"])} for c in decision["candidates"]]
         return {"rows": rows, "value": 0.0, "win": 0.5}
@@ -546,11 +551,19 @@ def open_and_answer(hub: Hub, request: dict, candidate_id: int) -> None:
     thread.join(5)
 
 
-def test_a_combat_read_queued_behind_others_is_made_while_its_list_is_shown() -> None:
+def hub_with_reader_held() -> tuple[Hub, GatedAdvisor]:
     gated = GatedAdvisor()
     hub = Hub(advisor=gated, real_action_stops=True)  # type: ignore[arg-type]
     hub.game_start({"game_id": "g-1", "seat": ME, "own_deck": {"name": "Faeries"}, "opponent_deck": {"name": "Burn"}})
-    open_and_answer(hub, advised(priority(phase="precombat_main"), model_input([0, 1])), 0)  # the reader is held here
+    open_and_answer(hub, advised(priority(phase="precombat_main"), model_input([0, 1])), 0)
+    # An answered question can still be waiting in the queue. Do not replace
+    # its advice until the scorer owns this read and cannot skip it as stale.
+    assert gated.entered.wait(5)
+    return hub, gated
+
+
+def test_a_combat_read_queued_behind_others_is_made_while_its_list_is_shown() -> None:
+    hub, gated = hub_with_reader_held()
     result: list = []
     first = threading.Thread(target=lambda: result.append(hub.choose(advised(
         combat_substep("declare_attack", 0, 2, MULLDRIFTER, [None, FOE]), model_input([0, 1])))), daemon=True)
@@ -572,10 +585,7 @@ def test_a_combat_read_queued_behind_others_is_made_while_its_list_is_shown() ->
 def test_the_read_queue_stays_short_and_drops_what_is_no_longer_wanted() -> None:
     from spellbench.human.server import DROPPED_READ, READ_BACKLOG
     from test_human_stops import MANA
-    gated = GatedAdvisor()
-    hub = Hub(advisor=gated, real_action_stops=True)  # type: ignore[arg-type]
-    hub.game_start({"game_id": "g-1", "seat": ME, "own_deck": {"name": "Faeries"}, "opponent_deck": {"name": "Burn"}})
-    open_and_answer(hub, advised(priority(phase="precombat_main"), model_input([0, 1])), 0)  # the reader is held here
+    hub, gated = hub_with_reader_held()
     count = READ_BACKLOG + 10
     first = threading.Thread(target=lambda: hub.choose(advised(
         combat_substep("declare_attack", 0, count, MULLDRIFTER, [None, FOE]), model_input([0, 1]))), daemon=True)
@@ -602,10 +612,7 @@ def test_the_read_queue_stays_short_and_drops_what_is_no_longer_wanted() -> None
 
 def test_a_read_dropped_by_the_cap_shows_as_dropped_in_the_new_read_too() -> None:
     from spellbench.human.server import DROPPED_READ, READ_BACKLOG
-    gated = GatedAdvisor()
-    hub = Hub(advisor=gated, real_action_stops=True)  # type: ignore[arg-type]
-    hub.game_start({"game_id": "g-1", "seat": ME, "own_deck": {"name": "Faeries"}, "opponent_deck": {"name": "Burn"}})
-    open_and_answer(hub, advised(priority(phase="precombat_main"), model_input([0, 1])), 0)  # the reader is held here
+    hub, gated = hub_with_reader_held()
     count = READ_BACKLOG  # the first question's read and the later ones fill the queue exactly
     first = threading.Thread(target=lambda: hub.choose(advised(
         combat_substep("declare_attack", 0, count, MULLDRIFTER, [None, FOE]), model_input([0, 1]))), daemon=True)
@@ -618,6 +625,7 @@ def test_a_read_dropped_by_the_cap_shows_as_dropped_in_the_new_read_too() -> Non
     for index in range(1, count):
         hub.choose(advised(combat_substep("declare_attack", index, count, creature(f"o-{index}", f"Bear {index}"),
                                           [None, FOE]), model_input([0, 1])))
+    assert hub._jobs.qsize() == READ_BACKLOG
     assert not any(i.get("unavailable") for i in hub.advice["declaration"]["items"])
     # a new read of the same combat drops the oldest queued read: its row says so in the read now shown
     open_and_answer(hub, advised(priority(phase="declare_attackers"), model_input([0, 1])), 0)
