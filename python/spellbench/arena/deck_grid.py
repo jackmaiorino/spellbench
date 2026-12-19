@@ -57,6 +57,10 @@ NOTES = [
     "predicted scores come from the deck ratings; residual_rms_e6 measures how far the matrix is from transitive",
     "robustness: rated games by own deck and by opponent deck, self-play excluded, mirrors included",
 ]
+SCOPED_GRID_NOTE = (
+    "The deck against deck tables use off-mirror games only. The unit is a seat-swapped pair, "
+    "which gives each bot both decks."
+)
 
 
 def deck_label(deck: dict[str, Any]) -> str:
@@ -116,6 +120,7 @@ def build_deck_grid(
     *,
     base_seed: int,
     bootstrap_replicates: int,
+    scoped_deck_notes: bool = False,
 ) -> dict[str, Any] | None:
     """The ``deck_grid`` section for ``rows``, or None for a mirror-only ledger.
 
@@ -151,7 +156,7 @@ def build_deck_grid(
                                ordinal * _REPORT_STRIDE, sorted(members) if members is not None else []))
     document["reports"] = reports
     document["robustness"] = _robustness(rated, index, labels, table_rows)
-    document["notes"] = NOTES
+    document["notes"] = [SCOPED_GRID_NOTE, *NOTES[1:]] if scoped_deck_notes else NOTES.copy()
     return document
 
 

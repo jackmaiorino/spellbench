@@ -123,6 +123,9 @@ NO_DECK_SLICES_NOTE = (
     "no per-deck ratings are published on this board: each matchup plays too few pairs of one deck pairing to "
     "rate a deck's games on their own; scores by deck are in the deck grid"
 )
+SCOPED_NO_DECK_SLICES_NOTE = (
+    "This board publishes no per-deck bot ratings. Each matchup has too few pairs to rate bots separately by deck."
+)
 
 BOOTSTRAP_UNITS = ("pair", "deck")  # the unit the rating and score intervals resample; "pair" is the default
 
@@ -392,6 +395,7 @@ def build_leaderboard(
     withheld: str | None = None,
     deck_slices: bool = True,
     bootstrap_unit: str = "pair",
+    scoped_deck_notes: bool = False,
 ) -> tuple[dict[str, Any], str]:
     """Build the leaderboard JSON document and the markdown rendering.
 
@@ -406,10 +410,12 @@ def build_leaderboard(
     which are not ratings), with no rating, rating interval, rank,
     subrating, deck slice or deck grid.
 
-    ``deck_slices`` false publishes no per-deck ratings (``slices.deck`` is
+    ``deck_slices`` false publishes no per-deck bot ratings (``slices.deck`` is
     empty, and the notes say so): a board that plays one pair per deck
     pairing and matchup has too few games per deck to rate them alone. The
-    deck grid, which reports scores by deck, is unchanged.
+    deck grid, which reports scores by deck, is unchanged. ``scoped_deck_notes``
+    selects the revised wording for both sections. Older configs reproduce
+    the original JSON and Markdown.
 
     ``bootstrap_unit`` "deck" (a rotating-pool mirror ledger only) makes the
     overall rating and matchup score intervals resample whole decks
@@ -437,12 +443,14 @@ def build_leaderboard(
         bootstrap_unit=bootstrap_unit,
     )
     grid = deck_grid.build_deck_grid(
-        rows, document["rows"], base_seed=base_seed, bootstrap_replicates=bootstrap_replicates)
+        rows, document["rows"], base_seed=base_seed, bootstrap_replicates=bootstrap_replicates,
+        scoped_deck_notes=scoped_deck_notes)
     if grid is not None:  # absent for mirror-only ledgers, so their artifacts keep their bytes
         document["deck_grid"] = grid
     if not deck_slices:
         document["slices"] = {"deck": []}
-        document["notes"] = [NO_DECK_SLICES_NOTE if note.startswith("deck slices ") else note
+        no_slices = SCOPED_NO_DECK_SLICES_NOTE if scoped_deck_notes else NO_DECK_SLICES_NOTE
+        document["notes"] = [no_slices if note.startswith("deck slices ") else note
                              for note in document["notes"]]
         return document, render_markdown(document)
     document["slices"] = {
