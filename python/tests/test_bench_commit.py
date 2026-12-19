@@ -36,6 +36,7 @@ from spellbench.bench.commit import (
     secrets_dir,
     withhold_run,
 )
+from spellbench.bench.definition import Benchmark, BenchmarkError
 from spellbench.bench.run import rerun_games, run_benchmark
 from spellbench.run_secret import RunSecret
 
@@ -127,6 +128,75 @@ def env(tmp_path: Path) -> dict[str, str]:
     register.write_text("import sys\n", encoding="utf-8")
     return {**ENVIRON, "SPELLBENCH_SECRETS_DIR": str(tmp_path / "secrets"), "SPELLBENCH_PIN_ROOT": str(tmp_path / "pins"),
             "SPELLBENCH_ARTIFACT_REGISTER": str(register)}
+
+
+@pytest.mark.parametrize("scheduled", [18, 6])
+def test_stale_sample_is_refused_before_publication_or_start(repo, tmp_path, git_guard, scheduled):
+    directory = repo / "benchmarks" / "fake-pool"
+    path = directory / "benchmark.json"
+    raw = json.loads(path.read_bytes())
+    if scheduled == 6:
+        raw.update(opponent_panel=["uniform", "heuristic"], evaluation_version="v1",
+                   evaluation_targets=["first"], evaluation_matchups=[["heuristic", "first"]],
+                   evaluation_engine_identity="a" * 64)
+        for index, bot in enumerate(raw["bots"]):
+            bot["evaluation_identity"] = str(index) * 64
+    raw["qualification_sample"] = [0, scheduled]
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    git(repo, "commit", "-qam", "schedule with stale sample")
+    git(repo, "push", "-q", "origin", "HEAD:main")
+    git_guard.pushes.clear()
+    environment = env(tmp_path)
+    message = rf"qualification_sample.*{scheduled} scheduled games"
+    with pytest.raises(CommitError, match=message):
+        commit_run(directory, date=RUN, placement=PLACEMENT, environ=environment)
+    assert not git_guard.pushes
+    assert not (directory / "runs").exists()
+    assert not (tmp_path / "secrets").exists()
+    with pytest.raises(BenchmarkError, match=message):
+        run_benchmark(directory, run=RUN, proof=PROOF, environ=environment)
+    assert not (tmp_path / "secrets").exists()
+
+
+def test_commit_cannot_validate_one_schedule_and_publish_another(repo, tmp_path, monkeypatch):
+    directory = repo / "benchmarks" / "fake-pool"
+    ready = bench_commit._ready_to_publish
+
+    def advance_checkout(*args, **kwargs):
+        path = directory / "benchmark.json"
+        raw = json.loads(path.read_bytes())
+        path.write_text(json.dumps({**raw, "qualification_sample": [18]}), encoding="utf-8")
+        git(repo, "commit", "-qam", "advance to another schedule")
+        git(repo, "push", "-q", "origin", "HEAD:main")
+        return ready(*args, **kwargs)
+
+    monkeypatch.setattr(bench_commit, "_ready_to_publish", advance_checkout)
+    with pytest.raises(CommitError, match="benchmark changed"):
+        commit_run(directory, date=RUN, placement=PLACEMENT, environ=env(tmp_path))
+    assert not (directory / "runs").exists() and not (tmp_path / "secrets").exists()
+
+
+@pytest.mark.parametrize("withheld", [False, True])
+def test_old_stale_commitment_can_still_be_revealed(repo, tmp_path, monkeypatch, withheld):
+    directory = repo / "benchmarks" / "fake-pool"
+    path = directory / "benchmark.json"
+    raw = json.loads(path.read_bytes())
+    path.write_text(json.dumps({**raw, "qualification_sample": [18]}), encoding="utf-8")
+    git(repo, "commit", "-qam", "historical out-of-range sample")
+    git(repo, "push", "-q", "origin", "HEAD:main")
+    for key, value in env(tmp_path).items():
+        monkeypatch.setenv(key, value)
+    with monkeypatch.context() as legacy:
+        legacy.setattr(Benchmark, "check_qualification_sample", lambda self: None)
+        committed = commit_run(directory, date=RUN, placement=PLACEMENT)
+    with pytest.raises(BenchmarkError, match="qualification_sample"):
+        run_benchmark(directory, run=RUN, proof=PROOF)
+    assert not committed.secret_path.with_name(f"{RUN}.started").exists()
+    if withheld:
+        committed.secret_path.unlink()
+    flags = ["--withheld"] if withheld else ["--reason", "preflight"]
+    assert cli.main(["bench", "reveal", str(directory), "--run", RUN, *flags]) == 0
+    assert validate_tournament_dir(committed.run_dir) == []
 
 
 def test_author_commitment_stays_on_its_review_branch_until_merged(repo: Path, tmp_path: Path):
@@ -439,14 +509,14 @@ def test_bench_commit_checks_the_local_values_before_publishing(repo: Path, tmp_
     assert not (tmp_path / "secrets").exists()
 
 
-def test_bench_commit_checks_the_job_root_before_publishing(repo: Path, tmp_path: Path, monkeypatch) -> None:
+def test_bench_commit_checks_the_job_root_before_publishing(repo: Path, tmp_path: Path) -> None:
     # bench run builds its whole-job storage guard after marking the run started, so commit checks the job root first
-    from dataclasses import replace
-    load = bench_commit.definition.load_benchmark
     budget = {"projected_bytes": 1 << 20, "cap_bytes": 1 << 21}
-    monkeypatch.setattr(bench_commit.definition, "load_benchmark",
-                        lambda directory: replace(load(directory), job_storage_budget=budget))
     bench = repo / "benchmarks" / "fake-pool"
+    path = bench / "benchmark.json"
+    path.write_text(json.dumps({**json.loads(path.read_bytes()), "job_storage_budget": budget}), encoding="utf-8")
+    git(repo, "commit", "-qam", "declare the storage budget")
+    git(repo, "push", "-q", "origin", "HEAD:main")
     head = git(repo, "rev-parse", "HEAD")
     root = tmp_path / "job"
     for job_root, expected in ((None, "not an absolute path"), ("job", "not an absolute path"),

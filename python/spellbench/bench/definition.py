@@ -251,6 +251,22 @@ class Benchmark:
     export_blocks: ExportBlocks | None = None  # the second set of conditions, for the blocks of the bots it lists
     scoped_deck_notes: bool = False
 
+    def check_qualification_sample(self) -> None:
+        """Validate only when preparing or launching a schedule. A stale definition
+        must still load for recovery, including the reveal of an old commitment.
+        """
+        if not self.qualification_sample:
+            return
+        config = TournamentConfig.from_json(self.tournament_config(_CHECK_DIR))
+        # The schedule numbers games from zero and plays both seats for every pair.
+        games = 2 * config.pairs_per_matchup * len(config.scheduled_pairs())
+        for index in self.qualification_sample:
+            if index >= games:
+                raise BenchmarkError(
+                    f"benchmark.qualification_sample: index {index} is outside the {games} scheduled games. "
+                    "Remove the sample or choose zero-based indices for this schedule."
+                )
+
     def qualification_rules(self):
         from ..arena.qualification import current_rules
         rules = current_rules()

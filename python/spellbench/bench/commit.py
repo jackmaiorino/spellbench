@@ -55,7 +55,9 @@ from ..arena import job_storage, runner, store
 from ..arena.manifest import commitment_record
 from ..arena.throughput import Placement, ThroughputError
 from ..arena.validate import REVEAL_NAME, REVEAL_REASONS, REVEAL_SCHEMA, WITHHELD_REASON
+from ..errors import MalformedJsonError
 from ..run_secret import RunSecret
+from ..wire import strict_json_loads
 from . import definition
 
 SECRETS_DIR_NAME = "SPELLBENCH_SECRETS_DIR"
@@ -420,6 +422,10 @@ def commit_run(
     environ = os.environ if environ is None else environ
     benchmark_dir = Path(benchmark_dir).resolve()
     benchmark = definition.load_benchmark(benchmark_dir)
+    try:
+        benchmark.check_qualification_sample()
+    except definition.BenchmarkError as exc:
+        raise CommitError(str(exc)) from None
     if benchmark.opponent_panel:
         from ..arena.config import TournamentConfig
         from ..arena.snapshot import contract
@@ -449,6 +455,17 @@ def commit_run(
                               "directory must stay published (spec 11.6)")
     # 3. A clean repository at origin's default tip: the commitment publishes nothing else, directly or by PR.
     branch, base = _ready_to_publish(benchmark_dir, review_branch=review_branch)
+    # A concurrent fast-forward during the fetch can otherwise substitute a different
+    # schedule after validation. The commitment's parent must fix the one we checked.
+    saved = _git(benchmark_dir, "show", f"{base}:./{definition.BENCHMARK_FILE}")
+    if saved.returncode:
+        raise CommitError(f"cannot read the benchmark at {base}: {_git_error(saved)}")
+    try:
+        fixed = definition.parse_benchmark(strict_json_loads(saved.stdout))
+    except (MalformedJsonError, definition.BenchmarkError) as exc:
+        raise CommitError(f"invalid benchmark at {base}: {exc}") from None
+    if fixed != benchmark:
+        raise CommitError("the benchmark changed during preparation. Review the new definition and commit again")
     try:
         files.secret.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     except OSError as exc:

@@ -109,6 +109,33 @@ def test_no_change_needs_no_games_and_recomposition_is_deterministic(completed, 
         run_benchmark(directory, unrated=True, date="2026-10-03")
 
 
+def test_prepare_checks_sample_against_the_new_targets_before_writing(completed, tmp_path):
+    directory = copied(completed, tmp_path)
+    path = directory / "benchmark.json"
+    raw = json.loads(path.read_bytes())
+    raw["bots"][2]["seed"] = 101  # only cached-llm needs games, two four-game blocks
+    raw.pop("evaluation_targets")
+    raw["qualification_sample"] = [0, 8]  # valid for the full board only
+    write_definition(directory, raw)
+    before = path.read_bytes()
+    with pytest.raises(definition.BenchmarkError, match=r"qualification_sample.*8 scheduled games"):
+        panel.prepare_benchmark(directory)
+    assert path.read_bytes() == before
+    raw["qualification_sample"] = [7, 0]
+    write_definition(directory, raw)
+    assert panel.prepare_benchmark(directory) == ("cached-llm",)
+    assert definition.load_benchmark(directory).qualification_sample == (7, 0)
+
+
+def test_prepare_refuses_a_fixed_sample_when_nothing_remains(completed, tmp_path):
+    directory = copied(completed, tmp_path)
+    raw = json.loads((directory / "benchmark.json").read_bytes())
+    raw["qualification_sample"] = [0]
+    write_definition(directory, raw)
+    with pytest.raises(definition.BenchmarkError, match=r"qualification_sample.*0 scheduled games"):
+        panel.prepare_benchmark(directory)
+
+
 @pytest.mark.parametrize("change", ["version", "seed", "clock", "epoch", "references", "engine"])
 def test_changed_conditions_invalidate_the_affected_measurements(completed, tmp_path, change):
     directory = copied(completed, tmp_path)

@@ -110,6 +110,15 @@ def test_a_board_config_resolves_to_one_form_at_a_time(completed, tmp_path: Path
     assert snapshot.without_entrants(two, (ENTRANT,)).export_blocks.bots == ("first",)
 
 
+def test_export_only_targets_without_a_shard_remain_readable(completed, tmp_path: Path) -> None:  # noqa: F811
+    directory = copied(completed, tmp_path)
+    raw = _with_export_blocks(directory, tmp_path)
+    raw["evaluation_targets"] = [ENTRANT]
+    raw["qualification_sample"] = [999]
+    board = panel.full_config(definition.parse_benchmark(raw))
+    assert board.forms() == (BASE_FORM, EXPORT_FORM)
+
+
 def test_a_bot_of_the_other_form_is_not_started(completed, tmp_path: Path) -> None:  # noqa: F811
     """Preflight starts every subprocess bot of a config. The entrant plays only export blocks and may need what
     the base form does not enable, so the base form must not hold it: here its command cannot start at all."""
