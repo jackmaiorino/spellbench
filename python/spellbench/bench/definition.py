@@ -48,8 +48,10 @@ evaluation. A run of such a board publishes the verdict and its tables in
 its manifest; a failing run stays published, is not rated, and is excluded
 by its own record (:func:`excluded_runs`), with no hand-typed entry.
 
-``deck_slices: false`` publishes no per-deck ratings (the leaderboard's
-``slices.deck``); the default publishes them.
+``deck_slices: false`` publishes no per-deck bot ratings (the leaderboard's
+``slices.deck``). The default publishes them. ``scoped_deck_notes: true``
+distinguishes the deck grid from bot ratings in leaderboard notes. Omission
+keeps published runs and snapshots byte-for-byte reproducible.
 
 ``bootstrap_unit: "deck"`` (a rotating_pool board only) makes the
 leaderboard's rating and matchup score intervals resample pool decks, each
@@ -149,6 +151,7 @@ _OPTIONAL_FIELDS = (
     "opponent_decklist",
     "validity",
     "deck_slices",
+    "scoped_deck_notes",
     "bootstrap_unit",
     "deferred_entrants",
     "export_blocks",
@@ -242,10 +245,11 @@ class Benchmark:
     pairing: str = _ROTATING_POOL  # rotating_pool plays pool mirrors; all_pairs plays every pool deck pairing
     opponent_decklist: str = "visible"  # "hidden" only with all_pairs (spec 12.2): game_start.opponent_deck is null
     validity: ValidityUnit | None = None  # the board's validity unit (arena/validity.py); None names none
-    deck_slices: bool = True  # False publishes no per-deck ratings
+    deck_slices: bool = True  # False publishes no per-deck bot ratings
     bootstrap_unit: str = "pair"  # "deck": the leaderboard intervals resample pool decks (rotating_pool only)
     deferred_entrants: tuple[str, ...] = ()  # ladder entrants bench prepare does not schedule yet
     export_blocks: ExportBlocks | None = None  # the second set of conditions, for the blocks of the bots it lists
+    scoped_deck_notes: bool = False
 
     def check_qualification_sample(self) -> None:
         """Validate only when preparing or launching a schedule. A stale definition
@@ -311,6 +315,8 @@ class Benchmark:
             document["validity"] = self.validity.to_json()
         if not self.deck_slices:
             document["deck_slices"] = False
+        if self.scoped_deck_notes:
+            document["scoped_deck_notes"] = True
         if self.bootstrap_unit != "pair":
             document["bootstrap_unit"] = self.bootstrap_unit
         if self.opponent_panel:
@@ -761,6 +767,8 @@ def parse_benchmark(value: Any) -> Benchmark:
             raise BenchmarkError(str(exc)) from exc
     if type(document.get("deck_slices", True)) is not bool:
         raise BenchmarkError("benchmark.deck_slices: must be true or false")
+    if type(document.get("scoped_deck_notes", False)) is not bool:
+        raise BenchmarkError("benchmark.scoped_deck_notes: must be true or false")
     bootstrap_unit = document.get("bootstrap_unit", "pair")
     if bootstrap_unit not in ("pair", "deck"):
         raise BenchmarkError('benchmark.bootstrap_unit: must be "pair" or "deck"')
@@ -824,6 +832,7 @@ def parse_benchmark(value: Any) -> Benchmark:
         opponent_decklist=_opponent_decklist(document, context),
         validity=unit,
         deck_slices=document.get("deck_slices", True),
+        scoped_deck_notes=document.get("scoped_deck_notes", False),
         bootstrap_unit=bootstrap_unit,
         deferred_entrants=tuple(deferred),
         export_blocks=export,
