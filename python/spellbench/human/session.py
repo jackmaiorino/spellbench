@@ -38,7 +38,7 @@ from ..bench import definition
 from ..run_secret import RunSecret
 from . import graveyard_order, relay
 from .advisor import Advisor, AdvisorError, scorer_argv
-from .match_clock import MatchClock
+from .match_clock import AUTOPASS_LIMIT_MS, BANK_MINUTES, MatchClock
 from .server import Hub, make_server
 
 REPO = Path(__file__).resolve().parents[3]
@@ -432,7 +432,7 @@ def play_picked_games(args: Any, base: dict[str, Any], hub: Hub, server: Any, st
         if (profile["mode"] != mode or profile["model"] != shown
                 or profile["search_mode"] != ("deep" if deep else "fast" if args.basilisk_fast else "none")
                 or profile["settings"].get("best_of_three", False) != timed
-                or timed and profile["settings"].get("bank_minutes") != 25
+                or timed and profile["settings"].get("bank_minutes") != BANK_MINUTES
                 or profile["settings"]["advisor"] != bool(args.advisor)):
             raise SystemExit("The player history settings disagree with this session")
     if timed:
@@ -661,7 +661,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--basilisk-fast", action="store_true", help="use Fast search for the London bot seat")
     parser.add_argument("--basilisk-deep", action="store_true", help="use deeper Basilisk 4 search")
     parser.add_argument("--best-of-three", action="store_true",
-                        help="portable Basilisk 4 match, 25 minutes per player shared across up to three games")
+                        help=f"portable Basilisk 4 match, {BANK_MINUTES} minutes per player across up to three games")
     args = parser.parse_args(argv)
     if (args.basilisk_deep or args.best_of_three) and not (args.basilisk_fast and args.opponent == "basilisk-4"):
         parser.error("--basilisk-deep and --best-of-three require --opponent basilisk-4 and --basilisk-fast")
@@ -717,10 +717,11 @@ def main(argv: list[str] | None = None) -> int:
                               bank_minutes=args.bank_minutes,
                               decks=[d.strip() for d in args.decks.split(",")] if args.decks else None)
     if args.best_of_three:
-        # Only safety limits. A host step can include many native questions, and a
-        # human relay call can include display pacing before a prompt is delivered.
+        # The arena measures entire relay calls, including pacing and Autopass.
+        # Replenish its safety budget so repeated countdowns can't outrun the
+        # real match clock. Neither player's actual bank gets an increment.
         config_doc["time_control"].update(bank_ms=3_600_000, max_decision_ms=3_600_000,
-                                          engine_step_ms=3_600_000, increment_ms=0)
+                                          engine_step_ms=3_600_000, increment_ms=AUTOPASS_LIMIT_MS)
     config_path = out / "runs" / f"{name}.config.json"
     config_path.parent.mkdir(parents=True, exist_ok=True)
     config_path.write_text(json.dumps(config_doc, indent=1) + "\n", encoding="utf-8")
@@ -751,7 +752,7 @@ def main(argv: list[str] | None = None) -> int:
     shown = board.bot(args.opponent).display.label
     hub = Hub(log_dir=out / "decision-logs", games_total=games_total, opponent=shown, banner=args.game_banner or None,
               evaluation_history=bool(args.player_history and not args.advisor),
-              label=("Best of three, 25 minutes each" if args.best_of_three else
+              label=(f"Best of three, {BANK_MINUTES} minutes each" if args.best_of_three else
                      f"{games_total} games vs {args.opponent}, {args.bank_minutes}-minute bank"),
               record_root=None if args.no_record else out / "engine-records" / "hot",
               real_action_stops=args.client == "manabrew", advisor=advisor, full_priority=args.full_priority,

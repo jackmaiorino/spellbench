@@ -58,7 +58,7 @@ class PlayerSeries(unittest.TestCase):
                 profile = json.loads((self.data / "player.json").read_bytes())
                 self.assertEqual(profile["search_mode"], policy)
                 self.assertIs(profile["settings"]["best_of_three"], timed)
-                self.assertEqual(profile["settings"]["bank_minutes"], 25 if timed else 30)
+                self.assertEqual(profile["settings"]["bank_minutes"], 45 if timed else 30)
 
     def deal(self, bot="Spy"):
         self.room.room = {"room_id": "room"}
@@ -106,6 +106,21 @@ class PlayerSeries(unittest.TestCase):
         self.assertEqual(overview["eval_concessions"], 2)
         self.assertEqual(overview["summary"]["evaluation"]["completed"], 0)
         self.assertEqual(overview["receipt"]["match"], receipt)
+
+    def test_only_seated_player_can_report_autopass_on_the_timed_table(self):
+        self.deal()
+        msg = {"type": "BasiliskAutopass", "enabled": True, "username": "Other", "extra": "ignored"}
+        with patch.object(self.room, "_send") as sent:
+            self.room._message(HOST_NAME, msg)
+            self.room._message(self.room.bot, msg)
+            self.room._message("Other", msg)
+            with patch.object(self.room, "match_snapshot", None):
+                self.room._message("Guest", msg)
+            sent.assert_not_called()
+            self.room._message("Guest", msg)
+            sent.assert_called_once_with(HOST_NAME, "BasiliskAutopass", username="Guest", enabled=True)
+            self.room._message("Guest", msg | {"enabled": "true"})
+            sent.assert_called_with(HOST_NAME, "BasiliskAutopass", username="Guest", enabled=False)
 
     def test_flag_keeps_score_and_private_receipt_after_exit(self):
         game, attempt = self.begin()
@@ -171,7 +186,7 @@ class PlayerSeries(unittest.TestCase):
         game, attempt = self.begin()
         self.clock.end_game(game)
         receipt = self.clock.finish(game, None)
-        for change in ({"match_id": "private"}, {"game": False}, {"human_ms": 1_500_001}, {"active": "human"},
+        for change in ({"match_id": "private"}, {"game": False}, {"human_ms": 2_700_001}, {"active": "human"},
                        {"reason": "secret"}, {"bot_wins": 2}, {"local_game_id": "private"}):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 self.writer.finish(attempt, classification="natural", reason="mandatory_loop", winner=None,
@@ -218,14 +233,45 @@ class PlayerSeries(unittest.TestCase):
         totals, duplicates = reader["summarize"]([path, path])
         self.assertEqual(duplicates, 7)
         self.assertEqual({(key[1], *key[4:]): dict(values) for key, values in totals.items()}, {
-            ("fast",): {"other_closed": 1}, ("fast", "Bo3 25m"): {"loss": 1}, ("deep",): {"win": 1},
-            ("deep", "Bo3 25m"): {"other_closed": 1, "conceded": 1, "human_timeout": 1, "bot_timeout": 1}})
+            ("fast",): {"other_closed": 1}, ("fast", "Bo3 45m"): {"loss": 1}, ("deep",): {"win": 1},
+            ("deep", "Bo3 45m"): {"other_closed": 1, "conceded": 1, "human_timeout": 1, "bot_timeout": 1}})
         out = io.StringIO()
         with patch("sys.argv", ["summarize.py", str(path), "--by-seat"]), contextlib.redirect_stdout(out):
             reader["main"]()
         self.assertIn("Human timeout\tBot timeout", out.getvalue())
-        self.assertIn("Bo3 25m, play\t0\t0\t0\t1\t1\t1\t1", out.getvalue())
+        self.assertIn("Bo3 45m, play\t0\t0\t0\t1\t1\t1\t1", out.getvalue())
         self.assertNotIn(flag["match_id"], out.getvalue())
+
+    def test_upgrade_keeps_25_minute_receipts_separate_and_enforces_each_limit(self):
+        game, old_id = self.begin()
+        self.clock.end_game(game)
+        receipt = self.clock.finish(game, "human")
+        self.writer.finish(old_id, classification="natural", reason="game_over", winner="p0", match=receipt)
+        # A prior installation wrote the same schema with a different bank.
+        old_path = self.writer.games / f"{old_id}.json"
+        old = json.loads(old_path.read_bytes())
+        old["settings"].update(bundle_version="play-v1.2.0", bank_minutes=25)
+        old["match"].update(human_ms=1_495_000, bot_ms=1_500_000)
+        old_path.write_text(json.dumps(old), encoding="utf-8")
+        current = self.writer.start(**self.options.profile(self.data), human_deck="Burn", opponent_deck="Spy",
+                                    human_seat="p0")
+        self.writer.finish(current, classification="natural", reason="game_over", winner="p0",
+                           match=receipt | {"match_id": "c" * 32})
+        reopened = history.History(self.data)
+        rows = {row["id"]: row for row in reopened.recent()}
+        self.assertEqual(rows[old_id]["match"], old["match"])
+        self.assertEqual(rows[current]["match"]["human_ms"], 2_700_000)
+        archive = reopened.export(self.data / "mixed.zip")
+        summary = runpy.run_path(str(SUMMARY))
+        totals, _ = summary["summarize"]([archive])
+        self.assertEqual({key[-1] for key in totals}, {"Bo3 25m", "Bo3 45m"})
+        with ZipFile(archive) as z:
+            saved = json.loads(z.read(f"games/{old_id}.jsonl"))
+        for side in ("human_ms", "bot_ms"):
+            saved["match"] = old["match"] | {side: 1_500_001}
+            with self.assertRaisesRegex(ValueError, "Invalid match receipt"):
+                summary["read_game"](saved, closed=False)
+        self.assertEqual(json.loads(old_path.read_bytes()), old)
 
     def test_summary_rejects_inconsistent_flags(self):
         game, attempt = self.begin()

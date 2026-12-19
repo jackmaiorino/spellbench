@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from html import escape
 
-RELEASE = "play-v1.2.0"
+RELEASE = "play-v1.2.1"
 ARCHIVE = "Basilisk-Windows-x64.zip"
 
 STYLE = """
@@ -151,12 +151,14 @@ def body(repo: str) -> str:
   <details><summary>How do I play a timed match?</summary>
     <p>Choose <strong>Basilisk 4</strong> with <strong>Fast search</strong> or <strong>Deep search</strong>.
     Check <strong>Best of three</strong> and click <strong>Start match</strong>. You each get
-    <strong>25 minutes</strong> for the entire match. The arrow marks the running clock.
+    <strong>45 minutes</strong> for the entire match. The arrow marks the running clock.
     Running out of time loses the match, even if you’re ahead.</p>
     <p>Click <strong>Play next game</strong> between games. You alternate who plays first and keep the same
     decks without sideboarding. The first player to two wins takes the match. After three games, the higher
-    score wins and a tie is a draw. Setup, display pauses and breaks between games use no time.
-    If you close the tab during your decision, your clock keeps running.</p></details>
+    score wins and a tie is a draw. Setup, display pauses and breaks between games use no time.</p>
+    <p>Your clock pauses during <strong>Autopass</strong> countdowns when you can only activate mana abilities
+    or pass. <strong>Full control</strong> puts you back on the clock. If you close the tab during a decision,
+    your clock runs while you’re away.</p></details>
   <details><summary>How do I attack, block or pass?</summary>
     <p>Click an attacker and its target, then confirm with the single sword button. To block, pick your blocker
     and the attacker it will block, then confirm. Hover over an icon for its label.</p>

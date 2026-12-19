@@ -30,10 +30,11 @@ switch modes or bots and play first again.
 TIMED MATCH
 
 Choose Basilisk 4 with Fast or Deep search, check Best of three and
-click Start match. You each get 25 minutes across all games. The arrow
+click Start match. You each get 45 minutes across all games. The arrow
 marks whose clock is running. If your clock hits zero you lose the
 match, even if you are ahead. Your clock keeps running if you leave
-during your decision. Display pauses and breaks between games are free.
+during your decision. Display pauses, Autopass countdowns and breaks
+between games are free. Full control puts you back on the clock.
 
 Click Play next game to continue. You keep the same decks without
 sideboarding and alternate who starts. The first player to two wins

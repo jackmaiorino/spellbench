@@ -16,13 +16,20 @@ from pathlib import Path
 from uuid import uuid4
 
 MS = 1_000_000
-BANK_MS = 25 * 60_000
+BANK_MINUTES = 45
+BANK_MS = BANK_MINUTES * 60_000
+# Countdowns normally last about one second, but browser frames can stall.
+# Limit the exemption once per prompt, even across mode changes and reconnects.
+AUTOPASS_LIMIT_MS = 90_000
 
 
 def _public(state: dict) -> dict:
     result = {key: state[key] for key in ("active", "human_wins", "bot_wins", "game", "over", "winner", "reason")}
     for side in ("human", "bot"):
         left = state[side] if state["active"] != side else max(0, state["deadline"] - time.monotonic_ns())
+        if left > state[side]:  # The decision is open, but charging hasn't started.
+            left = state[side]
+            result["active"] = None
         result[side + "_ms"] = (left + MS - 1) // MS
     return result
 
@@ -95,17 +102,33 @@ class MatchClock:
                 state["game"] += 1
             state.update(game_id=game_id, ended=False, finished=False)
 
-    def _start(self, game_id: str, side: str) -> tuple[int, int]:
+    def _start(self, game_id: str, side: str, *, mana_only: bool = False, autopass: bool = False) -> tuple[int, int]:
         with self._edit(game_id) as state:
             if state["ended"] or state["over"]:
                 raise GameStopped()
             if state["active"]:
                 raise ValueError("Another decision is on the clock")
-            state.update(active=side, deadline=time.monotonic_ns() + state[side])
+            now = time.monotonic_ns()
+            # Time on this prompt is either charged or exempt. Its latest
+            # possible deadline stays fixed across toggles and reconnects.
+            deadline = now + state[side]
+            state["latest_deadline"] = deadline + (AUTOPASS_LIMIT_MS * MS if mana_only else 0)
+            state.update(active=side, deadline=state["latest_deadline"] if autopass else deadline)
             return state["deadline"], max(1, state[side] // MS // (40 * max(1, 4 - state["game"])))
 
-    def present(self, game_id: str) -> int:
-        return self._start(game_id, "human")[0]
+    def present(self, game_id: str, *, mana_only: bool = False, autopass: bool = False) -> int:
+        return self._start(game_id, "human", mana_only=mana_only, autopass=autopass)[0]
+
+    def set_autopass(self, game_id: str, enabled: bool) -> int:
+        """Settle any time already spent in Full control before changing the open prompt's deadline."""
+        with self._edit(game_id) as state:
+            if state["active"] != "human":
+                raise ValueError("No human question is on the clock")
+            now = time.monotonic_ns()
+            if now < state["deadline"]:
+                state["human"] = min(state["human"], state["deadline"] - now)
+                state["deadline"] = state["latest_deadline"] if enabled else now + state["human"]
+            return state["deadline"]
 
     def answer(self, game_id: str) -> bool:
         now = time.monotonic_ns()

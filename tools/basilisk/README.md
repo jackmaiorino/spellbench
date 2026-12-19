@@ -44,7 +44,7 @@ games to open another table and play first. Press Ctrl+C in the launcher to quit
 ## Timed matches
 
 With Basilisk 4 and either search option, check **Best of three** and click
-**Start match**. Each player has 25 minutes across the whole match. There is
+**Start match**. Each player has 45 minutes across the whole match. There is
 no increment. The arrow marks the active clock. At zero you lose the match
 regardless of score. You can concede just the current game.
 
@@ -53,8 +53,12 @@ decks and play without sideboarding. A random opponent deck is drawn once.
 Two wins end the match. After three games the higher score wins, with equal
 scores a draw. Closing the launcher ends the session.
 
-Your clock runs from the displayed prompt until an accepted answer. It
-keeps running if you disconnect during that choice. Basilisk’s clock covers
+Your clock runs from the displayed prompt until an accepted answer. When
+your only choices are mana abilities and passing, the Autopass countdown
+is free. You can still activate a mana ability during the countdown.
+Switching to Full control or disconnecting starts the clock again. A
+stalled countdown can pause the clock for up to 90 seconds total per
+prompt, even across reloads. Basilisk’s clock covers
 its native decisions, including choices within a larger action. Startup,
 display pauses and breaks between games are off the clock.
 
@@ -100,7 +104,8 @@ The tool reads each ZIP in place, checks identities, result consistency and
 decision counts, and skips identical resubmissions. It rejects conflicting copies
 of a game. The report groups by model, policy, bundle and weights. Wins, losses
 and draws are from the human perspective and count natural endings only.
-Timed games appear in a separate **Bo3 25m** group. The report counts games.
+Timed games appear in **Bo3 45m** or the older **Bo3 25m** group according
+to the original clock. The report counts games.
 **Human timeout** and **Bot timeout** identify whose match clock expired.
 **Conceded** and **Other closed** help you account for games that ended early.
 Submissions are self-reported. The files cannot prove who played or rule out

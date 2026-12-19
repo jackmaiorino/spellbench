@@ -93,13 +93,15 @@ def test_fixed_table_settings_flow_into_the_session(monkeypatch, tmp_path, model
     assert scorer["selection"] == ("argmax-first-v1" if policy == "argmax" else "sampled-wide-v1")
 
 
-def test_framed_table_only_relaxes_the_document_policy(monkeypatch, tmp_path):
+@pytest.mark.parametrize("timed", [False, True])
+def test_framed_table_only_relaxes_the_document_policy(monkeypatch, tmp_path, timed):
     monkeypatch.setattr(serve_client.SymbolCache, "prewarm", lambda self: None)
     (tmp_path / "index.html").write_text("client")
     origin = "http://127.0.0.1:9009"
     opts = basilisk.Options()
-    with basilisk.table(tmp_path, tmp_path / "cache", LocalRoom("Basilisk 4", choices=opts.choices),
-                        parent=origin) as (url, _):
+    room = LocalRoom("Basilisk 4", choices=opts.choices, human_deck="Burn",
+                     match_snapshot=(lambda: None) if timed else None)
+    with basilisk.table(tmp_path, tmp_path / "cache", room, parent=origin) as (url, relay):
         conn = HTTPConnection("127.0.0.1", int(url.split(":")[-1].split("/")[0]), timeout=3)
         for path in ("/lobby", "/config.js", "/preset_decks/index.json"):
             conn.request("GET", path)
@@ -110,6 +112,10 @@ def test_framed_table_only_relaxes_the_document_policy(monkeypatch, tmp_path):
             body = res.read()
             if path.endswith("config.js"):
                 assert origin.encode() in body and b"show-hand" in body and b"event.source !== parent" in body
+                assert (b"manabrew.promptPreferences" in body) is timed
+                assert (b"BasiliskAutopass" in body) is timed
+                assert not timed or relay.encode() in body
+                assert b"__RELAY__" not in body
             if path.endswith("index.json"):
                 assert len(json.loads(body)) == 6 and b"elves" not in body and b"wildfire" not in body
         conn.close()
@@ -231,6 +237,7 @@ def test_history_download_is_local_excludes_active_and_practice_and_survives_res
         status, headers, page = request("/")
         assert status == 200 and b"Export game history" in page and b"Eval" in page
         assert b"Start game" in page and b"Hand list" in page and b"Play again" in page
+        assert b"45 minutes each" in page and b"Autopass" in page and b"__BANK_MINUTES__" not in page
         assert b"__LISTS__" not in page and b"Lightning Bolt" in page and b"Join table" not in page
         assert "frame-ancestors 'none'" in headers["Content-Security-Policy"]
         token = re.search(rb'<script nonce="([a-f0-9]+)"', page).group(1).decode()

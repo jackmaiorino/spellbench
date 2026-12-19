@@ -17,6 +17,7 @@ from pathlib import Path
 from .basilisk import LOOPBACK, Options
 from .history import History
 from .manabrew import decks
+from .match_clock import BANK_MINUTES
 
 
 @contextlib.contextmanager
@@ -184,6 +185,7 @@ def handler(player: Controller, origin: str):
     presets = {n: Options(model=n, policy="sampled").choices for n in ("1", "2", "3", "4")}
     lists = {name: [[entry["count"], entry["name"]] for entry in cards] for name, cards in decks.DECKS.items()}
     page = (template.replace("__TOKEN__", token).replace("__DECKS__", json.dumps(presets))
+            .replace("__BANK_MINUTES__", str(BANK_MINUTES))
             .replace("__LISTS__", json.dumps(lists).replace("<", r"\u003c")).encode())
 
     class PlayerPage(BaseHTTPRequestHandler):

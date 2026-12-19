@@ -193,7 +193,7 @@ dialog::backdrop{background:#030910bd}
     <p class="note" id="rule"></p>
     <p class="note" id="style"></p>
     <label class="format"><input type="checkbox" id="bestOfThree" aria-describedby="formatHelp">
-      <span><b>Best of three</b> · 25 minutes each for the whole match</span></label>
+      <span><b>Best of three</b> · __BANK_MINUTES__ minutes each for the whole match</span></label>
     <p class="sub" id="formatHelp" hidden></p>
     <button id="start" class="primary"><span id="startLabel">Start game</span> <span aria-hidden="true">→</span></button>
     <p class="note" id="progress" role="status" hidden></p>
@@ -266,7 +266,8 @@ dialog::backdrop{background:#030910bd}
   <p>Click each attacker, then its target. Use the single sword marked <strong>Attack</strong> when you hover, or press <kbd>Space</kbd> to confirm. To block, select a blocker and the attacker it will block, then confirm.</p>
   <h3>Best of three</h3>
   <p>Choose Basilisk 4 with Fast or Deep search. Win twice or lead after three games to win the match. You play first, then alternate. Decks stay fixed, including a random pick. There’s no sideboarding.</p>
-  <p>Each player gets 25 minutes for the entire match. The arrow marks the running clock. There’s no increment. Running out of time loses the match, even if you’re ahead.</p>
+  <p>Each player gets __BANK_MINUTES__ minutes for the entire match. The arrow marks the running clock. There’s no increment. Running out of time loses the match, even if you’re ahead.</p>
+  <p>Your clock pauses during Autopass countdowns. Full control puts you back on the clock. If you disconnect during a decision, your clock runs until you return or the game ends.</p>
   <h3>Return to a game</h3>
   <p>Keep the launcher window open and use one browser tab. If you lose the tab, reopen the local address in the launcher within 90 seconds. Closing the launcher ends the session. Your history stays in this folder.</p>
 </dialog>
@@ -395,9 +396,9 @@ function clockText(ms) {
 function matchScore(m) {
   return "Game "+m.game+" · "+m.human_wins+"–"+m.bot_wins;
 }
-function matchTimeUsed(m) {
+function matchTimeUsed(m,minutes) {
   function used(left){
-    const ms=25*60000-left;
+    const ms=minutes*60000-left;
     if(ms<1000) return ms+" ms";
     if(ms<60000) return (Math.floor(ms/100)/10).toFixed(1)+" s";
     return Math.floor(ms/60000)+" min "+Math.floor(ms%60000/1000)+" s";
@@ -447,11 +448,11 @@ function rows(place,records) {
     col.append(name,sub);
     if(r.match){
       const summary=document.createElement("span");summary.className="sub";
-      summary.textContent="Best of three · "+matchScore(r.match)+(r.match.over?" · "+matchOutcome(r.match):"");
+      summary.textContent="Best of three · "+r.settings.bank_minutes+" min each · "+matchScore(r.match)+(r.match.over?" · "+matchOutcome(r.match):"");
       col.append(summary);
       if(place.id==="records"){
         const times=document.createElement("span");times.className="sub";
-        times.textContent=matchTimeUsed(r.match);
+        times.textContent=matchTimeUsed(r.match,r.settings.bank_minutes);
         col.append(times);
       }
     }
@@ -519,7 +520,7 @@ function showResult(s,r,match) {
     (r.human_seat===r.starting_seat?"You played first":"You played second"):
     "Couldn’t confirm this result. Check Game history before sharing.";
   byId("timeUsed").hidden=!match;
-  byId("timeUsed").textContent=match?matchTimeUsed(match):"";
+  byId("timeUsed").textContent=match?matchTimeUsed(match,r?.settings.bank_minutes??__BANK_MINUTES__):"";
   byId("saved").querySelector(".export").hidden=practice;
   byId("saved").querySelector(".scope").hidden=practice;
   byId("share").textContent=practice?"Practice stays in your local history and is excluded from exports.":

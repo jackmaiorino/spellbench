@@ -22,7 +22,7 @@ from urllib.parse import quote, urlsplit
 from .history import History
 from .manabrew import client_download, decks, serve_client
 from .manabrew.local_room import LocalRoom
-from .match_clock import BANK_MS, snapshot
+from .match_clock import BANK_MINUTES, snapshot
 
 ROOT = Path(__file__).resolve().parents[3]
 LOOPBACK = "127.0.0.1"
@@ -67,6 +67,49 @@ _ASSETS = r"""
       }
     }
     return fetchAsset(url, options);
+  };
+})();
+"""
+
+
+# The stock client sends the same pass for a click and for a countdown.
+# Report only its priority mode over the local table connection. The browser
+# doesn't fire a storage event in the document that wrote the preference.
+_AUTOPASS = """
+(() => {
+  const key = "manabrew.promptPreferences";
+  let table, last;
+  function report() {
+    if (!table || table.readyState !== WebSocket.OPEN) return;
+    let enabled = false;
+    try {
+      const value = localStorage.getItem(key);
+      const prefs = value === null ? {} : JSON.parse(value)?.state;
+      // The stock client merges older settings over a default of fullControl: false.
+      enabled = prefs != null && typeof prefs === "object" && !Array.isArray(prefs)
+        && (prefs.fullControl === undefined || prefs.fullControl === false);
+    } catch { /* Unavailable or malformed preferences keep the clock running. */ }
+    if (enabled !== last) {
+      table.send(JSON.stringify({type: "BasiliskAutopass", enabled}));
+      last = enabled;
+    }
+  }
+  window.WebSocket = class extends WebSocket {
+    constructor(...args) {
+      super(...args);
+      if (new URL(this.url).origin === __RELAY__) {
+        this.addEventListener("message", () => {
+          table = this;
+          last = undefined;
+          report();
+        }, {once: true});
+      }
+    }
+  };
+  const write = Storage.prototype.setItem;
+  Storage.prototype.setItem = function(name, value) {
+    write.apply(this, arguments);
+    if (name === key) report();
   };
 })();
 """
@@ -161,7 +204,7 @@ class Options:
                          "client_autopass": self.london, "engine_autopay": True, "advisor": self.mode == "practice",
                          "planned_line": False, "opponent_deck_rule": self.deck,
                          "best_of_three": self.best_of_three,
-                         "bank_minutes": BANK_MS // 60_000 if self.best_of_three else 30,
+                         "bank_minutes": BANK_MINUTES if self.best_of_three else 30,
                          "display_pace": self.pace},
         }
 
@@ -262,6 +305,8 @@ def table(dist: Path, symbols: Path, room: LocalRoom, *, parent: str | None = No
             config = {"relay": {"host": LOOPBACK, "port": port, "password": room.player_key},
                       "hubApiUrl": origin, "hostedAiEnabled": True}
             js = f"window.__MANABREW_RUNTIME__ = {json.dumps(config)};\n{_ASSETS}".encode()
+            if room.match_snapshot:
+                js += _AUTOPASS.replace("__RELAY__", json.dumps(url)).encode()
             if parent:
                 js += (_BOARD.replace("__LAUNCHER__", json.dumps(parent))
                        .replace("__PRACTICE__", json.dumps(room.practice))).encode()

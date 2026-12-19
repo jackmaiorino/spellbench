@@ -278,7 +278,7 @@ def test_shareable_play_page_links_the_release_and_first_game(tree: Path, tmp_pa
     for text in ("Play Basilisk.cmd", "View deck lists", "Start game", "Hand list", "Controls", "Mulligan",
                  "unrated", "Fast search", "Basilisk 4", "Practice", "Eval", "Play again", "Change setup",
                  "Export game history", "Basilisk-Eval.zip", "Play data", "90 seconds", "experimental",
-                 "Deep search", "Best of three", "Start match", "25 minutes", "Play next game",
+                 "Deep search", "Best of three", "Start match", "45 minutes", "Autopass", "Full control", "Play next game",
                  "without sideboarding", "random match ID"):
         assert text in page
     assert all(old not in page for old in ("Join table", "Open Manabrew", "Back to lobby"))
