@@ -359,7 +359,7 @@ public final class HiddenListCheck {
 
     static void frontAddsPoolOnlyWhenHidden() {
         Map<String, Object> hidden = Json.map("request_type", "game_start", "protocol", "spellbench/v2", "request_id", "r",
-                "own_deck", OWN, "opponent_deck", null);
+                "own_deck", A, "opponent_deck", null);
         Map<String, Object> visible = Json.map("request_type", "game_start", "protocol", "spellbench/v2", "request_id", "r",
                 "own_deck", OWN, "opponent_deck", A);
         Map<String, Object> h = Front.runnerGameStart(hidden, pool());
@@ -369,6 +369,27 @@ public final class HiddenListCheck {
                 && !v.containsKey(Sampler.DECK_POOL_KEY) && !none.containsKey(Sampler.DECK_POOL_KEY)
                 && !h.containsKey("request_id") && !hidden.containsKey(Sampler.DECK_POOL_KEY);
         check("front.pool_only_for_hidden_lists", ok, null);
+        boolean rejected = false;
+        try {
+            Front.runnerGameStart(hiddenStart(null), pool());
+        } catch (IllegalArgumentException e) {
+            rejected = e.getMessage().contains("own deck_id");
+        }
+        check("front.wrong_pool_is_refused", rejected, null);
+        Map<String, Object> injected = hiddenStart(pool());
+        injected.put(Sampler.DECK_CANDIDATES_KEY, Arrays.asList(0L));
+        Map<String, Object> cleaned = Front.runnerGameStart(injected, null);
+        check("front.ignores_injected_prior", !cleaned.containsKey(Sampler.DECK_POOL_KEY)
+                && !cleaned.containsKey(Sampler.DECK_CANDIDATES_KEY)
+                && !Front.withoutExtensions(injected).containsKey(Sampler.DECK_CANDIDATES_KEY), null);
+        injected.put("opponent_deck", C);
+        rejected = false;
+        try {
+            Front.runnerGameStart(injected, pool());
+        } catch (IllegalArgumentException e) {
+            rejected = e.getMessage().contains("hidden opponent deck");
+        }
+        check("front.rejects_true_hidden_list", rejected, null);
     }
 
     static void poolIsPartOfTheIdentity() throws Exception {
@@ -398,7 +419,9 @@ public final class HiddenListCheck {
         boolean ok = plain.get("name").equals(pooled.get("name")) && !plain.containsKey("hidden_list")
                 && !Entries.version(plain).equals(Entries.version(pooled)) && hl != null
                 && Json.num(hl, "decks", 0) == 4 && !pooled.containsKey("overridden");
-        Map<String, Object> runnerStart = Front.runnerGameStart(hiddenStart(null), front.deckPool);
+        Map<String, Object> start = hiddenStart(null);
+        start.put("own_deck", A);
+        Map<String, Object> runnerStart = Front.runnerGameStart(start, front.deckPool);
         Object runnerPool = runnerStart.get(Sampler.DECK_POOL_KEY);
         check("entries.pool_in_identity", ok && loads[0] == 1
                 && !Entries.version(pooled).equals(Entries.version(Entries.configure("mad7-s7", opts)))

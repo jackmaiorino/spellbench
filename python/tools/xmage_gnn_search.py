@@ -13,7 +13,7 @@ import copy
 import json
 import sys
 
-from spellbench import wire
+from spellbench import digests, wire
 from xmage_neural_agent import NeuralAgent, PublicHistory
 from xmage_neural_combat import (CombatPlan as PermittedPlan, combat_kind, combat_request as checked_combat_request,
                                  select_candidate, target, validate_result as validate_combat)
@@ -168,6 +168,15 @@ def report_unmatched(result: dict) -> dict:
     return result
 
 
+def _graph_request(request: dict, record: dict, settings: dict) -> dict:
+    request.pop("visits")
+    if "kit_deck_pool" in request["game_start"]:
+        # Observations from locally answered decisions are private bridge input. Keep them out of
+        # the decision hash, the replay anchor, and the graph sent to the inference process.
+        request["prior_observations"] = record["prior_observations"]
+    return {**request, "settings": settings}
+
+
 def search_request(record: dict, settings: dict) -> dict:
     settings = validate_settings(settings)
     decision = record.get("decision", {})
@@ -179,8 +188,7 @@ def search_request(record: dict, settings: dict) -> dict:
         raise ValueError("graph search requires a non-rewound own decision")
     root_family(decision)
     request = checked_request(record, settings["simulations"])
-    request.pop("visits")
-    return {**request, "settings": settings}
+    return _graph_request(request, record, settings)
 
 
 def search_result(record: dict, result: dict, settings: dict, calls: int) -> dict:
@@ -210,8 +218,7 @@ def combat_request(record: dict, settings: dict) -> dict:
             or observation.get("phase_step") != ("declare_attackers" if attacking else "declare_blockers")
             or PermittedPlan._group(decision)["substep_index"] != 0):
         raise ValueError("graph combat requires an initial non-rewound own declaration")
-    request.pop("visits")
-    return {**request, "settings": settings}
+    return _graph_request(request, record, settings)
 
 
 def graph_combat_select(decision: dict, result: dict) -> dict:
@@ -329,6 +336,7 @@ class SettingsSession:
     def __init__(self, session, settings):
         self.session, self.model = session, session.model
         self.settings = validate_settings(settings)
+        self.pending_observations = []
         if getattr(self.model, "architecture", None) != "draftzero-gnn":
             failure = ValueError("graph frontend requires the confined graph network")
             close_resources(session, failure=failure)
@@ -338,6 +346,11 @@ class SettingsSession:
         if type(visits) is not int or visits != self.settings["simulations"]:
             self.close()
             raise ValueError("graph frontend changed its declared simulation count")
+        if self.pending_observations:
+            # The current observation travels in decision. Send each earlier one exactly once,
+            # even when a new priority anchor has replaced all of the replay history.
+            record = {**record, "prior_observations": self.pending_observations[:-1]}
+            self.pending_observations.clear()
         return operation(record, settings=copy.deepcopy(self.settings), timeout_s=timeout_s)
 
     def choose(self, record, *, visits, timeout_s):
@@ -381,8 +394,10 @@ class GraphAgent(NeuralAgent):
     unreplayable_callback = staticmethod(declining)  # kit policy: an unreplayable callback is not searched
     rewound_decision = staticmethod(declining)
     original_trigger_order = False  # the graph agent keeps its own unsearched-family answer
-    def __init__(self, factory, *, checkpoint: str, settings: dict, audit=None):
+
+    def __init__(self, factory, *, checkpoint: str, settings: dict, audit=None, deck_pool=None):
         declared = validate_settings(settings)
+        self.deck_pool = copy.deepcopy(deck_pool)
 
         def bound_factory():
             return SettingsSession(factory(), declared)
@@ -396,3 +411,20 @@ class GraphAgent(NeuralAgent):
 
         super().__init__(bound_factory, checkpoint=checkpoint, visits=declared["simulations"],
                          audit=audit, profile=profile(declared), plan_factory=plan_factory)
+
+    def on_game_start(self, game):
+        if game.rules.get("opponent_decklist") == "hidden":
+            if not self.deck_pool:
+                raise ValueError("hidden graph search requires --deck-pool")
+            own = digests.deck_id(game.own_deck["decklist"])
+            if (own != game.own_deck.get("deck_id", own)
+                    or not any(digests.deck_id(deck["decklist"]) == own for deck in self.deck_pool)):
+                raise ValueError("--deck-pool does not contain the seat's own deck_id")
+        super().on_game_start(game)
+
+    def _record(self, decision):
+        record = super()._record(decision)
+        if self.game.rules.get("opponent_decklist") == "hidden":
+            record["game_start"]["kit_deck_pool"] = self.deck_pool
+            self.session.pending_observations.append(record["decision"]["observation"])
+        return record

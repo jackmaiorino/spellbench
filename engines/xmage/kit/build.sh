@@ -3,7 +3,7 @@
 # runner, the world builder, the vendored MAD and MCTS copies with the kit diff, and the shared library into the
 # engine overlay), compiled at Java 8 source level against the engine's exact jars.
 #
-#   kit/build.sh --engine-build DIR --out DIR
+#   kit/build.sh --engine-build DIR --out DIR [--current-overlay]
 #
 # --engine-build  output of engines/xmage/scripts/build.sh (lib/ and BUILD-MANIFEST.json)
 # --out           a directory outside the repository; lib/ gets kit-core.jar and kit-xmage.jar, plus KIT-MANIFEST.json
@@ -12,10 +12,12 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 ENGINE=""
 OUT=""
+OVERLAY=false
 while [ $# -gt 0 ]; do
   case "$1" in
     --engine-build) ENGINE="$2"; shift 2 ;;
     --out) OUT="$2"; shift 2 ;;
+    --current-overlay) OVERLAY=true; shift ;;
     *) echo "unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -30,7 +32,13 @@ rm -rf "$OUT/classes-core" "$OUT/classes-xmage" "$OUT/lib"
 mkdir -p "$OUT/classes-core" "$OUT/classes-xmage" "$OUT/lib"
 
 find "$HERE/core/src" -name '*.java' | LC_ALL=C sort > "$OUT/core-sources.txt"
-find "$HERE/xmage/src" -name '*.java' | LC_ALL=C sort > "$OUT/xmage-sources.txt"
+XMAGE_SRC=("$HERE/xmage/src")
+PINNED_SRC=(core/src xmage/src xmage/resources)
+if "$OVERLAY"; then
+  XMAGE_SRC+=("$HERE/../overlay/src/main/java")
+  PINNED_SRC+=(../overlay/src/main/java ../overlay/src/main/resources)
+fi
+find "${XMAGE_SRC[@]}" -name '*.java' | LC_ALL=C sort > "$OUT/xmage-sources.txt"
 if command -v cygpath >/dev/null 2>&1; then
   for f in core xmage; do
     while read -r p; do cygpath -m "$p"; done < "$OUT/$f-sources.txt" > "$OUT/$f-sources.win" && mv "$OUT/$f-sources.win" "$OUT/$f-sources.txt"
@@ -45,6 +53,9 @@ javac "${JAVAC_OPTS[@]}" -cp "$(native "$OUT/classes-core")${SEP}$(native "$ENGI
 # resources (the mechanics register) go into the kit-xmage jar
 if [ -d "$HERE/xmage/resources" ]; then
   cp -R "$HERE/xmage/resources/." "$OUT/classes-xmage/"
+fi
+if "$OVERLAY"; then
+  cp -R "$HERE/../overlay/src/main/resources/." "$OUT/classes-xmage/"
 fi
 
 # The Windows PATH can contain JDK 23 java/javac and a JDK 8 jar. Resolve
@@ -61,13 +72,14 @@ STAMP=2026-09-18T22:54:08Z
 
 ENGINE_DIGEST=$(grep -o '"lib_digest": "[0-9a-f]*"' "$ENGINE/BUILD-MANIFEST.json" | cut -d'"' -f4)
 RULES_ID=$(grep -o '"rules_snapshot_id": "[^"]*"' "$ENGINE/BUILD-MANIFEST.json" | cut -d'"' -f4)
-SRC_DIGEST=$(cd "$HERE" && find core/src xmage/src xmage/resources -type f | LC_ALL=C sort | while read -r f; do printf '%s  %s\n' "$(sha256 < "$f")" "$f"; done | sha256)
+SRC_DIGEST=$(cd "$HERE" && find "${PINNED_SRC[@]}" -type f | LC_ALL=C sort | while read -r f; do printf '%s  %s\n' "$(sha256 < "$f")" "$f"; done | sha256)
 {
   echo "{"
   echo "  \"kit_version\": \"0.3.0\","
   echo "  \"engine_lib_digest\": \"$ENGINE_DIGEST\","
   echo "  \"engine_rules_snapshot_id\": \"$RULES_ID\","
   echo "  \"kit_source_digest\": \"$SRC_DIGEST\","
+  if "$OVERLAY"; then echo '  "current_overlay_compiled": true,'; fi
   echo "  \"jdk\": \"$(java -version 2>&1 | awk '/^(openjdk|java) version /{print; exit}' | sed 's/"/\\"/g')\","
   echo "  \"jars\": {"
   echo "    \"kit-core.jar\": \"$(sha256 < "$OUT/lib/kit-core.jar")\","

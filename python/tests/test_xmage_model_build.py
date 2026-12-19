@@ -7,7 +7,28 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "tools"))
-from xmage_model_build import reviewed_model_register, verify_model_engine
+from xmage_model_build import portable_manifest, reviewed_model_register, verify_model_engine
+
+
+def test_portable_manifest_preserves_pins_across_different_source_and_output_roots(tmp_path):
+    def build(folder):
+        repo, out = folder / "src", folder / "build"
+        original = {"source_sha256": {str(repo / "engine/A.java"): "a", str(out / "generated/A.java"): "b"},
+                    "class_files_sha256": {str(Path("model/A.class")): "c"},
+                    "dependency_sha256": {str(folder / "jars/math.jar"): "d"},
+                    "engine_manifest_sha256": "e", "schema": "spellbench-draftzero-model-compile/v1"}
+        result = portable_manifest(original, repo, out)
+        assert set(original["dependency_sha256"]) == {str(folder / "jars/math.jar")}
+        assert result["source_sha256"] == {"repo/engine/A.java": "a", "staged/generated/A.java": "b"}
+        assert result["class_files_sha256"] == {"model/A.class": "c"}
+        assert result["dependency_sha256"] == {"math.jar": "d"}
+        assert result["schema"] == original["schema"]
+        original["dependency_sha256"][str(folder / "elsewhere/math.jar")] = "d"
+        with pytest.raises(ValueError, match="ambiguous dependency"):
+            portable_manifest(original, repo, out)
+        return result
+
+    assert build(tmp_path / "first") == build(tmp_path / "other")
 
 
 def test_reviewed_model_register_only_changes_the_audited_source_counter_trigger():

@@ -209,16 +209,58 @@ public final class Entries {
                 Map<String, Object> row = Json.obj(r);
                 Object cardName = row.get("name");
                 Object count = row.get("count");
-                if (!validName(cardName) || !(count instanceof Long)
+                if (row.size() != 2 || !validName(cardName) || !(count instanceof Long)
                         || (long) count < 1 || (long) count > Integer.MAX_VALUE - size) {
                     throw new IllegalArgumentException("--deck-pool: deck " + name + " has a malformed row");
                 }
                 size += (long) count;
                 rows.add(Json.map("name", cardName, "count", count));
             }
+            String id = deckId(rows);
+            if (deck.containsKey("deck_id") && !id.equals(deck.get("deck_id"))) {
+                throw new IllegalArgumentException("--deck-pool: incorrect deck_id for " + name);
+            }
             out.add(Json.map("name", name, "decklist", rows));
         }
         return out;
+    }
+
+    // Java's UTF-16 order differs from spec 4.3 for names outside the basic multilingual plane.
+    private static int compareNames(String left, String right) {
+        int i = 0, j = 0;
+        while (i < left.length() && j < right.length()) {
+            int a = left.codePointAt(i), b = right.codePointAt(j);
+            if (a != b) return Integer.compare(a, b);
+            i += Character.charCount(a);
+            j += Character.charCount(b);
+        }
+        return Integer.compare(left.length() - i, right.length() - j);
+    }
+
+    // Spec 4.3 hashes the canonical rows. Never trust a supplied pool label or ID for membership.
+    private static String deckId(List<Object> rows) {
+        rows.sort(java.util.Comparator.comparing(r -> Json.str(Json.obj(r), "name"), Entries::compareNames));
+        String previous = null;
+        for (Object row : rows) {
+            String card = Json.str(Json.obj(row), "name");
+            if (card.equals(previous) || !java.text.Normalizer.isNormalized(card, java.text.Normalizer.Form.NFC)) {
+                throw new IllegalArgumentException("--deck-pool: duplicate or noncanonical card name");
+            }
+            previous = card;
+        }
+        return "sha256:" + sha256(Json.canonicalBytes(rows));
+    }
+
+    static void requireOwnDeck(Map<String, Object> own, List<Object> pool) {
+        if (own != null && own.get("decklist") instanceof List) {
+            String id = deckId(new ArrayList<>(Json.arr(own, "decklist")));
+            if (!own.containsKey("deck_id") || id.equals(own.get("deck_id"))) {
+                for (Object entry : pool) {
+                    if (id.equals(deckId(new ArrayList<>(Json.arr(Json.obj(entry), "decklist"))))) return;
+                }
+            }
+        }
+        throw new IllegalArgumentException("--deck-pool does not contain the seat's own deck_id");
     }
 
     private static boolean validName(Object name) {

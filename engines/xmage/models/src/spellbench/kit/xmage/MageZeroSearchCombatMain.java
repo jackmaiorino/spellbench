@@ -7,7 +7,6 @@ import spellbench.models.magezero.v02.encoder.ActionEncoder;
 import mage.player.cabt.CardResolver;
 import mage.player.spellbench.Warmup;
 import spellbench.kit.core.Json;
-import spellbench.kit.core.Sampler;
 import spellbench.kit.core.Seeds;
 import spellbench.models.magezero.v02.search.GameAccess;
 import spellbench.models.magezero.v02.search.MCTSNode;
@@ -227,7 +226,7 @@ public final class MageZeroSearchCombatMain {
         CombatPlayer[] player = new CombatPlayer[1];
         WorldBuilder.Spec spec = new WorldBuilder.Spec();
         spec.gameStart = Json.obj(record, "game_start"); spec.observation = obs; spec.random = random;
-        spec.sample = Sampler.sample(spec.gameStart, obs, random.stream("sampler"));
+        spec.sample = MageZeroSearchMain.sample(record, obs, random);
         spec.mode = "attack".equals(path) ? WorldBuilder.Mode.ATTACK : WorldBuilder.Mode.BLOCK;
         spec.history = Json.obj(decision, "x_history");
         spec.viewerFactory = seat -> player[0] = new CombatPlayer(seat); spec.otherFactory = Puppet::new;

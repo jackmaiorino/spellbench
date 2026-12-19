@@ -204,8 +204,19 @@ public final class FrontCheck {
             }
             String cp = new File(FrontCheck.class.getProtectionDomain().getCodeSource().getLocation().toURI()).getPath();
             front = new Front(opts, Arrays.asList("java", "-cp", cp, "spellbench.kit.core.FrontCheck", "fake"));
-            front.handle(Json.canonical(Json.map("protocol", Front.PROTOCOL, "request_type", "game_start", "request_id", "gs",
-                    "game_id", "g-check", "seat", "p0", "agent_seed", 7L, "engine_profile", Json.map())));
+            Map<String, Object> start = Json.map("protocol", Front.PROTOCOL, "request_type", "game_start", "request_id", "gs",
+                    "game_id", "g-check", "seat", "p0", "agent_seed", 7L, "engine_profile", Json.map());
+            if (front.deckPool != null) {
+                start.put("own_deck", SliceCore.deck("wrong", "Swamp", 999L));
+                Map<String, Object> rejected = front.handle(Json.canonical(start));
+                if (!"error".equals(rejected.get("response_type")) || front.gameId != null) {
+                    throw new AssertionError("wrong pool started a game");
+                }
+                start.put("own_deck", front.deckPool.get(0));
+            }
+            if (!"ack".equals(front.handle(Json.canonical(start)).get("response_type"))) {
+                throw new AssertionError("valid game refused");
+            }
         }
 
         /** Sends one choose; returns {candidate, path, tag, ms, line}. */
