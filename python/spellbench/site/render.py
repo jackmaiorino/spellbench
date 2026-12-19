@@ -714,7 +714,11 @@ def _model_section(model: Mapping[str, Any]) -> str:
     if model["engine"]:
         facts.append(f"engine {_e(model['engine'])}")
     facts.extend(_e(tag) for tag in model["tags"])
-    facts.append(f"version {_e(model['version'])}")
+    multiple = len({row.get("bot_id") for row in model["benchmarks"]}) > 1
+    if multiple:
+        facts.append(f"profile from {_e(model['benchmarks'][0]['id'])}")
+    else:
+        facts.append(f"version {_e(model['version'])}")
     lines = [
         f'<section id="model-{_e(model["name"])}">',
         f"<h2>{heading}</h2>",
@@ -727,7 +731,7 @@ def _model_section(model: Mapping[str, Any]) -> str:
         lines.append(f"<p>{_link(model['url'], model['url'])}</p>")
     if model["benchmarks"]:
         lines.append('<ul class="ratings">')
-        lines.extend(_model_rating(row) for row in model["benchmarks"])
+        lines.extend(_model_rating(row, identify=multiple) for row in model["benchmarks"])
         lines.append("</ul>")
     else:
         lines.append('<p class="empty">No rated benchmark yet.</p>')
@@ -735,7 +739,7 @@ def _model_section(model: Mapping[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def _model_rating(row: Mapping[str, Any]) -> str:
+def _model_rating(row: Mapping[str, Any], *, identify: bool = False) -> str:
     """One benchmark line of a models section: the bot's rating there, linked to the benchmark's page.
 
     The margin and interval use the benchmark pages' conventions: a bound's
@@ -748,6 +752,9 @@ def _model_rating(row: Mapping[str, Any]) -> str:
         link += f" {_LEGACY_LABEL}"
     if row.get("reference_panel"):
         link += ' <span class="chip quiet">reference panel</span>'
+    if identify:
+        link += (f' <span class="ident" title="Bot ID {_e(row["bot_id"])}">'
+                 f'version {_e(row["version"])} ({_e(row["bot_id"][:12])})</span>')
     if row["reference"]:
         return f"<li>{link}: reference</li>"
     if row["margin"] is None:
