@@ -1,6 +1,6 @@
 # FDN on XMage: hidden opponent decklists and all_pairs
 
-Issue: spellbench#349. Date: 2026-12-03. The source fixes and their regression checks are in PR #351. Rebuild-dependent work is listed below.
+The original 2026-12-03 design for spellbench#349 led to the kit sampler in PR #351. The component inventory below records that starting point. The [prepared hidden panel](../../benchmarks/fdn-hidden-v1/README.md) now pins the rebuilt kit and GNN. Launch remains a separate decision.
 
 ## Goal
 
@@ -32,18 +32,18 @@ Every FDN board today is a mirror (`rotating_pool`) with `opponent_decklist: vis
 - **Spec 12.2.** Clarified: the "rotating pools use `visible`" rationale is for mirror-only rotation; an `all_pairs` pool may hide lists, with the public pool as the prior.
 - **Tests.** The kit-core checks cover the 40-, 41- and 49-card FDN openings, revealed multiplicities across decisions, face-only reveals and stack spells, an empty candidate set, and pool validation and identity. The host regressions exercise scheduled pairings and the arguments received by subprocess bots with engine recording enabled. Against main, sampler JSON matches across 30 seeds each for a visible list, a hidden list without a pool, and a visible list with a pool. All existing benchmark configs also match byte for byte.
 
-## What remains
+## Implementation follow-up
 
-1. **Rebuild and pin the kit** (`kit/build.sh`) so `XMAGE_KIT` carries the new sampler; MAD/MCTS entries on a hidden board run with `--deck-pool` and get new versions.
-2. **GNN fair variant:** add `--deck-pool` to `xmage_gnn_runtime.py` and attach `kit_deck_pool` to the recorded `game_start` when hidden. Wire game-scoped `Sampler.Evidence` and its candidate indexes into `MageZeroSearchMain`, `MageZeroSearchCombatMain` and `MageZeroSearchReplay`, including permitted observations from locally answered and replayed decisions. Rebuild the model build and pin the new `--model-build-sha256` with the identity change.
-3. **WorldBuilder token names:** include the sampled list (or the domain) in `decklistNames` for a hidden list.
-4. **Pool check at `game_start`:** refuse or flag a pool that does not contain the seat's own `deck_id` (wrong board's pool file).
+1. The standalone kit can include the current observation overlay when compiling against the historical FDN jars. The panel's verified kit launcher uses the combined runtime build. MAD and the GNN both bind `--deck-pool` to their versions.
+2. The graph agent sends each observation from locally answered decisions to the next private search or combat request. The bridge observes those in order, then the current decision. One `Sampler.Evidence` and card-origin map live for the game. Priority, combat and replay sample with the resulting candidate indexes. Replay conditions the earlier anchor on evidence through the callback. The decision digest and inference input contain no private bridge fields.
+3. For token copies with a hidden list, the world builder can resolve the public card-name domain.
+4. Both agents check own-deck membership at game start. A rejected start does not open a kit game or log.
 5. **Prior quality, optional:** the draw is uniform over fitting decks. A likelihood weight (how probable the seen cards are under each list) would be sharper; uniform-over-consistent is fair and simple.
 6. **Engine probe:** spec 9.7's `probe_resample` (X5b) would redraw the hidden list engine-side; not needed for agents.
 
-## Sketch: a later off-mirror FDN board
+## Original board sketch
 
-Not a definition, and launch stays a later decision.
+The resulting definition is `fdn-hidden-v1`. The roster and build checks are recorded with the board.
 
 - `pairing: "all_pairs"`, `opponent_decklist: "hidden"`, the same 16-deck FDN pool and engine pin as `fdn-draftzero-v1`.
 - Every ordered pairing including mirrors: 16 x 16 = 256 ordered pairings per cycle, 240 off-mirror and 16 mirrors. A seat-swapped pair gives each bot both decks of a pairing.

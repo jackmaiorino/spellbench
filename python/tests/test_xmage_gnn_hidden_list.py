@@ -40,6 +40,30 @@ class Capture:
         pass
 
 
+def test_true_hidden_opponent_swaps_leave_private_graph_requests_identical(tmp_path):
+    from spellbench.bot import Decision
+    from test_host_game import counterfactual_inputs
+
+    arms = counterfactual_inputs(tmp_path)
+    requests = []
+    for start, step, _ in arms["hidden"]:
+        # The scripted host has a single pass. Expose the same extra action to both seats
+        # so the frontend actually asks the private bridge for a search.
+        begin = copy.deepcopy(start[1])
+        begin["engine_profile"]["observation"]["passed_seats"] = True
+        choice = copy.deepcopy(step[1])
+        choice["decision"]["candidates"].append({"candidate_id": 99, "semantic": {"kind": "play_land"}})
+        session = Capture()
+        bot = search.GraphAgent(lambda: session, checkpoint=session.model.checkpoint,
+                                settings=search.played_settings(2), deck_pool=arms["pool"])
+        bot.on_game_start(GameStart.from_request(begin))
+        bot.choose(Decision.from_request(choice))
+        request, = session.requests
+        assert request["game_start"]["opponent_deck"] is None
+        requests.append(wire.canonical_json_dumps(request))
+    assert requests[0] == requests[1]
+
+
 def test_local_reveals_survive_replaced_anchors_and_never_cross_a_game_boundary():
     session = Capture()
     agent = search.GraphAgent(lambda: session, checkpoint=session.model.checkpoint,

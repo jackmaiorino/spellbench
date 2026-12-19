@@ -3,6 +3,7 @@ name: XMage reviewed build
 on:
   pull_request:
     paths:
+      - 'benchmarks/fdn-hidden-v1/deck-pool.json'
       - 'engines/xmage/**'
       - 'python/tools/xmage_verified_entry.py'
       - 'python/tools/xmage_*sources.py'
@@ -61,6 +62,15 @@ jobs:
             -d "$RUNNER_TEMP/priority-mana-check" engines/xmage/tests/priority-mana/EngineProfileCheck.java
           java -cp "$RUNNER_TEMP/priority-mana-check:$RUNNER_TEMP/xmage-build/lib/*" \
             mage.player.spellbench.server.EngineProfileCheck
+      - name: Check the standalone kit with the current overlay and the hidden FDN pool
+        shell: bash
+        run: |
+          bash engines/xmage/kit/build.sh --current-overlay \
+            --engine-build "$RUNNER_TEMP/xmage-build" --out "$RUNNER_TEMP/kit-build"
+          cd "$RUNNER_TEMP/kit-build"
+          java -cp "lib/*" spellbench.kit.core.HiddenListCheck opening \
+            "$GITHUB_WORKSPACE/benchmarks/fdn-hidden-v1/deck-pool.json" | tee opening.jsonl
+          tail -1 opening.jsonl | grep -F '"verdict":"PASS"'
       - name: Compile both original model searches, mixed bridge and MageZero encoder
         env:
           SPELLBENCH_CI_GITHUB_TOKEN: ${{ github.token }}
@@ -74,7 +84,7 @@ jobs:
           javac --release 8 -cp "$slice_cp" -d "$RUNNER_TEMP/priority-mana-check" \
             engines/xmage/tests/stack-text/StackAbilityTextCheck.java
           java -cp "$RUNNER_TEMP/priority-mana-check:$slice_cp" spellbench.kit.xmage.StackAbilityTextCheck
-          python python/tools/xmage_model_build.py --compile-only --current-overlay \
+          python python/tools/xmage_model_build.py --compile-only --current-overlay --portable-manifest \
             --inputs "$RUNNER_TEMP/model-inputs" --search-inputs "$RUNNER_TEMP/model-inputs" \
             --magezero-inputs "$RUNNER_TEMP/model-inputs" \
             --magezero-search-inputs "$RUNNER_TEMP/model-inputs" \
