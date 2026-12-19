@@ -299,6 +299,30 @@ class Provider:
         return self.result
 
 
+def test_deadline_used_up_in_admission_records_known_zero_usage(tmp_path, monkeypatch):
+    from spellbench.llm import run_budget
+
+    state = budget(tmp_path, allow_timeout_forfeits=True)
+    provider = Provider(Completion("unused", "luna", 100, 20))
+    clock = 0
+    reserve = state.reserve
+
+    def slow_reserve(*args, **kwargs):
+        nonlocal clock
+        result = reserve(*args, **kwargs)
+        clock += 2
+        return result
+
+    monkeypatch.setattr(state, "reserve", slow_reserve)
+    monkeypatch.setattr(run_budget, "time", SimpleNamespace(time=run_budget.time.time, monotonic=lambda: clock))
+    with pytest.raises(ProviderError, match="^timeout$"):
+        BudgetedProvider(provider, state).complete(PROMPT, timeout_s=1)
+    summary = state.summary()
+    assert provider.calls == 0
+    assert summary["failed"] == summary["requests"] == 1
+    assert summary["pending"] == summary["unknown_usage"] == summary["accounted_tokens"] == 0
+
+
 def test_workers_cannot_create_reset_or_change_a_budget(tmp_path):
     with pytest.raises(ProviderError, match="run_budget_unavailable"):
         RunBudget(tmp_path / "absent.sqlite3", model="luna")
