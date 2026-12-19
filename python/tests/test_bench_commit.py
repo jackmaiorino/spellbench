@@ -26,6 +26,7 @@ from spellbench.arena.validate import (
     validate_tournament_dir,
 )
 from spellbench.bench import commit as bench_commit
+from spellbench.bench.definition import BenchmarkError
 from spellbench.bench.commit import (
     GIT_REPOSITORY_VARS,
     CommitError,
@@ -127,6 +128,34 @@ def env(tmp_path: Path) -> dict[str, str]:
     register.write_text("import sys\n", encoding="utf-8")
     return {**ENVIRON, "SPELLBENCH_SECRETS_DIR": str(tmp_path / "secrets"), "SPELLBENCH_PIN_ROOT": str(tmp_path / "pins"),
             "SPELLBENCH_ARTIFACT_REGISTER": str(register)}
+
+
+@pytest.mark.parametrize("scheduled", [18, 6])
+def test_stale_sample_is_refused_before_publication_or_start(repo, tmp_path, git_guard, scheduled):
+    directory = repo / "benchmarks" / "fake-pool"
+    path = directory / "benchmark.json"
+    raw = json.loads(path.read_bytes())
+    if scheduled == 6:
+        raw.update(opponent_panel=["uniform", "heuristic"], evaluation_version="v1",
+                   evaluation_targets=["first"], evaluation_matchups=[["heuristic", "first"]],
+                   evaluation_engine_identity="a" * 64)
+        for index, bot in enumerate(raw["bots"]):
+            bot["evaluation_identity"] = str(index) * 64
+    raw["qualification_sample"] = [0, scheduled]
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    git(repo, "commit", "-qam", "schedule with stale sample")
+    git(repo, "push", "-q", "origin", "HEAD:main")
+    git_guard.pushes.clear()
+    environment = env(tmp_path)
+    message = rf"qualification_sample.*{scheduled} scheduled games"
+    with pytest.raises(BenchmarkError, match=message):
+        commit_run(directory, date=RUN, placement=PLACEMENT, environ=environment)
+    assert not git_guard.pushes
+    assert not (directory / "runs").exists()
+    assert not (tmp_path / "secrets").exists()
+    with pytest.raises(BenchmarkError, match=message):
+        run_benchmark(directory, run=RUN, proof=PROOF, environ=environment)
+    assert not (tmp_path / "secrets").exists()
 
 
 def test_author_commitment_stays_on_its_review_branch_until_merged(repo: Path, tmp_path: Path):
