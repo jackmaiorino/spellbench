@@ -21,7 +21,7 @@ from ..arena.ledger import ENGINE_FAULTS, FORFEIT_CAUSES
 from . import text
 from .manabrew.decks import ALL_DECKS
 from .manabrew.view import CARDS
-from .match_clock import BANK_MS
+from .match_clock import BANK_MINUTES
 
 SCHEMA = "spellbench-human-evaluation/v1"
 MODES = ("evaluation", "practice")
@@ -65,8 +65,17 @@ def _matches(value: Any, pattern: re.Pattern[str]) -> bool:
     return isinstance(value, str) and pattern.fullmatch(value) is not None
 
 
-def validate_match(match: Mapping[str, Any]) -> dict[str, Any]:
+def match_bank_ms(settings: Mapping[str, Any]) -> int:
+    """Read the original clock, including games saved by the 25-minute player."""
+    minutes = settings.get("bank_minutes")
+    if type(minutes) is not int or minutes not in (25, BANK_MINUTES):
+        raise ValueError("Invalid match bank")
+    return minutes * 60_000
+
+
+def validate_match(match: Mapping[str, Any], settings: Mapping[str, Any]) -> dict[str, Any]:
     """A frozen game receipt. Never include the relay ID, local path or live timer state."""
+    bank = match_bank_ms(settings)
     fields = ("match_id", "game", "human_wins", "bot_wins", "human_ms", "bot_ms",
               "active", "over", "winner", "reason")
     if (not isinstance(match, Mapping) or set(match) != set(fields)
@@ -74,7 +83,7 @@ def validate_match(match: Mapping[str, Any]) -> dict[str, Any]:
             or type(match["over"]) is not bool or match["over"] != (match["reason"] is not None)
             or any(type(match[key]) is not int or not 0 <= match[key] <= limit
                    for key, limit in (("game", 3), ("human_wins", 2), ("bot_wins", 2),
-                                      ("human_ms", BANK_MS), ("bot_ms", BANK_MS)))):
+                                      ("human_ms", bank), ("bot_ms", bank)))):
         raise ValueError("Invalid match receipt")
     game, human, bot = match["game"], match["human_wins"], match["bot_wins"]
     reason, winner = match["reason"], match["winner"]
@@ -99,7 +108,7 @@ def validate_match(match: Mapping[str, Any]) -> dict[str, Any]:
 def _public(row: dict[str, Any]) -> dict[str, Any]:
     public = {key: row[key] for key in _PUBLIC_FIELDS}
     if "match" in row:
-        public["match"] = validate_match(row["match"])
+        public["match"] = validate_match(row["match"], row["settings"])
     return public
 
 
@@ -216,7 +225,7 @@ class History:
             raise ValueError("Invalid game history model metadata")
         settings = _settings(settings or {}, mode)
         if settings.get("best_of_three") and (model != "Basilisk 4" or search_mode not in ("fast", "deep")
-                                              or settings.get("bank_minutes") != BANK_MS // 60_000):
+                                              or settings.get("bank_minutes") != BANK_MINUTES):
             raise ValueError("Invalid best-of-three history settings")
         self._player_id()
         self.games.mkdir(exist_ok=True)
@@ -299,7 +308,7 @@ class History:
         if (match is not None) != row["settings"].get("best_of_three", False):
             raise ValueError("Only a best-of-three game requires a match receipt")
         if match is not None:
-            match = validate_match(match)
+            match = validate_match(match, row["settings"])
             if (match["reason"] == "timeout") != (reason == "forfeit:timeout"):
                 raise ValueError("Game and match timeout disagree")
             if (match["reason"] == "interrupted") != (classification in ("halted", "truncated")):

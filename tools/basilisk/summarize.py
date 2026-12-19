@@ -30,16 +30,16 @@ def check_match(row):
     if not timed:
         require("match" not in row, "unexpected single-game match receipt")
         return
-    require(row["model"] == "Basilisk 4" and row["search_mode"] in ("fast", "deep")
-            and type(settings.get("bank_minutes")) is int and settings["bank_minutes"] == 25,
+    require(row["model"] == "Basilisk 4" and row["search_mode"] in ("fast", "deep"),
             "invalid timed match settings")
     classification, reason, winner = row["classification"], row["reason"], row["winner"]
     if classification == "interrupted":
         # Recovery after a stopped launcher has no adjudicated match result.
+        history.match_bank_ms(settings)
         require("match" not in row and winner is None and reason in history.INTERRUPTIONS,
                 "invalid interrupted match")
         return
-    match = history.validate_match(row.get("match"))
+    match = history.validate_match(row.get("match"), settings)
     side = None if winner is None else "human" if winner == row["human_seat"] else "bot"
     if match["reason"] == "timeout" or reason == "forfeit:timeout":
         require(classification == "forfeit" and reason == "forfeit:timeout"
@@ -171,7 +171,7 @@ def summarize(paths, *, by_deck=False, by_seat=False, large_export=False):
                 policy = row["play_policy"] if row["search_mode"] == "none" else row["search_mode"]
                 group = (row["model"], policy, row["settings"]["bundle_sha256"], row["model_sha256"])
                 if row["settings"].get("best_of_three"):
-                    group += ("Bo3 25m",)
+                    group += (f"Bo3 {row['settings']['bank_minutes']}m",)
                 if by_deck:
                     group += (f"{row['human_deck']} vs {row['opponent_deck']}",)
                 if by_seat:

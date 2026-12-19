@@ -361,7 +361,11 @@ class Bridge:
                 self.hub.control("start", {})
             elif kind == "StateUpdate":
                 self._on_response(msg.get("from_player"), msg.get("state") or {})
+            elif kind == "BasiliskAutopass" and self.human and msg.get("username") == self.human:
+                self.hub.set_autopass(msg.get("enabled") is True)
             elif kind in ("PlayerDisconnected", "PlayerLeft") and msg.get("username") == (self.human or self.last_human):
+                if getattr(self.hub, "match_clock", None):
+                    self.hub.set_autopass(False)
                 self._human_gone(left=kind == "PlayerLeft")
             elif kind == "PlayerConnected" and msg.get("username") == (self.human or self.last_human):
                 self._human_back()
@@ -795,7 +799,7 @@ class Bridge:
             self._source_of(prompt, source, observation)
         self._envelope({"kind": "prompt", "forPlayer": me, "prompt": prompt})
         if getattr(self.hub, "match_clock", None):
-            self.hub.presented(pending["seq"])
+            self.hub.presented(pending["seq"], choose_action=data["type"] == "chooseAction")
 
     def _source_of(self, prompt: dict[str, Any], source: Mapping[str, Any], observation: Mapping[str, Any]) -> None:
         """The card a choice comes from, for the client's card art and casting arrow. A choice is made while its spell

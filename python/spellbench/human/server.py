@@ -443,6 +443,7 @@ class Hub:
         self.clock: dict[str, Any] | None = None
         self.match_clock: MatchClock | None = None
         self._prompt_deadline: int | None = None
+        self._autopass_enabled = False  # Charge normally until the local client confirms its mode.
         self.pending: dict[str, Any] | None = None
         self.answer: int | None = None
         self.seq = 0
@@ -662,13 +663,26 @@ class Hub:
                 "winner": "p1" if seat == "p0" else "p0", "classification": reason, "reason": reason}})
             return True
 
-    def presented(self, seq: int) -> None:
+    def presented(self, seq: int, *, choose_action: bool = False) -> None:
         """The prompt was sent after pacing. Reconnects and retries keep the original deadline."""
         with self.cond:
             if (self.match_clock and self.pending and self.pending["seq"] == seq and self.answer is None
                     and self._prompt_deadline is None):
-                self._prompt_deadline = self.match_clock.present(self.game["game_id"])
+                mana_only = (choose_action and self.client_autopass
+                             and (self.pending.get("context") or {}).get("kind") == "priority"
+                             and {c["kind"] for c in self.pending["candidates"]} == {"pass", "activate_mana_ability"})
+                self._prompt_deadline = self.match_clock.present(
+                    self.game["game_id"], mana_only=mana_only, autopass=self._autopass_enabled)
                 self.cond.notify_all()
+
+    def set_autopass(self, enabled: bool) -> None:
+        """Only the local timed table reports this preference. It never answers a decision."""
+        with self.cond:
+            if self.match_clock and self._autopass_enabled != enabled:
+                self._autopass_enabled = enabled
+                if self._prompt_deadline is not None:
+                    self._prompt_deadline = self.match_clock.set_autopass(self.game["game_id"], enabled)
+                    self.cond.notify_all()
 
     def _submit(self, candidate_id: int) -> str | None:
         """Settle under the same lock as the deadline wait, only for a validated answer."""

@@ -30,13 +30,93 @@ class MatchTests(unittest.TestCase):
         self.path = self.root / "match.sqlite"
 
     def hub(self, bank=1000):
-        hub = Hub()
+        hub = Hub(real_action_stops=True, full_priority=True, client_autopass=True)
         hub.match_clock = clock.MatchClock.create(self.path, bank)
         self.addCleanup(hub.match_clock.close)
         hub.match_clock.start_game("g")
         hub.game_start({"game_id": "g", "seat": "p1"})
         hub.pending = {"seq": 13, "candidates": [{"id": 3, "kind": "play_land"}]}
         return hub
+
+    def mana_prompt(self, bank=1000):
+        hub = self.hub(bank)
+        hub.pending.update(context={"kind": "priority"},
+                           candidates=[{"id": 3, "kind": "activate_mana_ability"}, {"id": 4, "kind": "pass"}])
+        return hub
+
+    def test_default_bank_and_initial_search_budget(self):
+        hub = self.hub(clock.BANK_MS)
+        state = clock.snapshot(self.path)
+        self.assertEqual((state["human_ms"], state["bot_ms"]), (2_700_000, 2_700_000))
+        with hub.match_clock.search("g", Mock()) as budget:
+            self.assertEqual(budget, 22_500)
+
+    def test_autopass_longer_than_remaining_bank_costs_nothing(self):
+        hub = self.mana_prompt(100)
+        hub.set_autopass(True)
+        bridge = Mock(hub=hub, fallback_seq=None)
+        with patch.object(clock.time, "monotonic_ns", return_value=0) as now, \
+                patch.object(host.prompts, "build", return_value=({"type": "chooseAction"}, None)):
+            host.Bridge._send_prompt(bridge, hub.pending, {})
+            now.return_value = 12_000 * clock.MS
+            self.assertEqual(clock.snapshot(self.path)["human_ms"], 100)
+            self.assertIsNone(clock.snapshot(self.path)["active"])
+            self.assertEqual(hub.answer_with(12, 4), "stale decision")
+            self.assertIsNone(hub.answer_with(13, 4))
+            hub.set_autopass(False)  # A late mode update cannot reopen a settled decision.
+            self.assertEqual(clock.snapshot(self.path)["human_ms"], 100)
+            self.assertFalse(clock.snapshot(self.path)["over"])
+
+    def test_full_control_disconnect_and_replay_preserve_only_unspent_time(self):
+        hub = self.mana_prompt()
+        bridge = Mock(hub=hub, human="Player", last_human="Player", lock=threading.RLock())
+        mode = dict(type="BasiliskAutopass", username="Player", enabled=True)
+        with patch.object(clock.time, "monotonic_ns", return_value=0) as now:
+            host.Bridge._handle_host(bridge, None, mode | {"username": "Another"})
+            hub.presented(13, choose_action=True)
+            now.return_value = 200 * clock.MS
+            self.assertEqual(clock.snapshot(self.path)["active"], "human")
+            host.Bridge._handle_host(bridge, None, mode)
+            now.return_value = 2500 * clock.MS
+            self.assertIsNone(clock.snapshot(self.path)["active"])
+            self.assertEqual(clock.snapshot(self.path)["human_ms"], 800)
+            host.Bridge._handle_host(bridge, None, mode | {"enabled": False})
+            now.return_value += 300 * clock.MS
+            host.Bridge._handle_host(bridge, None, mode)
+            now.return_value += 1000 * clock.MS
+            host.Bridge._handle_host(bridge, None, dict(type="PlayerDisconnected", username="Player"))
+            now.return_value += 100 * clock.MS
+            self.assertEqual(clock.snapshot(self.path)["human_ms"], 400)
+            host.Bridge._handle_host(bridge, None, mode)
+            hub.presented(13, choose_action=True)
+            now.return_value = (clock.AUTOPASS_LIMIT_MS + 50) * clock.MS
+            self.assertEqual(clock.snapshot(self.path)["active"], "human")
+            self.assertEqual(clock.snapshot(self.path)["human_ms"], 350)
+            self.assertIsNone(hub.answer_with(13, 3))  # Mana abilities remain available.
+            self.assertEqual(clock.snapshot(self.path)["human_ms"], 350)
+
+    def test_autopass_cannot_pause_a_real_choice_or_rescue_an_expired_clock(self):
+        hub = self.mana_prompt()
+        hub.pending["candidates"].append({"id": 5, "kind": "cast_spell"})
+        hub.set_autopass(True)
+        with patch.object(clock.time, "monotonic_ns", return_value=0) as now:
+            hub.presented(13, choose_action=True)
+            now.return_value = 500 * clock.MS
+            hub.set_autopass(False)
+            hub.set_autopass(True)
+            self.assertEqual(clock.snapshot(self.path)["human_ms"], 500)
+            self.assertEqual(clock.snapshot(self.path)["active"], "human")
+            now.return_value += 500 * clock.MS
+            self.assertEqual(hub.answer_with(13, 4), "match clock expired")
+
+    def test_full_control_at_zero_cannot_be_saved_by_switching_to_autopass(self):
+        hub = self.mana_prompt()
+        with patch.object(clock.time, "monotonic_ns", return_value=0) as now:
+            hub.presented(13, choose_action=True)
+            now.return_value = 1000 * clock.MS
+            hub.set_autopass(True)
+            self.assertEqual(hub.answer_with(13, 4), "match clock expired")
+            self.assertEqual(clock.snapshot(self.path)["winner"], "bot")
 
     def test_pacing_reconnect_invalid_answer_and_exact_deadline(self):
         self.assertIsNone(clock.snapshot(self.path))
@@ -224,7 +304,7 @@ class MatchTests(unittest.TestCase):
         (self.root / "runs").mkdir()
         profile = dict(model="Basilisk 4", model_sha256="a" * 64, mode="evaluation",
                        search_mode="deep", play_policy="sampled",
-                       settings=dict(advisor=False, best_of_three=True, bank_minutes=25))
+                       settings=dict(advisor=False, best_of_three=True, bank_minutes=45))
         (self.root / "player.json").write_text(json.dumps(profile), encoding="utf-8")
         args = SimpleNamespace(decks="Burn", opponent_deck="random", games=3, relay_url="", relay_key="",
                                room_name="Game", allow_remote_relay=False, pace=0, opponent="basilisk-4",

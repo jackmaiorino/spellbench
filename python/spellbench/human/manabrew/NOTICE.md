@@ -16,7 +16,9 @@ by acting as a room host on a Manabrew relay. It contains no code from the Manab
   web client from the Manabrew project's public image `ghcr.io/witchesofthehill/manabrew-web:3.80.0`
   on the player's machine. See [Manabrew source](https://github.com/witchesofthehill/manabrew/tree/2c5829c8da3c857b083347584c14bc92d78241cf).
   The ZIP includes neither the client nor the upstream relay. The web application files are unchanged.
-  The player supplies its own deployment configuration in `/config.js`. For the assets whose upstream mirror
+  The player supplies its own deployment configuration in `/config.js`. For a timed match it reports the
+  browser's Autopass setting to the local table so the countdown can run off the clock. No preferences
+  are changed and the client still handles all choices. For the assets whose upstream mirror
   disallows loopback origins, it directs the client's browser fetches to Scryfall for the card back and set icons
   and to the local symbol cache for mana symbols.
 - The Manabrew relay (`manabrew-server`) and client are separate programs licensed AGPL-3.0-or-later. Spellbench

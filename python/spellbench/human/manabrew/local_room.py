@@ -279,6 +279,9 @@ class LocalRoom:
         kind = msg.get("type")
         if kind == "Ping":
             self._send(name, "Pong")
+        elif kind == "BasiliskAutopass":
+            if self.match_snapshot and name == self.player and name in self.seats:
+                self._send(HOST_NAME, kind, username=name, enabled=msg.get("enabled") is True)
         elif kind == "ListRooms":
             self._send(name, "RoomList", rooms=[self._info(name)] if self.room and self.bot in self.seats else [])
         elif kind == "ListPlayers":
