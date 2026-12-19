@@ -24,6 +24,22 @@ from spellbench.errors import TransportError
 from test_llm_agent import decision
 
 
+# These tests inject provider results. Give the decision, broker and fake
+# RPC the same ceiling as the 60 s test run so a slow SQLite reservation
+# doesn't turn the injected failure into a timeout before the call.
+CALL_MS = 60_000
+
+
+def choose_request(*, forced=False):
+    return {"protocol": "spellbench/v2", "request_type": "choose", "request_id": "c-1",
+            **decision(forced=forced).raw, "clock": {"remaining_ms": CALL_MS, "max_decision_ms": CALL_MS}}
+
+
+def inference_request():
+    return wire.canonical_json_line({"broker": RPC, "request_id": "i-1",
+                                     "messages": list(PROMPT.messages), "timeout_ms": CALL_MS})
+
+
 @pytest.mark.parametrize("result", ["forced", "legal", "illegal", "timeout", "http_503"])
 def test_trusted_real_child_preserves_choices_accounting_and_cleanup(tmp_path, monkeypatch, result):
     path = tmp_path / "budget.sqlite3"
@@ -50,15 +66,14 @@ def test_trusted_real_child_preserves_choices_accounting_and_cleanup(tmp_path, m
         {"protocol": "spellbench/v2", "request_type": "game_start", "request_id": "g-1",
          "game_id": "g", "seat": "p0", "agent_seed": 1,
          "own_deck": {"decklist": [{"count": 4, "name": "Lightning Bolt"}]}},
-        {"protocol": "spellbench/v2", "request_type": "choose", "request_id": "c-1",
-         **decision(forced=result == "forced").raw},
+        choose_request(forced=result == "forced"),
     ]))
     output = io.BytesIO()
     monkeypatch.setattr(sys, "stdin", type("Input", (), {"buffer": incoming})())
     monkeypatch.setattr(sys, "stdout", type("Output", (), {"buffer": output})())
     monkeypatch.setattr(sys, "argv", ["hosted", "--model", "luna", "--trusted-agent-process",
                                     "--run-budget", str(path), "--log-dir", str(tmp_path / "logs"),
-                                    "--max-run-requests", "8", "--max-run-tokens", "80000",
+                                    "--max-run-requests", "8", "--max-run-tokens", "80000", "--timeout-ms", str(CALL_MS),
                                     "--max-run-wall-seconds", "60", "--allow-timeout-forfeits"]
                         + (["--allow-http503-forfeits"] if result == "http_503" else []))
     # A settled illegal choice forfeits its game and keeps the broker and the run budget usable.
@@ -66,6 +81,8 @@ def test_trusted_real_child_preserves_choices_accounting_and_cleanup(tmp_path, m
     responses = [wire.strict_json_loads(line) for line in output.getvalue().splitlines()]
     assert responses[0]["response_type"] == "hello_ok"
     assert responses[-1]["response_type"] == ("error" if result in {"illegal", "timeout", "http_503"} else "choice")
+    if result in {"forced", "legal"}:
+        assert responses[-1]["selection"]["candidate_id"] == (0 if result == "forced" else 1)
     assert provider.calls == (0 if result == "forced" else 1)
     assert children[0]._proc.poll() is not None
     assert not any(key in environments[0] for key in ("OPENAI_API_KEY", "RUNPOD_API_KEY", "SPELLBENCH_PRIVATE"))
@@ -328,8 +345,7 @@ def test_hosted_failure_marks_budget_terminal_except_its_own_settled_timeout(tmp
             if self.raw.get("request_type") == "choose":
                 if failure == "old_timeout_then_transport":
                     raise TransportError("private child detail")
-                return wire.canonical_json_line({"broker": RPC, "request_id": "i-1",
-                                                 "messages": list(PROMPT.messages), "timeout_ms": 1000})
+                return inference_request()
             return super().read_line()
 
         def close(self):
@@ -355,14 +371,14 @@ def test_hosted_failure_marks_budget_terminal_except_its_own_settled_timeout(tmp
     monkeypatch.setattr(hosted, "PlanProvider", lambda *args, **kwargs: provider)
     incoming = io.BytesIO(
         wire.canonical_json_line({"protocol": "spellbench/v2", "request_type": "game_start", "request_id": "g-1", "game_id": "g"})
-        + wire.canonical_json_line({"protocol": "spellbench/v2", "request_type": "choose", "request_id": "c-1", **decision().raw}))
+        + wire.canonical_json_line(choose_request()))
     output = io.BytesIO()
     monkeypatch.setattr(sys, "stdin", type("Input", (), {"buffer": incoming})())
     monkeypatch.setattr(sys, "stdout", type("Output", (), {"buffer": output})())
     monkeypatch.setattr(sys, "argv", ["hosted", "--model", "luna", "--image", "sha256:" + "a" * 64,
                                     "--run-budget", str(path), "--log-dir", str(tmp_path / "logs"),
                                     "--max-run-requests", "8", "--max-run-tokens", "8000",
-                                    "--max-run-wall-seconds", "60", "--allow-timeout-forfeits"]
+                                    "--max-run-wall-seconds", "60", "--timeout-ms", str(CALL_MS), "--allow-timeout-forfeits"]
                         + (["--allow-http503-forfeits"] if availability_error in {"http_503", "inference_failed"} else [])
                         + (["--allow-provider-failure-forfeits", "--max-consecutive-forfeits", "3"]
                            if availability_error == "inference_failed" else []))
@@ -396,8 +412,7 @@ def arena_games(tmp_path, monkeypatch, path, flags):
         def read_line(self):
             if self.raw.get("request_type") == "choose":
                 self.choose_id = self.raw["request_id"]
-                return wire.canonical_json_line({"broker": RPC, "request_id": "i-1",
-                                                 "messages": list(PROMPT.messages), "timeout_ms": 1000})
+                return inference_request()
             if self.raw.get("broker") == RPC:
                 return wire.canonical_json_line({"protocol": "spellbench/v2", "request_id": self.choose_id,
                                                  "response_type": "choice", "candidate_id": 1})
@@ -415,14 +430,14 @@ def arena_games(tmp_path, monkeypatch, path, flags):
         monkeypatch.setattr(hosted, "PlanProvider", lambda *args, **kwargs: provider)
         incoming = io.BytesIO(
             wire.canonical_json_line({"protocol": "spellbench/v2", "request_type": "game_start", "request_id": "g-1", "game_id": "g"})
-            + wire.canonical_json_line({"protocol": "spellbench/v2", "request_type": "choose", "request_id": "c-1", **decision().raw}))
+            + wire.canonical_json_line(choose_request()))
         output = io.BytesIO()
         monkeypatch.setattr(sys, "stdin", type("Input", (), {"buffer": incoming})())
         monkeypatch.setattr(sys, "stdout", type("Output", (), {"buffer": output})())
         monkeypatch.setattr(sys, "argv", ["hosted", "--model", "luna", "--image", "sha256:" + "a" * 64,
                                         "--run-budget", str(path), "--log-dir", str(tmp_path / "logs"),
                                         "--max-run-requests", "8", "--max-run-tokens", "8000",
-                                        "--max-run-wall-seconds", "60", *flags])
+                                        "--max-run-wall-seconds", "60", "--timeout-ms", str(CALL_MS), *flags])
         status = hosted.main()
         return status, [wire.strict_json_loads(line) for line in output.getvalue().splitlines()]
 
