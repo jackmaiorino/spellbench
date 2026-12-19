@@ -205,7 +205,8 @@ public final class FrontCheck {
             String cp = new File(FrontCheck.class.getProtectionDomain().getCodeSource().getLocation().toURI()).getPath();
             front = new Front(opts, Arrays.asList("java", "-cp", cp, "spellbench.kit.core.FrontCheck", "fake"));
             front.handle(Json.canonical(Json.map("protocol", Front.PROTOCOL, "request_type", "game_start", "request_id", "gs",
-                    "game_id", "g-check", "seat", "p0", "agent_seed", 7L, "engine_profile", Json.map())));
+                    "game_id", "g-check", "seat", "p0", "agent_seed", 7L, "engine_profile", Json.map(),
+                    "own_deck", front.deckPool == null ? null : front.deckPool.get(0))));
         }
 
         /** Sends one choose; returns {candidate, path, tag, ms, line}. */

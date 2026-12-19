@@ -622,6 +622,14 @@ public final class WorldBuilder {
 
     private java.util.Set<String> decklistNames() {
         java.util.Set<String> out = new java.util.HashSet<>();
+        if (spec.gameStart.get("opponent_deck") == null) {
+            // A visible token may copy a card from the hidden deck. Resolve it against the
+            // public pool-wide domain, even if this particular sample lacks the original.
+            Map<String, Object> rules = Json.obj(spec.gameStart, "rules");
+            if (rules != null && rules.get("card_name_domain") != null) {
+                for (Object name : Json.arr(Json.obj(rules, "card_name_domain"), "names")) out.add((String) name);
+            }
+        }
         for (String side : new String[]{"own_deck", "opponent_deck"}) {
             Map<String, Object> deck = Json.obj(spec.gameStart, side);
             if (deck != null) {

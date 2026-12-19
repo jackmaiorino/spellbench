@@ -50,6 +50,7 @@ public final class GnnBridgeMain {
                 "operations", Arrays.asList("search", "combat"), "profile", GnnSearch.PROFILE)));
         String line;
         long lastId = 0;
+        GnnDeckEvidence evidence = new GnnDeckEvidence();
         while ((line = in.readLine()) != null) {
             Map<String, Object> record = null;
             String operation = null;
@@ -64,6 +65,7 @@ public final class GnnBridgeMain {
                 if (sequence <= lastId) throw new IllegalArgumentException("stale bridge request id");
                 lastId = sequence;
                 operation = MageZeroSearchBridgeMain.operation(record);
+                evidence.bind(record);
                 boolean combat = "combat".equals(operation);
                 SearchPlayer.GRAPH = new GnnSearch(Json.obj(record, "settings"),
                         combat ? MageZeroSearchCombatMain::inferGraph : MageZeroSearchMain::inferGraph,

@@ -22,7 +22,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from spellbench import digests  # noqa: E402
+from spellbench import digests, wire  # noqa: E402
 
 SCHEMA = "spellbench-kit-deck-pool/v1"
 REPO = Path(__file__).resolve().parents[2]
@@ -48,6 +48,25 @@ def deck_pool(benchmark: dict[str, Any], catalog: list[dict[str, Any]]) -> dict[
         decks.append({"deck_id": digests.deck_id(rows), "name": name,
                       "decklist": [{"name": row["name"], "count": row["count"]} for row in rows]})
     return {"schema": SCHEMA, "decks": decks}
+
+
+def load_pool(path: Path) -> list[dict[str, Any]]:
+    """Read the public prior once, checking IDs and retaining the same fields as kit Entries.loadDeckPool."""
+    doc = wire.strict_json_loads(path.read_bytes())
+    decks = doc.get("decks")
+    if doc.get("schema") != SCHEMA or not isinstance(decks, list) or not decks:
+        raise ValueError("--deck-pool needs a nonempty spellbench-kit-deck-pool/v1 file")
+    out = []
+    for i, deck in enumerate(decks):
+        if not isinstance(deck, dict) or not isinstance(deck.get("name"), str) or not deck["name"].strip():
+            raise ValueError(f"--deck-pool deck {i} needs a name")
+        rows = digests.deck_rows(deck.get("decklist"), f"--deck-pool deck {i}")
+        if sum(row["count"] for row in rows) > 2**31 - 1 or any(not row["name"].strip() for row in rows):
+            raise ValueError(f"--deck-pool deck {i} has invalid card names or size")
+        if "deck_id" in deck and deck["deck_id"] != digests.deck_id(rows):
+            raise ValueError(f"--deck-pool deck {i} has an incorrect deck_id")
+        out.append({"name": deck["name"], "decklist": rows})
+    return out
 
 
 def main(argv: list[str] | None = None) -> int:

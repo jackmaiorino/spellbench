@@ -326,6 +326,7 @@ public final class Front {
     static Map<String, Object> runnerGameStart(Map<String, Object> req, List<Object> deckPool) {
         Map<String, Object> m = stripEnvelope(req);
         if (deckPool != null && req.get("opponent_deck") == null) {
+            Entries.requireOwnDeck(Json.obj(req, "own_deck"), deckPool);
             m.put(Sampler.DECK_POOL_KEY, Json.copy(deckPool));
         }
         return m;

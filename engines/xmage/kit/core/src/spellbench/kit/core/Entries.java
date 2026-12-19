@@ -216,9 +216,39 @@ public final class Entries {
                 size += (long) count;
                 rows.add(Json.map("name", cardName, "count", count));
             }
+            String id = deckId(rows);
+            if (deck.containsKey("deck_id") && !id.equals(deck.get("deck_id"))) {
+                throw new IllegalArgumentException("--deck-pool: incorrect deck_id for " + name);
+            }
             out.add(Json.map("name", name, "decklist", rows));
         }
         return out;
+    }
+
+    // Spec 4.3 hashes the canonical rows. Never trust a supplied pool label or ID for membership.
+    private static String deckId(List<Object> rows) {
+        rows.sort(java.util.Comparator.comparing(r -> Json.str(Json.obj(r), "name")));
+        String previous = null;
+        for (Object row : rows) {
+            String card = Json.str(Json.obj(row), "name");
+            if (card.equals(previous) || !java.text.Normalizer.isNormalized(card, java.text.Normalizer.Form.NFC)) {
+                throw new IllegalArgumentException("--deck-pool: duplicate or noncanonical card name");
+            }
+            previous = card;
+        }
+        return "sha256:" + sha256(Json.canonicalBytes(rows));
+    }
+
+    static void requireOwnDeck(Map<String, Object> own, List<Object> pool) {
+        if (own != null && own.get("decklist") instanceof List) {
+            String id = deckId(new ArrayList<>(Json.arr(own, "decklist")));
+            if (!own.containsKey("deck_id") || id.equals(own.get("deck_id"))) {
+                for (Object entry : pool) {
+                    if (id.equals(deckId(new ArrayList<>(Json.arr(Json.obj(entry), "decklist"))))) return;
+                }
+            }
+        }
+        throw new IllegalArgumentException("--deck-pool does not contain the seat's own deck_id");
     }
 
     private static boolean validName(Object name) {

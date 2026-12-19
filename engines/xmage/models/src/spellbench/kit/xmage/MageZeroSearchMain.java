@@ -161,6 +161,12 @@ public final class MageZeroSearchMain {
         if (value == null || !value.matches("[a-f0-9]{64}")) throw new IllegalArgumentException("search seed envelope");
         return Seeds.unhex(value);
     }
+    static Sampler.Sample sample(Map<String, Object> record, Map<String, Object> observation, KitRandom random) {
+        List<Object> candidates = record.containsKey(Sampler.DECK_CANDIDATES_KEY)
+                ? Json.arr(record, Sampler.DECK_CANDIDATES_KEY) : null;
+        return Sampler.sample(Json.obj(record, "game_start"), observation, random.stream("sampler"), candidates);
+    }
+
     private static Map<String, Object> search(Map<String, Object> record) {
         Map<String, Object> decision = Json.obj(record, "decision");
         Map<String, Object> context = Json.obj(decision, "context");
@@ -206,7 +212,7 @@ public final class MageZeroSearchMain {
         SearchPlayer[] player = new SearchPlayer[1];
         WorldBuilder.Spec spec = new WorldBuilder.Spec();
         spec.gameStart = Json.obj(record, "game_start"); spec.observation = obs;
-        spec.sample = Sampler.sample(spec.gameStart, obs, random.stream("sampler")); spec.random = random;
+        spec.sample = sample(record, obs, random); spec.random = random;
         spec.mode = WorldBuilder.Mode.PRIORITY; spec.history = Json.obj(decision, "x_history");
         spec.viewerFactory = seat -> player[0] = new SearchPlayer(seat); spec.otherFactory = Puppet::new;
         world = WorldBuilder.build(spec);

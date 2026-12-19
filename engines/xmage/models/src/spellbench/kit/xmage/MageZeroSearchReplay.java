@@ -23,7 +23,6 @@ import mage.target.common.TargetCardInLibrary;
 import spellbench.kit.core.Json;
 import spellbench.kit.core.ObsCompare;
 import spellbench.kit.core.ObsIndex;
-import spellbench.kit.core.Sampler;
 import spellbench.kit.core.Seeds;
 import spellbench.models.magezero.v02.search.GameAccess;
 import spellbench.models.magezero.v02.search.MCTSNode2;
@@ -775,7 +774,7 @@ final class MageZeroSearchReplay {
         KitRandom random = KitRandom.install(Seeds.unhex(Json.str(record, "world_seed")), Seeds.unhex(Json.str(record, "id_seed")));
         WorldBuilder.Spec spec = new WorldBuilder.Spec();
         spec.gameStart = Json.obj(record, "game_start"); spec.observation = observation; spec.random = random;
-        spec.sample = Sampler.sample(spec.gameStart, observation, random.stream("sampler"));
+        spec.sample = MageZeroSearchMain.sample(record, observation, random);
         spec.mode = WorldBuilder.Mode.PRIORITY; spec.history = Json.obj(a, "x_history");
         ReplayPlayer[] other = new ReplayPlayer[1];
         spec.viewerFactory = seat -> result.player = new ReplayPlayer(seat);
