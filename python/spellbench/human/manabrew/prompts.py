@@ -78,8 +78,29 @@ def _produced(semantic: Mapping[str, Any]) -> list[dict]:
     return []
 
 
-def tap_for_mana(color: str, by_card: dict[str, int]) -> tuple[dict, Answer]:
+def tap_for_mana(choices: list[Mapping[str, Any]]) -> tuple[dict, Answer]:
     """The creature is part of Saruli Caretaker's cost. No action has been taken yet."""
+    symbol = choices[0]["semantic"]["mana_choice"]
+    color = next((name for name, letter in COLOR_LETTERS.items() if letter == symbol), symbol)
+    by_card = {c["semantic"]["cost_target"]["object"]["object_id"]: c["id"] for c in choices}
+    if len(by_card) == 1:
+        # Manabrew can auto-select a sole board target. Give the player a real Cancel option.
+        candidate = choices[0]["id"]
+        name = choices[0]["semantic"]["cost_target"]["object"].get("card_name") or "the other creature"
+        data = {"type": "chooseFromSelection",
+                "presentation": {"title": f"Saruli Caretaker · Add {color} mana?", "targets": []},
+                "options": [{"label": label, "weight": 1, "canRepeat": False} for label in (f"Tap {name}", "Cancel")],
+                "minTotal": 1, "maxTotal": 1}
+
+        def confirm(output: Mapping[str, Any]) -> tuple[str, Any]:
+            picks = output.get("chosenIndices")
+            if (output.get("type") != "selectionDecision" or not isinstance(picks, list) or len(picks) != 1
+                    or type(picks[0]) is not int or picks[0] not in (0, 1)):
+                raise Rejected("Confirm the other creature or cancel.")
+            return ("answer", candidate) if picks[0] == 0 else ("reopen", None)
+
+        return data, confirm
+
     title = f"Saruli Caretaker · Choose another creature to tap for {color} mana"
     data = {"type": "chooseBoardTargets", "presentation": {"title": title, "targets": []},
             "candidates": [{"kind": "card", "id": key} for key in by_card],
@@ -103,7 +124,7 @@ def choose_action(pending: Mapping[str, Any], seats: Seats) -> tuple[dict, Answe
     actions = []
     passing = None
     groups = {}
-    tap_costs: dict[str, tuple[str, dict[str, int]]] = {}
+    tap_costs: dict[str, list[Mapping[str, Any]]] = {}
     for c in pending.get("candidates") or []:
         s = c.get("semantic") or {}
         kind = s.get("kind")
@@ -123,14 +144,13 @@ def choose_action(pending: Mapping[str, Any], seats: Seats) -> tuple[dict, Answe
             # Manabrew counts down when every button is a mana shortcut. Use ordinary
             # activation buttons for manual sources, keeping the exact engine candidates.
             shortcut = kind == "activate_mana_ability" and not c.get("manual_mana")
-            cost = ((s.get("cost_target") or {}).get("object") or {}).get("object_id")
-            if c.get("manual_mana") and name == "Saruli Caretaker" and cost and s.get("mana_choice"):
+            cost = (s.get("cost_target") or {}).get("object") or {}
+            if c.get("manual_mana") and name == "Saruli Caretaker" and cost.get("object_id") and s.get("mana_choice"):
                 # One button per color, followed by a click on the actual permanent.
                 color = s["mana_choice"]
                 key = (source, s.get("ability_index"), color)
                 first = groups.setdefault(key, _cid(c))
-                _, choices = tap_costs.setdefault(first, (color, {}))
-                choices[cost] = c["id"]
+                tap_costs.setdefault(first, []).append(c)
                 if first != _cid(c):
                     continue
                 described = f"Add {{{color}}} · Choose a creature to tap"
@@ -153,9 +173,7 @@ def choose_action(pending: Mapping[str, Any], seats: Seats) -> tuple[dict, Answe
         if output.get("type") == "act":
             action = str(output.get("actionId"))
             if action in tap_costs:
-                color, choices = tap_costs[action]
-                label = next((name for name, letter in COLOR_LETTERS.items() if letter == color), color)
-                return "tap_cost", tap_for_mana(label, choices)
+                return "tap_cost", tap_for_mana(tap_costs[action])
             if any(a["id"] == action for a in actions):
                 return "answer", int(action)
             raise Rejected(f"action id {action!r} was not advertised by the prompt", "unknownActionId")

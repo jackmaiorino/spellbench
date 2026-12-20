@@ -698,12 +698,18 @@ class Bridge:
         advice = state.get("advice")
         if not advice or (not over and time.time() < self._log_hold_until):
             return
-        key = ((state.get("game") or {}).get("game_id"), advice.get("seq"), advice.get("chosen"), advice.get("rev"),
+        # Cancel restores the same decision with a fresh client prompt. Only its
+        # display copy follows the new ID. The Hub and its records keep the original.
+        shown_id = advice.get("seq")
+        if self.prompt and self.prompt["seq"] == shown_id and self.prompt["type"] == "chooseAction":
+            shown_id = self.prompt.get("id", shown_id)
+        key = ((state.get("game") or {}).get("game_id"), shown_id, advice.get("chosen"), advice.get("rev"),
                self.rejoins)
         if key == self.sent_advice:
             return
         self.sent_advice = key
         shown = {name: value for name, value in advice.items() if name != "scores"}  # the record's, not the panel's
+        shown["seq"] = shown_id
         question = shown.get("question")
         if isinstance(question, Mapping):
             # Whether the client took this declaration on one combat screen (every creature at once) while the
@@ -1059,10 +1065,13 @@ class Bridge:
                 pending = self.hub.pending
                 current = pending is not None and pending["seq"] == seq and self.hub.answer is None
                 observation = self.hub.observation
+                restore = self.hub.state() if how == "reopen" and self.hub.advice else None
             if not current:
                 self._error(me, "stalePrompt", "that prompt is no longer open", envelope.get("promptId"))
                 return
             self._send_prompt(pending, observation or {}, fresh=True, followup=value)
+            if restore:
+                self._send_advice(restore, False)
             return
         if how == "answer":
             error = self.hub.answer_with(seq, int(value))

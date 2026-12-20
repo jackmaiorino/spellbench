@@ -169,3 +169,32 @@ def test_sagu_options_describe_the_printed_form_even_in_reverse_order(name):
     assert "Sagu Wildling {4}{G}" in dragon and "3/3 flying" in dragon and "3 life" in dragon
     assert answer({"chosenIndices": [0]}) == ("answer", 0)
     assert answer({"chosenIndices": [1]}) == ("answer", 1)
+
+
+def test_single_eligible_partner_needs_confirmation_and_cancel_restores_practice_read():
+    saruli = permanent("s", "Saruli Caretaker", "creature")
+    wall = permanent("w", "Wall of Roots", "creature")
+    hub = full_hub()
+    bridge, sent = push(hub, priority([saruli, wall], [mana(saruli, partner=wall)]))
+    original = prompt(sent)
+    seq = original["promptId"]
+    hub.advice = {"seq": seq, "rows": [{"text": "Pass"}], "scores": [1, 0]}
+    bridge._log_hold_until = 0
+    bridge._send_advice(hub.state(), False)
+    respond(bridge, original, type="act", actionId="1")
+    confirm = prompt(sent)
+    options = confirm["input"]
+    assert options["type"] == "chooseFromSelection" and options["maxTotal"] == 1
+    assert [row["label"] for row in options["options"]] == ["Tap Wall of Roots", "Cancel"]
+    assert hub.answer is None
+    respond(bridge, confirm, type="selectionDecision", chosenIndices=[0, 1])
+    assert hub.answer is None and sent[-1]["state"]["kind"] == "error"
+    respond(bridge, confirm, type="selectionDecision", chosenIndices=[1])
+    reopened = prompt(sent)
+    assert reopened["promptId"] != seq and reopened["input"] == original["input"]
+    advice = sent[-1]["state"]["entry"]["advisor"]
+    assert advice["seq"] == reopened["promptId"] and "scores" not in advice
+    assert advice["rows"] == hub.advice["rows"] and hub.advice["seq"] == seq
+    respond(bridge, reopened, type="act", actionId="1")
+    respond(bridge, prompt(sent), type="selectionDecision", chosenIndices=[0])
+    assert hub.answer == 1

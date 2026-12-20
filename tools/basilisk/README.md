@@ -69,12 +69,13 @@ total. Checking the list does not pause play.
 Your clock runs from the displayed prompt until an accepted answer.
 Autopass stops for creatures and other nonland mana sources. Some spells
 only appear after you make the mana. For Saruli Caretaker, click the card,
-pick a color and click the other creature to tap. Cancel returns to the
-original decision with the same clock. Passes you choose still apply.
+pick a color and click the other creature to tap. If only one is eligible,
+confirm it by name. Cancel returns to the original decision with the same
+clock. Passes you choose still apply.
 
 When you can only activate ordinary land mana abilities or pass, the
 Autopass countdown is free. You can still tap lands during the countdown.
-Click the board and press Tab to toggle Full control.
+With Basilisk 3 or 4, click the board and press Tab to toggle Full control.
 Switching to Full control or disconnecting starts the clock again. A
 stalled countdown can pause the clock for up to 90 seconds total per
 prompt, even across reloads. Basilisk’s clock covers

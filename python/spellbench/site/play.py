@@ -168,10 +168,10 @@ def body(repo: str) -> str:
     <p>With the board focused, <strong>Space</strong> confirms the current action. Read the prompt first.
     A Practice hint that says “Pass” refers to the orange button, even when it names the next step.</p>
     <p>Autopass stops for creatures and other nonland mana sources. End turn and other passes you choose still apply.
-    To stop for lands too, click the board and press <strong>Tab</strong> for <strong>Full control</strong>.
+    With Basilisk 3 or 4, click the board and press <strong>Tab</strong> for <strong>Full control</strong> to stop for lands too.
     Press <strong>Tab</strong> again to restore Autopass.</p>
     <p>Some spells appear only after you make mana. For <strong>Saruli Caretaker</strong>, choose the color,
-    then click the creature to tap with it. Click <strong>Cancel</strong> to go back.</p></details>
+    then click the creature to tap with it. If there’s only one, confirm its name. Click <strong>Cancel</strong> to go back.</p></details>
   <details><summary>What’s left in my library?</summary>
     <p>Click <strong>Library</strong> next to Hand list in Eval or Practice. It shows remaining copies alphabetically,
     using your starting deck and visible cards. Cards on the bottom still count. The list flags uncertain counts.
