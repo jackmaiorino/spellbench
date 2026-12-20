@@ -280,11 +280,16 @@ class LocalRoom:
                     self._submitted = None
                 elif (state.get("kind") == "error" and self._submitted
                       and state.get("error", {}).get("promptId") == self._submitted["prompt"]["promptId"]):
-                    # A rejected selection leaves the same decision open, even on reload.
-                    self.replay["prompt"], self._submitted = self._submitted, None
+                    # Restore a correctable selection on reload, never one that already closed.
+                    if state["error"].get("code") != "stalePrompt":
+                        self.replay["prompt"] = self._submitted
+                    self._submitted = None
                 self._send(self.player, "StateUpdate", from_player=HOST_NAME, state=state)
             elif name == self.player and name in self.seats and state.get("kind") in ("response", "directive"):
                 prompt = self.replay.get("prompt", {}).get("prompt", {})
+                if (state.get("kind") == "response" and self._submitted
+                        and state.get("promptId") == self._submitted["prompt"]["promptId"]):
+                    return  # double-click while waiting for the host
                 if state.get("kind") == "response" and state.get("promptId") == prompt.get("promptId"):
                     self._submitted = self.replay.pop("prompt", None)
                     self.advice = None

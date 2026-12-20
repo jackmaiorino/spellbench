@@ -71,12 +71,12 @@ def hub() -> Hub:
     return hub
 
 
-def pending_of(hub: Hub, decision: dict) -> dict:
+def pending_of(hub: Hub, decision: dict, *, request_id: str | None = None) -> dict:
     """Runs ``hub.choose`` in a thread to the point where the person is asked, and returns the pending decision."""
     result: dict = {}
 
     def run() -> None:
-        result["answer"] = hub.choose({"game_id": hub.game["game_id"], "decision": decision})
+        result["answer"] = hub.choose({"game_id": hub.game["game_id"], "request_id": request_id, "decision": decision})
 
     thread = threading.Thread(target=run, daemon=True)
     thread.start()
@@ -99,8 +99,8 @@ def after_keep(hub: Hub, redraw: dict) -> dict:
         return hub.pending
 
 
-def automatic(hub: Hub, decision: dict) -> int:
-    step = pending_of(hub, decision)
+def automatic(hub: Hub, decision: dict, *, request_id: str | None = None) -> int:
+    step = pending_of(hub, decision, request_id=request_id)
     assert step["pending"] is None, "unexpected prompt"
     return step["result"]["answer"]
 
@@ -227,7 +227,12 @@ def test_redraw_and_put_back_share_the_bank_without_charging_hidden_steps(hub: H
         started["thread"].join(timeout=3)
         assert started["result"]["answer"] == 2
         now += 1_000_000_000
-        assert automatic(hub, mulligan_decision(6, 1, group_id=2)) == 1
+        announcement = mulligan_decision(6, 1, group_id=2)
+        assert automatic(hub, announcement, request_id="r-3") == 1
+        version = hub.version
+        now += 1_000_000_000
+        assert automatic(hub, announcement, request_id="r-3") == 1  # lost HTTP response
+        assert hub.version == version
         assert match_clock.snapshot(path)["human_ms"] == 23_000
         assert match_clock.snapshot(path)["active"] is None
     finally:
@@ -246,14 +251,16 @@ def test_eval_records_only_real_engine_choices_and_distinguishes_automatic_botto
     hub.game_start({"game_id": "g-1", "seat": ME})
     decision = bottom_decision(0, 1, hand=list(range(7)))
     decision["candidates"][0]["candidate_id"] = 90
-    first = pending_of(hub, decision)
+    first = pending_of(hub, decision, request_id="r-2")
     assert hub.advice is None
     assert hub.answer_with(first["pending"]["seq"], 0) is None
     first["thread"].join(timeout=3)
     assert first["result"]["answer"] == 90
+    assert automatic(hub, decision, request_id="r-2") == 90
     announcement = mulligan_decision(6, 1, group_id=2)
     announcement["seat_step"] = 1
-    assert automatic(hub, announcement) == 0
+    assert automatic(hub, announcement, request_id="r-3") == 0
+    assert automatic(hub, announcement, request_id="r-3") == 0
     history.finish(attempt, classification="forfeit", reason="conceded", winner="p1")
     with ZipFile(history.export(tmp_path / "Share.zip")) as archive:
         _, bottom, choice = lines(archive, f"games/{attempt}.jsonl")

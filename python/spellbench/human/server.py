@@ -384,6 +384,9 @@ class Hub:
         if evaluation_history and advisor is not None:
             raise ValueError("Evaluation history requires play without the advisor")
         self.cond = threading.Condition()
+        # Relay.post may retry a lost HTTP response while the original handler is still waiting.
+        self._choose_lock = threading.Lock()
+        self._last_choice: tuple[tuple[str, str], int] | None = None
         self.evaluation_history = evaluation_history
         self._history_game: tuple[History, str] | None = None
         self._history_game_id: str | None = None
@@ -575,7 +578,7 @@ class Hub:
                 self._note("game", GRAVEYARD_ORDER_ASKED_NOTE.format(cards=", ".join(self.graveyard_readers))
                            if self.graveyard_readers else GRAVEYARD_ORDER_NOTE)
             self.plan = self.skip = self.game_over = None
-            self._opening_choice = None
+            self._opening_choice = self._last_choice = None
             self._arranged_group, self._arranged = None, {}
             self.exhaust_stack, self.exhaust_ids = False, frozenset()
             self.hold = self.auto_attack_group = self.forced_attack_group = self.passed_at = self.pending_key = None
@@ -695,6 +698,17 @@ class Hub:
         return None
 
     def choose(self, request: Mapping[str, Any]) -> int:
+        # The relay sends one request at a time. Its IDs are unique within this game (protocol v2).
+        # Keep only the last ID and answer, never a copy of the board or advisor input.
+        with self._choose_lock:
+            key = (request.get("game_id"), request.get("request_id"))
+            if self._last_choice is not None and self._last_choice[0] == key:
+                return self._last_choice[1]
+            answer = self._choose(request)
+            self._last_choice = (key, answer) if all(key) else None
+            return answer
+
+    def _choose(self, request: Mapping[str, Any]) -> int:
         decision = request.get("decision") or {}
         # The model input (kept by the relay only for a session with an advisor) is for the advisor alone: it is
         # taken out here, so the person's view, the log and the narrator never hold it.
@@ -761,10 +775,9 @@ class Hub:
                 if not choice.keep:
                     return "auto_order", decision["candidates"][0]["candidate_id"]
             else:
-                self._opening_choice = None
+                self._opening_choice = self.plan = None
                 announcement = choice.announcement(decision)
                 if announcement is not None:
-                    self.plan = None
                     return "plan", announcement
         self._absorb(decision, clock)
         observation = decision.get("observation") or {}

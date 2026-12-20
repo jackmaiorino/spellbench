@@ -167,6 +167,25 @@ def test_only_practice_can_present_an_advisor_read_and_only_for_the_open_prompt(
     assert room.replay["prompt"]["prompt"]["promptId"] == 12
 
 
+def test_duplicate_redraw_response_does_not_reopen_a_closed_prompt(monkeypatch):
+    room = LocalRoom("Basilisk 4", human_deck="Burn")
+    room.player = "Test"
+    room.seats["Test"] = {}
+    room.game = {"game_id": "one"}
+    room.replay["prompt"] = {"kind": "prompt", "prompt": {"promptId": 3, "input": {"type": "mulligan"}}}
+    messages = []
+    monkeypatch.setattr(room, "_send", lambda name, kind, **fields: messages.append((name, kind, fields)))
+    response = {"type": "BroadcastState", "state": {"kind": "response", "promptId": 3}}
+    room._message("Test", response)
+    room._message("Test", response)
+    assert len(messages) == 1 and messages[0][0] == HOST_NAME
+    room._message(HOST_NAME, {"type": "BroadcastState", "target_player": "Test",
+                              "state": {"kind": "error", "error": {"promptId": 3, "code": "stalePrompt"}}})
+    messages.clear()
+    room._message("Test", {"type": "RequestResync"})
+    assert "prompt" not in room.replay and not messages
+
+
 def test_concession_stays_busy_until_result_saved(tmp_path, monkeypatch):
     writer = history.History(tmp_path)
     game = save(writer, runtime(tmp_path), outcome="active")

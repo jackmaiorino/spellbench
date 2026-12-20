@@ -1056,6 +1056,9 @@ class Bridge:
             error = self.hub.pass_with(seq, value["until"], exhaust_stack=value["exhaust_stack"])
         else:
             error = self.hub.plan_with(seq, value)
+        if error == "stale decision":
+            self._error(me, "stalePrompt", "that prompt is no longer open", envelope.get("promptId"))
+            return
         if error is not None:
             pending = self.hub.pending
             if (how == "plan" and self.prompt["type"] == "chooseBlockers" and self.resent_seq != seq
