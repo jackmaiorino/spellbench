@@ -51,6 +51,58 @@ class MatchTests(unittest.TestCase):
         with hub.match_clock.search("g", Mock()) as budget:
             self.assertEqual(budget, 22_500)
 
+    def test_branching_carries_clocks_across_seats_and_stops_spending_at_each_ceiling(self):
+        match = clock.MatchClock.create(self.path, bank_ms=1_500_000)
+        self.addCleanup(match.close)
+        kill = Mock()
+        with patch.object(clock.time, "monotonic_ns", return_value=0) as now:
+            match.start_game("g")
+            with match.search("g", kill, branching=True) as allowance:
+                self.assertEqual(allowance, 640_000)
+                now.return_value += 65_000 * clock.MS
+            state = clock.snapshot(self.path)
+            self.assertEqual((state["active"], state["bot_ms"], state["human_ms"]), (None, 1_435_000, 1_500_000))
+            with match.search("g", kill, branching=True) as allowance:
+                self.assertEqual(allowance, 575_000)
+                now.return_value += 576_000 * clock.MS
+            with match.search("g", kill, branching=True) as allowance:
+                self.assertEqual(allowance, 0)
+            match.end_game("g")
+            match.finish("g", "bot")
+            now.return_value += 120_000 * clock.MS
+            match.start_game("g2")
+            with match.search("g2", kill, branching=True) as allowance:
+                self.assertEqual(allowance, 689_000)
+                now.return_value += 600_000 * clock.MS
+            match.end_game("g2")
+            match.finish("g2", "human")
+            match.start_game("g3")
+            with match.search("g3", kill, branching=True) as allowance:
+                self.assertEqual(allowance, 249_000)
+                now.return_value += allowance * clock.MS
+            with match.search("g3", kill, branching=True) as allowance:
+                self.assertEqual(allowance, 0)
+            state = clock.snapshot(self.path)
+            self.assertEqual((state["bot_ms"], state["human_ms"]), (10_000, 1_500_000))
+            kill.assert_not_called()
+
+    def test_branching_rejects_regular_bank_before_starting_the_clock(self):
+        hub = self.hub(clock.BANK_MS)
+        with self.assertRaises(ValueError), hub.match_clock.search("g", Mock(), branching=True):
+            self.fail("wrong clock accepted")
+        self.assertIsNone(clock.snapshot(self.path)["active"])
+
+    def test_branching_concession_kills_pending_question_without_spending_the_rest(self):
+        hub = self.hub(1_500_000)
+        killed = threading.Event()
+        with self.assertRaises(clock.GameStopped):
+            with hub.match_clock.search("g", killed.set, branching=True):
+                hub.concede("conceded")
+                self.assertTrue(killed.wait(3))
+        state = clock.snapshot(self.path)
+        self.assertEqual((state["active"], state["human_ms"]), (None, 1_500_000))
+        self.assertGreater(state["bot_ms"], 1_490_000)
+
     def test_autopass_longer_than_remaining_bank_costs_nothing(self):
         hub = self.mana_prompt(100)
         hub.set_autopass(True)
@@ -254,11 +306,17 @@ class MatchTests(unittest.TestCase):
         self.assertEqual(outcome["match"]["bot_ms"], 0)
 
     def test_grouped_and_reset_questions_exclude_preflight(self):
-        match = clock.MatchClock.create(self.path)
+        self.check_questions(branching=False)
+
+    def test_branching_passes_the_game_allowance_only_to_live_questions(self):
+        self.check_questions(branching=True)
+
+    def check_questions(self, branching):
+        match = clock.MatchClock.create(self.path, 1_500_000 if branching else clock.BANK_MS)
         self.addCleanup(match.close)
         match.start_game("g")
         e = object.__new__(engine.KernelEngine)
-        e.fast = engine.FastPolicy(self.root, "identity", True, match, "g")
+        e.fast = engine.FastPolicy(self.root, "identity", not branching, match, "g", branching=branching)
         e.fast_seat = "p0"
         e.current = {"step": 1, "extensions": {engine.FLAT: {"card_db_hash": "db"}}}
         e.provenance = {"card_pool_identity": "pool/carddb-db"}
@@ -270,7 +328,8 @@ class MatchTests(unittest.TestCase):
             counters = {**e.fast_counters, "questions": e.fast_counters["questions"] + 1}
             if question["game_id"] == "g":
                 self.assertEqual(clock.snapshot(self.path)["active"], "bot")
-                self.assertGreater(question["search_budget_ms"], 0)
+                self.assertGreater(question["search_budget_ms"], 600_000 if branching else 0)
+                self.assertLessEqual(question["search_budget_ms"], 640_000 if branching else 22_500)
             else:
                 self.assertIsNone(clock.snapshot(self.path)["active"])
                 self.assertNotIn("search_budget_ms", question)
@@ -306,8 +365,11 @@ class MatchTests(unittest.TestCase):
         self.assertIsNone(second["match"]["winner"])
 
     def test_cli_rejects_incompatible_settings(self):
-        for extra in (["--best-of-three"], ["--basilisk-deep"], ["--basilisk-fast", "--opponent",
-                      "basilisk-3", "--best-of-three"]):
+        for extra in (["--best-of-three"], ["--basilisk-deep"], ["--basilisk-branching"],
+                      ["--basilisk-fast", "--opponent", "basilisk-3", "--best-of-three"],
+                      ["--basilisk-fast", "--opponent", "basilisk-4", "--basilisk-branching"],
+                      ["--basilisk-fast", "--opponent", "basilisk-4", "--best-of-three", "--basilisk-deep",
+                       "--basilisk-branching"]):
             with self.assertRaises(SystemExit) as error, contextlib.redirect_stderr(io.StringIO()):
                 session.main(["--out", str(self.root), "--local", "unused", *extra])
             self.assertEqual(error.exception.code, 2)
@@ -318,16 +380,21 @@ class MatchTests(unittest.TestCase):
     def test_session_honors_choosing_the_play_again_after_a_loss(self):
         self.run_series(play_first_again=True)
 
-    def run_series(self, *, play_first_again):
+    def test_branching_session_uses_one_25_minute_bank_for_both_seats(self):
+        self.run_series(play_first_again=False, search="branching")
+
+    def run_series(self, *, play_first_again, search="deep"):
+        minutes = 25 if search == "branching" else 45
         (self.root / "runs").mkdir()
         profile = dict(model="Basilisk 4", model_sha256="a" * 64, mode="evaluation",
-                       search_mode="deep", play_policy="sampled",
-                       settings=dict(advisor=False, best_of_three=True, bank_minutes=45))
+                       search_mode=search, play_policy="sampled",
+                       settings=dict(advisor=False, best_of_three=True, bank_minutes=minutes))
         (self.root / "player.json").write_text(json.dumps(profile), encoding="utf-8")
         args = SimpleNamespace(decks="Burn", opponent_deck="random", games=3, relay_url="", relay_key="",
                                room_name="Game", allow_remote_relay=False, pace=0, opponent="basilisk-4",
                                full_priority=True, auto_graveyard_order=False, best_of_three=True, advisor="",
-                               basilisk_deep=True, basilisk_fast=True, player_history=self.root)
+                               basilisk_deep=search == "deep", basilisk_branching=search == "branching",
+                               basilisk_fast=True, player_history=self.root)
         hub, bridge = Hub(evaluation_history=True), Mock()
         bridge.next_start.side_effect = [dict(human_pick="Burn", picked_name="Burn", game_id="local1"),
                                          dict(human_pick="Spy", picked_name="Spy", game_id="local2", human_first=play_first_again)]
@@ -339,7 +406,7 @@ class MatchTests(unittest.TestCase):
             self.assertEqual(doc["matchups"][0][i], session.HUMAN)
             decks.append((doc["decks"][i]["catalog_id"], doc["decks"][1 - i]["catalog_id"]))
             game_id = run_secret.game_id(0)
-            self.assertEqual(doc["engine"]["command"][-4:], ["--basilisk-deep", "--match-clock",
+            self.assertEqual(doc["engine"]["command"][-4:], [f"--basilisk-{search}", "--match-clock",
                                                               str(self.path), game_id])
             hub.game_start({"game_id": game_id, "seat": seat})
             on_game(Mock(to_json=lambda: dict(game_id=game_id, classification="natural", outcome="win",
@@ -355,6 +422,8 @@ class MatchTests(unittest.TestCase):
         game = History(self.root).overview("local2")["receipt"]
         self.assertEqual(game["human_seat"], "p0" if play_first_again else "p1")
         receipt = game["match"]
+        self.assertEqual(game["search_mode"], search)
+        self.assertEqual((receipt["human_ms"], receipt["bot_ms"]), (minutes * 60_000,) * 2)
         side = "bot" if play_first_again else "human"
         self.assertEqual((receipt["reason"], receipt["winner"], receipt[side + "_wins"]), ("wins", side, 2))
         self.assertEqual({k: v for k, v in receipt.items() if k != "match_id"}, clock.snapshot(self.path))

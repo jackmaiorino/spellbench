@@ -294,6 +294,7 @@ class FastPolicy(NamedTuple):
     deep: bool = False
     clock: match_clock.MatchClock | None = None
     live_game: str | None = None
+    branching: bool = False
 
 
 class NativePeer:
@@ -493,6 +494,10 @@ class KernelEngine:
                           "model_state_sha256": self.fast.model_state, "seed": secrets.randbits(64)}
                 if self.fast.deep:
                     policy["deep"] = True
+                # Arena preflight asks untimed questions. Only the scheduled game gets
+                # a Branching policy, which requires a live allowance on every choice.
+                if self.fast.branching and request["game_id"] == self.fast.live_game:
+                    policy["branching"] = True
                 self.peer.restart(fast=policy)
                 restarted = self.peer.request({"request_type": "hello"})
             except (OSError, ValueError):
@@ -757,7 +762,7 @@ class KernelEngine:
         # Preflight also resets the engine and may ask a mulligan question. Only the
         # scheduled game draws on the match clock, including its grouped questions.
         if self.fast.clock and self.game == self.fast.live_game:
-            with self.fast.clock.search(self.game, self.peer.child.kill) as budget:
+            with self.fast.clock.search(self.game, self.peer.child.kill, branching=self.fast.branching) as budget:
                 answer = self.peer.request({**question, "search_budget_ms": budget})
         else:
             answer = self.peer.request(question)
@@ -1187,6 +1192,7 @@ def main():
     parser.add_argument("--basilisk-fast", action="store_true",
                         help="use the London bridge's Fast policy for every native and ordinary bot question")
     parser.add_argument("--basilisk-deep", action="store_true", help="enable deeper Basilisk search")
+    parser.add_argument("--basilisk-branching", action="store_true", help="enable timed Branching search")
     parser.add_argument("--match-clock", nargs=2, metavar=("DATABASE", "GAME_ID"),
                         help="local match clock and the scheduled game id, excluding preflight")
     parser.add_argument("--native-seat", choices=("p0", "p1"),
@@ -1225,6 +1231,8 @@ def main():
     if args.native_seed < 0:
         parser.error("--native-seed must be nonnegative")
     fast = None
+    if args.basilisk_branching and (not args.match_clock or args.basilisk_deep):
+        parser.error("--basilisk-branching requires --match-clock and cannot be combined with --basilisk-deep")
     if (args.basilisk_deep or args.match_clock) and not args.basilisk_fast:
         parser.error("--basilisk-deep and --match-clock require --basilisk-fast")
     if args.basilisk_fast:
@@ -1243,7 +1251,8 @@ def main():
                 path, live = args.match_clock
                 clock = match_clock.MatchClock(Path(path).resolve(strict=True))
             fast = FastPolicy(Path(command[2]).resolve(strict=True),
-                              flat_bot.fast_model_state(args.native_expect_model_state), args.basilisk_deep, clock, live)
+                              flat_bot.fast_model_state(args.native_expect_model_state), args.basilisk_deep, clock, live,
+                              branching=args.basilisk_branching)
         except (ValueError, OSError) as exc:
             parser.error(f"--basilisk-fast: {exc}")
     if args.known_cards:

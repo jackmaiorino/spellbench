@@ -120,6 +120,7 @@ dialog::backdrop{background:#030910bd}
 #clocks{display:flex;align-items:center;gap:7px;font-size:13px;font-variant-numeric:tabular-nums}
 .clock{display:flex;align-items:center;gap:5px;color:var(--muted);border:1px solid var(--line);border-radius:7px;padding:2px 7px;background:var(--bg)}
 .clock b{color:var(--ink);font-size:16px}
+#botLabel{min-width:8ch}
 .clock::before{content:"";border:5px solid transparent;border-right:0}
 .clock.active{color:var(--mint);border-color:var(--mint);background:#143838}
 .clock.active::before{border-left-color:currentColor}
@@ -191,6 +192,7 @@ dialog::backdrop{background:#030910bd}
         <option value="2">Basilisk 2</option><option value="1">Basilisk 1</option></select></label>
       <label><span class="field">How it plays</span><select id="policy">
         <option value="fast">Fast search</option><option value="deep">Deep search</option>
+        <option value="branching">Branching · __BRANCH_MINUTES__ min</option>
         <option value="sampled">Sample moves</option>
         <option value="argmax">Top choice</option></select></label>
       <label><span class="field">Your deck</span><select id="human"></select></label>
@@ -204,7 +206,7 @@ dialog::backdrop{background:#030910bd}
     <p class="note" id="rule"></p>
     <p class="note" id="style"></p>
     <label class="format"><input type="checkbox" id="bestOfThree" aria-describedby="formatHelp">
-      <span><b>Best of three</b> · __BANK_MINUTES__ minutes each for the whole match</span></label>
+      <span><b>Best of three</b> · <span id="matchLength">__BANK_MINUTES__ minutes each</span> for the whole match</span></label>
     <p class="sub" id="formatHelp" hidden></p>
     <button id="start" class="primary"><span id="startLabel">Start game</span> <span aria-hidden="true">→</span></button>
     <p class="note" id="progress" role="status" hidden></p>
@@ -234,7 +236,7 @@ dialog::backdrop{background:#030910bd}
     <div id="clocks" role="group" aria-label="Best of three" hidden>
       <span class="clock">You <b role="timer" id="humanClock"></b></span>
       <strong id="matchScore" role="status"></strong>
-      <span class="clock">Basilisk <b role="timer" id="botClock"></b></span>
+      <span class="clock"><span id="botLabel">Basilisk</span> <b role="timer" id="botClock"></b></span>
     </div>
     <div class="group">
       <button class="small" id="hand" hidden>Hand list</button>
@@ -289,8 +291,8 @@ dialog::backdrop{background:#030910bd}
   <h3>Combat</h3>
   <p>Click each attacker, then its target. Use the single sword marked <strong>Attack</strong> when you hover, or press <kbd>Space</kbd> to confirm. To block, select a blocker and the attacker it will block, then confirm.</p>
   <h3>Best of three</h3>
-  <p>Choose Basilisk 4 with Fast or Deep search. Win twice or lead after three games to win the match. You start game one. After a loss, choose <strong>Play first</strong> or <strong>Draw first</strong> for the next game. Basilisk chooses to play first after a loss. After a draw, the same player chooses again. Decks stay fixed, including a random pick. There’s no sideboarding.</p>
-  <p>Each player gets __BANK_MINUTES__ minutes for the entire match. The arrow marks the running clock. There’s no increment. Running out of time loses the match, even if you’re ahead.</p>
+  <p>With Basilisk 4, check <strong>Best of three</strong> for Fast or Deep. <strong>Branching</strong> always plays a match. Win twice or lead after three games to win the match. You start game one. After a loss, choose <strong>Play first</strong> or <strong>Draw first</strong> for the next game. Basilisk chooses to play first after a loss. After a draw, the same player chooses again. Decks stay fixed, including a random pick. There’s no sideboarding.</p>
+  <p>Each player gets __BANK_MINUTES__ minutes for Fast or Deep, or __BRANCH_MINUTES__ minutes for Branching, across the entire match. Branching explores several possible moves. Some decisions can take about a minute. The arrow marks the running clock. There’s no increment. Running out of time loses the match, even if you’re ahead.</p>
   <p>Your clock pauses during Autopass countdowns. Full control puts you back on the clock. If you disconnect during a decision, your clock runs until you return or the game ends.</p>
   <h3>Return to a game</h3>
   <p>Keep the launcher window open and use one browser tab. If you lose the tab, reopen the local address in the launcher within 90 seconds. Closing the launcher ends the session. Your history stays in this folder.</p>
@@ -333,10 +335,12 @@ const byId = id => document.getElementById(id), decks = __DECKS__, lists = __LIS
 const model=byId("model"), policy=byId("policy"), deck=byId("deck"), table=byId("table"), historyDialog=byId("history");
 const human=byId("human"), pace=byId("pace"), again=byId("again"), againDeck=byId("againDeck");
 const bestOfThree=byId("bestOfThree");
-const names={fast:"Fast search",deep:"Deep search",sampled:"Sample moves",argmax:"Top choice"};
+const names={fast:"Fast search",deep:"Deep search",branching:"Branching",sampled:"Sample moves",argmax:"Top choice"};
 const headers={"X-Basilisk":"__TOKEN__","Content-Type":"application/json"};
-const supportsMatch = () => model.value==="4" && ["fast","deep"].includes(policy.value);
-const busy = x => document.querySelectorAll("#setup select,#setup input,#start").forEach(el=>el.disabled=x || (el===bestOfThree&&!supportsMatch()));
+const branching = () => policy.value==="branching";
+const supportsMatch = () => model.value==="4" && ["fast","deep","branching"].includes(policy.value);
+const lockFormat = () => branching() || !supportsMatch();
+const busy = x => document.querySelectorAll("#setup select,#setup input,#start").forEach(el=>el.disabled=x || (el===bestOfThree&&lockFormat()));
 let lastPage="", lastGame=false, finishedId=null, pending=false, disconnected=false, exporting=false;
 let wanted={human_deck:"Burn",deck:"mirror",policy:"fast",best_of_three:false};
 let lastHint=null, showHintAt=0, toastTimer;
@@ -419,17 +423,19 @@ function updateForm() {
   const london=Number(model.value)>=3, list=decks[model.value], changes=[];
   policy.querySelector("[value=fast]").disabled=!london;
   policy.querySelector("[value=deep]").disabled=model.value!=="4";
+  policy.querySelector("[value=branching]").disabled=model.value!=="4";
   policy.value=wanted.policy;
   if(policy.selectedOptions[0].disabled){
     policy.value=london?"fast":"sampled";
-    changes.push((wanted.policy==="deep"?"Deep search requires Basilisk 4.":"Fast search requires Basilisk 3 or 4.")+" Using "+names[policy.value]+".");
+    changes.push((wanted.policy==="fast"?"Fast search requires Basilisk 3 or 4.":names[wanted.policy]+" requires Basilisk 4.")+" Using "+names[policy.value]+".");
   }
-  bestOfThree.disabled=!supportsMatch();
-  bestOfThree.checked=supportsMatch() && wanted.best_of_three;
+  bestOfThree.disabled=lockFormat();
+  bestOfThree.checked=branching() || (supportsMatch() && wanted.best_of_three);
+  byId("matchLength").textContent=(branching()?__BRANCH_MINUTES__:__BANK_MINUTES__)+" minutes each";
   if(wanted.best_of_three && !bestOfThree.checked) changes.push("Switched to single games.");
   const help=byId("formatHelp");
   help.hidden=!bestOfThree.checked && !bestOfThree.disabled;
-  help.textContent=bestOfThree.disabled?"Requires Basilisk 4 with Fast or Deep search.":
+  help.textContent=!supportsMatch()?"Requires Basilisk 4 with Fast, Deep or Branching.":
     "Fixed decks, no sideboarding. No increment. At zero you lose the match.";
   byId("startLabel").textContent=bestOfThree.checked?"Start match":"Start game";
   choose(human,list,list.includes(wanted.human_deck)?wanted.human_deck:"Burn");
@@ -442,6 +448,7 @@ function updateForm() {
   byId("style").textContent={
     fast:"Fast search plays ahead to compare moves."+(model.value==="4"?" Experimental on Basilisk 4.":""),
     deep:"Deep search is experimental. Basilisk 4 may take longer to choose a move.",
+    branching:"Branching explores several moves and replies. Best of three only. Some decisions take about a minute.",
     sampled:"Sample moves varies the bot’s choices without search.",
     argmax:"Top choice plays the highest-scoring move without search."
   }[policy.value];
@@ -626,7 +633,7 @@ function showResult(s,r,match) {
     (r.human_seat===r.starting_seat?"You played first":"You played second"):
     "Couldn’t confirm this result. Check Game history before sharing.";
   byId("timeUsed").hidden=!match;
-  byId("timeUsed").textContent=match?matchTimeUsed(match,r?.settings.bank_minutes??__BANK_MINUTES__):"";
+  byId("timeUsed").textContent=match?matchTimeUsed(match,r?.settings.bank_minutes??(s.options.policy==="branching"?__BRANCH_MINUTES__:__BANK_MINUTES__)):"";
   byId("saved").querySelector(".export").hidden=practice;
   byId("saved").querySelector(".scope").hidden=practice;
   byId("share").textContent=practice?"Practice stays in your local history and is excluded from exports.":
@@ -709,6 +716,7 @@ async function syncStatus() {
     lastCanRematch=s.can_rematch;
     busy(s.running);
     showClocks(match,received);
+    byId("botLabel").textContent=opts.policy==="branching" && match?.active==="bot"?"Thinking":"Basilisk";
     showLibrary(s);
     byId("concede").hidden=!s.game_id;byId("concede").dataset.gameId=s.game_id||"";
     byId("back").hidden=s.in_game || result;

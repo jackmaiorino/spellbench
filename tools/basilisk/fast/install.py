@@ -28,6 +28,7 @@ PINS = {
 NEW = {
     "agent_bridge_v1/fast_bridge.rs": "bridge.rs",
     "regret_census_v1/stage4a/fast.rs": "fast.rs",
+    "regret_census_v1/stage4a/fast/branching.rs": "branching.rs",
 }
 
 

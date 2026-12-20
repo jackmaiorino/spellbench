@@ -1,4 +1,4 @@
-//! Fast paired search for the London human bridge. The live policy sees its own
+//! Search for the London human bridge. The live policy sees its own
 //! decision, and every speculative move starts on an information-set sample.
 use super::play::{self, acting, decision, Counters, End, Meter, PlayErr};
 use super::seeds::{Purpose, RootSeeds};
@@ -17,6 +17,9 @@ use std::io::Read;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+mod branching;
+
+const B4: &str = "6895ab424606628c16783f0971ffdac890f6f45cb33c75ef9adca8b6b159a465";
 const WIN: i32 = 1000;
 const CAP: u64 = 16_000;
 const CHECKS: u64 = 4;
@@ -57,9 +60,11 @@ struct Config {
     seed: u64,
     #[serde(default)]
     deep: bool,
+    #[serde(default)]
+    branching: bool,
 }
 
-#[derive(Default, Serialize)]
+#[derive(Clone, Default, Serialize)]
 pub(crate) struct Stats {
     questions: u64,
     worlds: u64,
@@ -80,6 +85,8 @@ pub(crate) struct Fast {
     them: Policy,
     prior: DeckPrior,
     search: Search,
+    branching: bool,
+    prior_weight: u64,
     deadline: Option<Instant>,
     meter: Meter,
     cached: Option<(u64, Result<u32, ()>)>,
@@ -95,6 +102,9 @@ impl Fast {
             return Err("Fast requires search state dumps to be disabled");
         }
         let c: Config = serde_json::from_str(json).map_err(|_| "invalid Fast configuration")?;
+        if c.branching && (c.deep || c.model_state_sha256 != B4) {
+            return Err("Branching requires Basilisk 4 and a single search mode");
+        }
         let focal = match c.seat.as_str() {
             "p0" => PlayerId(0),
             "p1" => PlayerId(1),
@@ -145,8 +155,12 @@ impl Fast {
             live,
             prior: DeckPrior::new(&(0..9).collect::<Vec<_>>()),
             search,
+            branching: c.branching,
+            prior_weight: 0,
             deadline: None,
-            meter: Meter::new(search.cap),
+            // Branching is bounded by the live clock and its per-decision
+            // deadline. Fast and Deep also have a fixed per-game work cap.
+            meter: Meter::new(if c.branching { u64::MAX } else { search.cap }),
             cached: None,
         })
     }
@@ -173,11 +187,16 @@ impl Fast {
                 return Err(());
             }
         }
-        self.deadline =
-            search_budget_ms.map(|ms| Instant::now() + Duration::from_millis(ms.into()));
+        let picked = if self.branching {
+            let available = search_budget_ms.filter(|&ms| ms <= 1_490_000).ok_or(())?;
+            self.branching(root, d.legal_action_count, available)
+        } else {
+            self.deadline =
+                search_budget_ms.map(|ms| Instant::now() + Duration::from_millis(ms.into()));
+            self.pick(root, d.legal_action_count)
+        };
         self.stats.questions += 1;
-        let result = self
-            .pick(root, d.legal_action_count)
+        let result = picked
             .map_err(|_| ())
             .and_then(|row| rows.get(row as usize).copied().ok_or(()));
         self.stats.transitions = self.meter.spent;

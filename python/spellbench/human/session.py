@@ -38,7 +38,7 @@ from ..bench import definition
 from ..run_secret import RunSecret
 from . import graveyard_order, relay
 from .advisor import Advisor, AdvisorError, scorer_argv
-from .match_clock import AUTOPASS_LIMIT_MS, BANK_MINUTES, MatchClock
+from .match_clock import AUTOPASS_LIMIT_MS, BANK_MINUTES, BRANCH_MINUTES, MatchClock, match_minutes
 from .server import Hub, make_server
 
 REPO = Path(__file__).resolve().parents[3]
@@ -422,6 +422,9 @@ def play_picked_games(args: Any, base: dict[str, Any], hub: Hub, server: Any, st
     history = None
     timed = getattr(args, "best_of_three", False)
     deep = getattr(args, "basilisk_deep", False)
+    branching = getattr(args, "basilisk_branching", False)
+    search = ("branching" if branching else "deep" if deep else
+              "fast" if getattr(args, "basilisk_fast", False) else "none")
     locked_decks = None
     match_over = False
     if getattr(args, "player_history", None):
@@ -431,13 +434,13 @@ def play_picked_games(args: Any, base: dict[str, Any], hub: Hub, server: Any, st
         profile = json.loads((out / "player.json").read_bytes())
         mode = "practice" if args.advisor else "evaluation"
         if (profile["mode"] != mode or profile["model"] != shown
-                or profile["search_mode"] != ("deep" if deep else "fast" if args.basilisk_fast else "none")
+                or profile["search_mode"] != search
                 or profile["settings"].get("best_of_three", False) != timed
-                or timed and profile["settings"].get("bank_minutes") != BANK_MINUTES
+                or timed and profile["settings"].get("bank_minutes") != match_minutes(search)
                 or profile["settings"]["advisor"] != bool(args.advisor)):
             raise SystemExit("The player history settings disagree with this session")
     if timed:
-        hub.match_clock = MatchClock.create(out / "match.sqlite")
+        hub.match_clock = MatchClock.create(out / "match.sqlite", bank_ms=match_minutes(search) * 60_000)
 
     def bot_deck_for(pick: str | None) -> str:
         if locked_decks:
@@ -484,6 +487,8 @@ def play_picked_games(args: Any, base: dict[str, Any], hub: Hub, server: Any, st
                 next(b for b in doc["bots"] if b["name"] == args.opponent)["command"].append("--basilisk-fast")
                 if deep:
                     doc["engine"]["command"].append("--basilisk-deep")
+                if branching:
+                    doc["engine"]["command"].append("--basilisk-branching")
                 if timed:
                     hub.match_clock.start_game(secret.game_id(0))
                     doc["engine"]["command"].extend(["--match-clock", str(hub.match_clock.path), secret.game_id(0)])
@@ -661,11 +666,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--player-history", type=Path, help="record games with the portable player's session profile")
     parser.add_argument("--basilisk-fast", action="store_true", help="use Fast search for the London bot seat")
     parser.add_argument("--basilisk-deep", action="store_true", help="use deeper Basilisk 4 search")
+    parser.add_argument("--basilisk-branching", action="store_true",
+                        help=f"enable Branching with {BRANCH_MINUTES} minutes each across a Basilisk 4 match")
     parser.add_argument("--best-of-three", action="store_true",
-                        help=f"portable Basilisk 4 match, {BANK_MINUTES} minutes per player across up to three games")
+                        help=f"portable Basilisk 4 match, {BANK_MINUTES} minutes each with Fast or Deep")
     args = parser.parse_args(argv)
     if (args.basilisk_deep or args.best_of_three) and not (args.basilisk_fast and args.opponent == "basilisk-4"):
         parser.error("--basilisk-deep and --best-of-three require --opponent basilisk-4 and --basilisk-fast")
+    if args.basilisk_branching and (not args.best_of_three or args.basilisk_deep):
+        parser.error("--basilisk-branching requires --best-of-three and cannot be combined with --basilisk-deep")
     if args.best_of_three:
         if not args.player_history:
             parser.error("--best-of-three requires --player-history")
@@ -753,7 +762,8 @@ def main(argv: list[str] | None = None) -> int:
     shown = board.bot(args.opponent).display.label
     hub = Hub(log_dir=out / "decision-logs", games_total=games_total, opponent=shown, banner=args.game_banner or None,
               evaluation_history=bool(args.player_history and not args.advisor),
-              label=(f"Best of three, {BANK_MINUTES} minutes each" if args.best_of_three else
+              label=(f"Best of three, {BRANCH_MINUTES if args.basilisk_branching else BANK_MINUTES} minutes each"
+                     if args.best_of_three else
                      f"{games_total} games vs {args.opponent}, {args.bank_minutes}-minute bank"),
               record_root=None if args.no_record else out / "engine-records" / "hot",
               real_action_stops=args.client == "manabrew", advisor=advisor, full_priority=args.full_priority,

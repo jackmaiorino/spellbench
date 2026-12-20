@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from html import escape
 
-RELEASE = "play-v1.3.0"
+RELEASE = "play-v1.4.0"
 ARCHIVE = "Basilisk-Windows-x64.zip"
 
 STYLE = """
@@ -144,6 +144,8 @@ def body(repo: str) -> str:
     <p>Start with <strong>Basilisk 4</strong> and <strong>Fast search</strong>. The bot plays ahead to compare
     two possible moves. On Basilisk 4 you can also try <strong>Deep search</strong>, an experimental option
     that doubles the lookahead. It can take longer.</p>
+    <p>For a longer challenge, choose <strong>Branching</strong>. Basilisk 4 explores several moves and
+    possible replies. Some decisions take about a minute. Your clock pauses while Basilisk thinks.</p>
     <p>For quicker turns, <strong>Sample moves</strong> lets the model vary its play.
     <strong>Top choice</strong> takes its highest-scoring move. Both skip search.</p>
   </aside>
@@ -151,9 +153,11 @@ def body(repo: str) -> str:
 <section class="play-help">
   <h2>Help and privacy</h2>
   <details><summary>How do I play a timed match?</summary>
-    <p>Choose <strong>Basilisk 4</strong> with <strong>Fast search</strong> or <strong>Deep search</strong>.
-    Check <strong>Best of three</strong> and click <strong>Start match</strong>. You each get
-    <strong>45 minutes</strong> for the entire match. The arrow marks the running clock.
+    <p>Choose <strong>Basilisk 4</strong> in Eval or Practice. For <strong>Fast search</strong> or
+    <strong>Deep search</strong>, check <strong>Best of three</strong> for <strong>45 minutes</strong> each.
+    <strong>Branching</strong> selects best of three automatically with <strong>25 minutes</strong> each.</p>
+    <p>Click <strong>Start match</strong>. Your time carries across all games with no increment.
+    The arrow marks the running clock.
     Running out of time loses the match, even if you’re ahead.</p>
     <p>You start game one. If you lose, choose <strong>Play first</strong> or <strong>Draw first</strong>
     to start the next game. Drawing first means you play second. If you win, click <strong>Play next game</strong>
