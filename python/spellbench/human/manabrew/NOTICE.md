@@ -19,8 +19,9 @@ by acting as a room host on a Manabrew relay. It contains no code from the Manab
   The player supplies its own deployment configuration in `/config.js`. For a timed match it reports the
   browser's Autopass setting to the local table so the countdown can run off the clock. The launcher
   reads the visible card names in the client's accessible hand list to show them in the same order.
-  It displays card text from the local catalog even if images cannot load. No preferences
-  are changed and the client still handles all choices. For the assets whose upstream mirror
+  It displays card text from the local catalog even if images cannot load. When the board has
+  no saved preferences, the launcher selects the stock Realistic style for prompts and dialogs.
+  It preserves existing preferences. The client still handles all choices. For the assets whose upstream mirror
   disallows loopback origins, it directs the client's browser fetches to Scryfall for the card back and set icons
   and to the local symbol cache for mana symbols.
 - The Manabrew relay (`manabrew-server`) and client are separate programs licensed AGPL-3.0-or-later. Spellbench

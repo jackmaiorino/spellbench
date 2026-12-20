@@ -122,6 +122,15 @@ _BOARD = """
 (() => {
   const launcher = __LAUNCHER__;
   if (parent === window) return;
+  // Stock Manabrew 3.80 already preloads printed faces. Show them directly in
+  // card choices instead of waiting for a generated frame for every option.
+  // Keep an existing board's preferences, including its rendering style.
+  try {
+    const key = "manabrew-preferences";
+    if (localStorage.getItem(key) === null) {
+      localStorage.setItem(key, JSON.stringify({version: 6, state: {promptCardStyle: "printed"}}));
+    }
+  } catch { /* The board also works with browser storage disabled. */ }
   const findHand = () => document.querySelector('nav[aria-label="Game board controls"] details > summary');
   let list;
   const report = () => {

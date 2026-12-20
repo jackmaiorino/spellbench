@@ -15,6 +15,9 @@ the stock web client from GitHub (60 MiB) and opens your hand directly.
 The numbered names above the board follow your hand from left to right.
 Click a name to read its cost and rules even if the artwork fails to load.
 To play a card, click it on the board or use **Hand list**.
+New boards show printed images in card choices, including library searches.
+To switch to generated cards, open **Board settings** and choose **Cards and
+previews**, then **Prompt and dialog default view** and **Manabrew**.
 The orange button passes priority or advances the turn. **Controls** explains
 targets, combat and mulligans. The browser and engines run on this computer.
 Use one browser tab. If you lose it, reopen the address from the launcher

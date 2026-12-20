@@ -171,6 +171,9 @@ def body(repo: str) -> str:
     <p>Autopass stops for creatures and other nonland mana sources. End turn and other passes you choose still apply.
     With Basilisk 3 or 4, click the board and press <strong>Tab</strong> for <strong>Full control</strong> to stop for lands too.
     Press <strong>Tab</strong> again to restore Autopass.</p>
+    <p>When searching for a card, type in the search box to filter the choices.
+    New boards use printed images in these windows. To change that, open <strong>Board settings</strong>,
+    then <strong>Cards and previews</strong> and <strong>Prompt and dialog default view</strong>.</p>
     <p>Some spells appear only after you make mana. For <strong>Saruli Caretaker</strong>, choose the color,
     then click the creature to tap with it. If there’s only one, confirm its name. Click <strong>Cancel</strong> to go back.</p></details>
   <details><summary>What’s left in my library?</summary>

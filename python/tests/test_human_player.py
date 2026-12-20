@@ -113,6 +113,8 @@ def test_framed_table_only_relaxes_the_document_policy(monkeypatch, tmp_path, ti
             if path.endswith("config.js"):
                 assert origin.encode() in body and b"show-hand" in body and b"event.source !== parent" in body
                 assert b"hand-names" in body and b"button[aria-label]" in body
+                assert b"localStorage.getItem(key) === null" in body and b'promptCardStyle: "printed"' in body
+                assert b"inGameCardPreviewStyle" not in body and b"handCardStyle" not in body
                 assert (b"manabrew.promptPreferences" in body) is timed
                 assert (b"BasiliskAutopass" in body) is timed
                 assert not timed or relay.encode() in body
