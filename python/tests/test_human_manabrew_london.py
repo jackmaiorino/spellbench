@@ -263,7 +263,7 @@ def test_eval_records_only_real_engine_choices_and_distinguishes_automatic_botto
     assert automatic(hub, announcement, request_id="r-3") == 0
     history.finish(attempt, classification="forfeit", reason="conceded", winner="p1")
     with ZipFile(history.export(tmp_path / "Share.zip")) as archive:
-        _, bottom, choice = lines(archive, f"games/{attempt}.jsonl")
+        _, bottom, choice = lines(archive, f"concessions/{attempt}.jsonl")
     assert (bottom["candidate_id"], bottom["how"], bottom["presented"]) == (90, "auto_order", False)
     assert (choice["candidate_id"], choice["how"], choice["presented"]) == (0, "plan", False)
     assert choice["candidates"][0]["semantic"]["keep"] is False

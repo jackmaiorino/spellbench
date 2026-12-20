@@ -166,7 +166,9 @@ def body(repo: str) -> str:
     <p>Click an attacker and its target, then confirm with the single sword button. To block, pick your blocker
     and the attacker it will block, then confirm. Hover over an icon for its label.</p>
     <p>With the board focused, <strong>Space</strong> confirms the current action. Read the prompt first.
-    A Practice hint that says “Pass” refers to the orange button, even when it names the next step.</p></details>
+    A Practice hint that says “Pass” refers to the orange button, even when it names the next step.</p>
+    <p>Need to tap a creature for mana before you can cast a spell? Click the board and press <strong>Tab</strong>
+    to turn on <strong>Full control</strong> ahead of time. Press <strong>Tab</strong> again to restore Autopass.</p></details>
   <details><summary>What’s in my export?</summary>
     <p>Each finished or conceded game includes decks, seats, bot settings, result and a record of your decisions.
     That can include your hand, the board you saw, legal moves, answers and timing.

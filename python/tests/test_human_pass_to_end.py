@@ -281,6 +281,8 @@ def test_a_client_pass_until_or_plain_pass_while_it_is_on_keeps_the_modes_hold()
     assert hub.pass_with(seq, {"seat": ME, "step": "postcombat_main", "through_combat": False}) is None
     assert hub.pass_with(seq, None, exhaust_stack=True) is None
     assert hub.answer_with(seq, 0) is None
+    assert hub.answer_with(seq, 1) == "stale decision"
+    assert hub.pass_with(seq - 1) == "stale decision"
     assert hub.hold == hold and hub.pass_mode["on"] and hub.answer == 0 and not hub.exhaust_stack
 
 

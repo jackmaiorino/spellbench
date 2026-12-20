@@ -1677,8 +1677,18 @@ class Hub:
             return None
         return self.pending
 
+    def _repeat_held_pass(self, seq: int) -> bool:
+        # With pass-to-end on, the untimed client can send its own pass
+        # followed by the countdown for the same window. Acknowledge only
+        # a repeat of that pass, without touching the hold or the answer.
+        return (not self.match_clock and self.answer is not None and self.pending is not None
+                and self.pending["seq"] == seq and self._pass_mode_holds()
+                and any(c["id"] == self.answer and c["kind"] == "pass" for c in self.pending["candidates"]))
+
     def answer_with(self, seq: int, candidate_id: int) -> str | None:
         with self.cond:
+            if self.answer == candidate_id and self._repeat_held_pass(seq):
+                return None
             pending = self._open_prompt()
             if pending is None or pending["seq"] != seq:
                 return "stale decision"
@@ -1764,6 +1774,8 @@ class Hub:
         ``_stops_here``). ``exhaust_stack``: pass every priority until the stack is empty or holds an object that was
         not there now."""
         with self.cond:
+            if self._repeat_held_pass(seq):
+                return None
             pending = self._open_prompt()
             if pending is None or pending["seq"] != seq:
                 return "stale decision"

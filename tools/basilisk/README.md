@@ -63,6 +63,9 @@ scores a draw. Closing the launcher ends the session.
 Your clock runs from the displayed prompt until an accepted answer. When
 your only choices are mana abilities and passing, the Autopass countdown
 is free. You can still activate a mana ability during the countdown.
+Click the board and press Tab to toggle Full control. Turn it on before
+a window where you need to activate a mana ability to make a spell
+castable, such as tapping a creature for mana in Spy.
 Switching to Full control or disconnecting starts the clock again. A
 stalled countdown can pause the clock for up to 90 seconds total per
 prompt, even across reloads. Basilisk’s clock covers

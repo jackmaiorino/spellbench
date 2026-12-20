@@ -22,6 +22,9 @@ Spellbench for Windows x64
    with Burn. Hand list shows cards by name. To target a player, click
    their portrait. Use the orange button to pass or advance. It can
    say Go to attackers or End turn. Click Controls for combat help.
+6. Need to tap a creature for mana before you can cast a spell?
+   Click the board and press Tab to switch to Full control ahead
+   of time. Press Tab again to restore Autopass.
 
 These games are unrated. After a single game, click Play again to alternate
 who plays first. You can change your deck here. Choose Change setup to
