@@ -132,6 +132,43 @@ def test_live_choices_are_mapped_once_and_never_reach_the_advisor(game, first, n
     assert header["selection"] == bot.FAST_CHOICE and logged["candidate_id"] == chosen and logged["selected_row"] == 0
 
 
+@pytest.mark.parametrize("first,native", [("p0", "p1"), ("p1", "p0")])
+def test_branching_activates_on_scheduled_reset_and_charges_grouped_choices(game, first, native, tmp_path):
+    clock = engine.match_clock.MatchClock.create(tmp_path / "match.sqlite", bank_ms=1_500_000)
+    try:
+        live = "botwin-42"
+        clock.start_game(live)
+        game.fast = game.fast._replace(clock=clock, live_game=live, branching=True)
+        preflight = reset_value(CATALOG, 41, first=native)
+        preflight["rules"]["extensions"] = [engine.FLAT, engine.LINE]
+        preflight["max_steps"] = 1
+        sd = send(game, preflight, 21)["seat_decision"]
+        assert "branching" not in game.peer.policy and game.peer.policy["seat"] != native
+        candidate = sd["extensions"][engine.FLAT][bot.FAST_CHOICE]["candidate_id"]
+        send(game, {"request_type": "step", "game_id": game.game, "expected_step": 0,
+                    "selection": {"candidate_id": candidate, "semantic_echo": sd["candidates"][candidate]["semantic"]}}, 22)
+        assert game.pending is None
+        assert engine.match_clock.snapshot(clock.path)["bot_ms"] == 1_500_000
+
+        sd = start(game, first)["seat_decision"]
+        assert game.peer.policy["seat"] == native and game.peer.policy["branching"] is True
+        assert "deep" not in game.peer.policy
+        chosen = sd["extensions"][engine.FLAT][bot.FAST_CHOICE]["candidate_id"]
+        step = {"request_type": "step", "game_id": live, "expected_step": 0,
+                "selection": {"candidate_id": chosen, "semantic_echo": sd["candidates"][chosen]["semantic"]}}
+        human = send(game, step, 2)
+        assert send(game, step, 2) == human and human["seat_decision"]["acting_seat"] == "p0"
+        questions = [r for r in game.peer.requests if r["request_type"] == "private_fast"]
+        warmup = [r for r in questions if r["game_id"] != live]
+        assert warmup and all("search_budget_ms" not in r for r in warmup)
+        actual = [r for r in questions if r["game_id"] == live]
+        assert [r["expected_step"] for r in actual] == [0, 1]
+        assert 600_000 < actual[1]["search_budget_ms"] <= actual[0]["search_budget_ms"] == 640_000
+        assert engine.match_clock.snapshot(clock.path)["active"] is None
+    finally:
+        clock.close()
+
+
 @pytest.mark.parametrize("total", [2, 3])  # Fireblast and Dread Return
 def test_fast_keeps_a_forced_sacrifice_group_native(game, monkeypatch, total):
     view = game.peer.view

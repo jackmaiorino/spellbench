@@ -328,9 +328,10 @@ class PlayerSeries(unittest.TestCase):
         self.assertEqual([(k[1], k[-1]) for k in totals], [("branching", "Bo3 25m")])
         with ZipFile(archive) as z:
             row = json.loads(z.read(f"games/{attempt}.jsonl"))
+        self.assertEqual(summary["read_game"](row, closed=False), "win")
         for bad in ({"bank_minutes": 45}, {"best_of_three": False}):
-            with self.assertRaises(ValueError):
-                summary["read_game"](row | {"settings": settings | bad}, closed=True)
+            with self.assertRaisesRegex(ValueError, "Branching requires a 25-minute match"):
+                summary["read_game"](row | {"settings": row["settings"] | bad}, closed=False)
 
     def test_upgrade_keeps_25_minute_receipts_separate_and_enforces_each_limit(self):
         game, old_id = self.begin()
