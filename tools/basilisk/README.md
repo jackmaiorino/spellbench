@@ -37,6 +37,10 @@ within 90 seconds to return to your game.
   Nyxborn Hydra in Elves and Wildfire. **Basilisk 1 and 2** use all eight lists
   with seven-card starts, no mulligans and fewer priority stops.
 
+On each new seven, choose **Keep** or **Mulligan**. Once you keep, put one
+card on the bottom of your library per mulligan. For example, after two
+mulligans, keep your seven and select two cards to start with five.
+
 Games are unrated. Choose **Your next deck** and click **Play again** to alternate
 who plays first. Each table allows up to 16 games. Choose **Change setup** between
 games to open another table and play first. Press Ctrl+C in the launcher to quit.
@@ -48,8 +52,11 @@ With Basilisk 4 and either search option, check **Best of three** and click
 no increment. The arrow marks the active clock. At zero you lose the match
 regardless of score. You can concede just the current game.
 
-Click **Play next game** between games. You alternate who starts, keep both
-decks and play without sideboarding. A random opponent deck is drawn once.
+You start game one. If you lose, select **Play first** or **Draw first** to
+begin the next game. Drawing first means you play second. After you win,
+click **Play next game** and Basilisk will play first. After a draw, the same
+player chooses again. Both decks stay fixed without sideboarding. A random
+opponent deck is drawn once.
 Two wins end the match. After three games the higher score wins, with equal
 scores a draw. Closing the launcher ends the session.
 
@@ -231,7 +238,10 @@ revision alone cannot establish which binaries were supplied.
    tab within 90 seconds. Verify the same game resumes and accepts a move.
    Rematch with a different deck and check who plays first. Confirm that the
    result and history exports match, Practice stays out and a launcher restart
-   preserves the record. Check the ZIP for machine paths, unrelated files and
+   preserves the record. Mulligan twice and confirm that you see seven cards
+   each time and choose two to bottom only after keeping. In timed matches,
+   check both play/draw choices after losing and verify who starts on the
+   board and in the receipt. Check the ZIP for machine paths, unrelated files and
    session data. Ship only the untouched player ZIP and checksum.
 5. Use the tag and asset names from [the guide](../../python/spellbench/site/play.py).
    Verify the deployed guide and release assets without signing in. Download

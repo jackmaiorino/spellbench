@@ -122,12 +122,12 @@ class Controller:
                 raise ValueError("There is no open table.")
             self.room.concede(game_id)
 
-    def rematch(self, game_id: str, human_deck: str) -> None:
+    def rematch(self, game_id: str, human_deck: str, *, play_first: bool | None = None) -> None:
         with self.lock:
             if self.room is None:
                 raise ValueError("The table closed. Start a new game from setup.")
             options = replace(self.options, human_deck=human_deck)
-            self.room.rematch(game_id, human_deck)
+            self.room.rematch(game_id, human_deck, play_first=play_first)
             self.options = options
 
     def status(self) -> dict:
@@ -140,6 +140,7 @@ class Controller:
             match = self.last_match
             number = match["game"] if match else 1
             matchup = None
+            human_first = None
             suggestion = None
             hand_hint = False
             prompt = {}
@@ -148,6 +149,7 @@ class Controller:
                     in_game = self.room.game is not None
                     saving = self.room.saving()
                     number = self.room.round
+                    human_first = self.room.human_first
                     if self.room.match_snapshot:
                         match = self.room.match_snapshot()
                     if not saving:
@@ -173,7 +175,7 @@ class Controller:
             page = f"{self.page}?round={number}" if self.page else None
             return {"running": self.thread is not None, "page": page, "in_game": in_game or saving,
                     "finished_id": finished_id, "can_rematch": can_rematch, "round": number, "matchup": matchup,
-                    "match": match, "saving": saving, "error": self.error, "progress": self.progress,
+                    "match": match, "human_first": human_first, "saving": saving, "error": self.error, "progress": self.progress,
                     "prompt_type": prompt.get("input", {}).get("type"), "prompt_id": prompt.get("promptId"),
                     "game_id": game_id, "options": asdict(self.options), "suggestion": suggestion,
                     "hand_hint": hand_hint}
@@ -257,7 +259,7 @@ def handler(player: Controller, origin: str):
                         if not isinstance(opts, dict) or not isinstance(opts.get("game_id"), str):
                             raise ValueError("Missing game ID.")
                         if self.path == "/rematch":
-                            player.rematch(opts["game_id"], opts.get("human_deck"))
+                            player.rematch(opts["game_id"], opts.get("human_deck"), play_first=opts.get("play_first"))
                         else:
                             player.concede(opts["game_id"])
                     elif not isinstance(opts, dict) or (set(opts) | {"best_of_three"}) != set(asdict(Options())):

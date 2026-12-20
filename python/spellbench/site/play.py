@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from html import escape
 
-RELEASE = "play-v1.2.1"
+RELEASE = "play-v1.3.0"
 ARCHIVE = "Basilisk-Windows-x64.zip"
 
 STYLE = """
@@ -122,8 +122,9 @@ def body(repo: str) -> str:
         you change <strong>Basilisk’s deck</strong>. First use downloads Manabrew from GitHub (60 MiB).
         You go straight to your opening hand.</p></li>
       <li><h3>Keep or mulligan</h3>
-        <p>Choose <strong>Keep</strong> to play your hand. If you choose <strong>Mulligan</strong>,
-        select the requested cards to put on the bottom and confirm. Then choose whether to keep or mulligan again.</p></li>
+        <p>Each <strong>Mulligan</strong> gives you a fresh seven. Once you choose <strong>Keep</strong>,
+        put one card on the bottom of your library for each mulligan. For example, after two mulligans,
+        choose two cards to put back and confirm. You start with five.</p></li>
       <li><h3>Play your first turn</h3>
         <p>If a card extends below the screen, hover to read it or use <strong>Hand list</strong> to play by name.
         Click a Mountain to play it, then a spell to cast it. To target a player,
@@ -153,8 +154,10 @@ def body(repo: str) -> str:
     Check <strong>Best of three</strong> and click <strong>Start match</strong>. You each get
     <strong>45 minutes</strong> for the entire match. The arrow marks the running clock.
     Running out of time loses the match, even if you’re ahead.</p>
-    <p>Click <strong>Play next game</strong> between games. You alternate who plays first and keep the same
-    decks without sideboarding. The first player to two wins takes the match. After three games, the higher
+    <p>You start game one. If you lose, choose <strong>Play first</strong> or <strong>Draw first</strong>
+    to start the next game. Drawing first means you play second. If you win, click <strong>Play next game</strong>
+    and Basilisk will play first. After a draw, the same player chooses again.</p>
+    <p>Decks stay fixed without sideboarding. The first player to two wins takes the match. After three games, the higher
     score wins and a tie is a draw. Setup, display pauses and breaks between games use no time.</p>
     <p>Your clock pauses during <strong>Autopass</strong> countdowns when you can only activate mana abilities
     or pass. <strong>Full control</strong> puts you back on the clock. If you close the tab during a decision,

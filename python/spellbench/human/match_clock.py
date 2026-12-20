@@ -41,7 +41,14 @@ def snapshot(path: Path) -> dict | None:
     try:
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.1)) as db:
             row = db.execute("SELECT state FROM match_clock").fetchone()
-            return _public(json.loads(row[0])) if row else None
+            if not row:
+                return None
+            state = json.loads(row[0])
+            view = _public(state)
+            # This is a control for the next game. Keep the saved receipt format unchanged.
+            if state.get("finished") and not state["over"]:
+                view["chooser"] = state["chooser"]
+            return view
     except sqlite3.OperationalError:  # first transaction in progress or a busy file
         return None
 
@@ -77,7 +84,8 @@ class MatchClock:
     @classmethod
     def create(cls, path: Path, bank_ms: int = BANK_MS) -> MatchClock:
         state = dict(human=bank_ms * MS, bot=bank_ms * MS, active=None, human_wins=0, bot_wins=0,
-                     game=1, game_id=None, over=False, winner=None, reason=None, match_id=uuid4().hex)
+                     game=1, game_id=None, over=False, winner=None, reason=None, match_id=uuid4().hex,
+                     chooser="human")
         with closing(sqlite3.connect(path)) as db, db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("CREATE TABLE match_clock (state TEXT NOT NULL)")
@@ -194,6 +202,8 @@ class MatchClock:
             elif not state["over"]:
                 if winner:
                     state[winner + "_wins"] += 1
+                    # The loser chooses next. A draw leaves the same player in charge.
+                    state["chooser"] = "human" if winner == "bot" else "bot"
                 human, bot = state["human_wins"], state["bot_wins"]
                 if max(human, bot) == 2 or state["game"] == 3:
                     state.update(over=True, reason="wins" if max(human, bot) == 2 else "games",

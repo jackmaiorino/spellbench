@@ -313,6 +313,12 @@ class MatchTests(unittest.TestCase):
             self.assertEqual(error.exception.code, 2)
 
     def test_session_locks_decks_and_persists_early_clinch(self):
+        self.run_series(play_first_again=False)
+
+    def test_session_honors_choosing_the_play_again_after_a_loss(self):
+        self.run_series(play_first_again=True)
+
+    def run_series(self, *, play_first_again):
         (self.root / "runs").mkdir()
         profile = dict(model="Basilisk 4", model_sha256="a" * 64, mode="evaluation",
                        search_mode="deep", play_policy="sampled",
@@ -324,19 +330,20 @@ class MatchTests(unittest.TestCase):
                                basilisk_deep=True, basilisk_fast=True, player_history=self.root)
         hub, bridge = Hub(evaluation_history=True), Mock()
         bridge.next_start.side_effect = [dict(human_pick="Burn", picked_name="Burn", game_id="local1"),
-                                         dict(human_pick="Spy", picked_name="Spy", game_id="local2")]
+                                         dict(human_pick="Spy", picked_name="Spy", game_id="local2", human_first=play_first_again)]
         decks = []
 
         def run(doc, run_secret, on_game, **kwargs):
-            i = len(decks)
+            i = 0 if play_first_again else len(decks)
             seat = f"p{i}"
+            self.assertEqual(doc["matchups"][0][i], session.HUMAN)
             decks.append((doc["decks"][i]["catalog_id"], doc["decks"][1 - i]["catalog_id"]))
             game_id = run_secret.game_id(0)
             self.assertEqual(doc["engine"]["command"][-4:], ["--basilisk-deep", "--match-clock",
                                                               str(self.path), game_id])
             hub.game_start({"game_id": game_id, "seat": seat})
             on_game(Mock(to_json=lambda: dict(game_id=game_id, classification="natural", outcome="win",
-                                              reason="game_over", winner=seat)))
+                                              reason="game_over", winner="p1" if play_first_again else seat)))
 
         base = dict(engine={"command": []}, bots=[dict(name="basilisk-4", command=[])])
         with patch.object(host, "Bridge", return_value=bridge), patch.object(session.runner, "run_tournament", run), \
@@ -345,6 +352,9 @@ class MatchTests(unittest.TestCase):
                                              name="match", shown="Basilisk 4")
         self.assertEqual(code, 0)
         self.assertEqual(decks[0], decks[1])
-        receipt = History(self.root).overview("local2")["receipt"]["match"]
-        self.assertEqual((receipt["reason"], receipt["winner"], receipt["human_wins"]), ("wins", "human", 2))
+        game = History(self.root).overview("local2")["receipt"]
+        self.assertEqual(game["human_seat"], "p0" if play_first_again else "p1")
+        receipt = game["match"]
+        side = "bot" if play_first_again else "human"
+        self.assertEqual((receipt["reason"], receipt["winner"], receipt[side + "_wins"]), ("wins", side, 2))
         self.assertEqual({k: v for k, v in receipt.items() if k != "match_id"}, clock.snapshot(self.path))

@@ -14,10 +14,10 @@ Spellbench for Windows x64
 3. Pick both decks or leave them on Burn and Same as mine. Use View
    deck lists to see the cards. Click Start game. First use downloads
    Manabrew from GitHub (60 MiB), then your opening hand appears.
-4. With Basilisk 3 or 4, choose Keep or Mulligan. After a redraw, select
-   the cards to put on the bottom and confirm. Then decide whether to
-   keep the smaller hand or mulligan again. Basilisk 1 and 2 start with
-   seven cards and offer fewer chances to respond.
+4. With Basilisk 3 or 4, choose Keep or Mulligan on each new seven.
+   Once you keep, put one card on the bottom for each mulligan you
+   took and confirm. Basilisk 1 and 2 start with seven cards and
+   offer fewer chances to respond.
 5. Hover to check a card, then click to play it. Try a Mountain first
    with Burn. Hand list shows cards by name. To target a player, click
    their portrait. Use the orange button to pass or advance. It can
@@ -36,9 +36,12 @@ match, even if you are ahead. Your clock keeps running if you leave
 during your decision. Display pauses, Autopass countdowns and breaks
 between games are free. Full control puts you back on the clock.
 
-Click Play next game to continue. You keep the same decks without
-sideboarding and alternate who starts. The first player to two wins
-takes the match. After three games the higher score wins. A tie is a draw.
+You start game one. If you lose, click Play first or Draw first to
+start the next game. Draw first means you play second. If you win,
+Basilisk plays first when you click Play next game. After a draw, the
+same player chooses again. Decks stay fixed with no sideboarding.
+Two wins take the match. After three games the higher score wins.
+A tie is a draw.
 
 If the browser doesn't open or you close the tab, copy the local
 http://127.0.0.1 address from the launcher into Chrome or Edge.

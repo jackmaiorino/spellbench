@@ -30,6 +30,7 @@ class LocalRoom:
         self.human_deck = human_deck
         self.finished_id: str | None = None
         self.round = 1
+        self.human_first = True
         self.match_snapshot = match_snapshot
         self.max_games = 3 if match_snapshot is not None else max_games
         self._match_bot_deck = None
@@ -162,9 +163,10 @@ class LocalRoom:
             return False
         return self.match_snapshot is None or (
             match is not None and match["game"] == self.round and not match["over"] and match["active"] is None
+            and match.get("chooser") in ("human", "bot")
         )
 
-    def rematch(self, game_id: str, human_deck: str) -> None:
+    def rematch(self, game_id: str, human_deck: str, *, play_first: bool | None = None) -> None:
         with self.lock:
             if human_deck not in self.choices:
                 raise ValueError("Pick a supported deck for the next game.")
@@ -173,8 +175,18 @@ class LocalRoom:
                 raise ValueError("Wait for this game to finish saving before playing again.")
             if self.match_snapshot and self.human_deck != human_deck:
                 raise ValueError("Keep the same deck throughout a best-of-three match.")
-            if not self.can_rematch(self.match_snapshot() if self.match_snapshot else None):
+            match = self.match_snapshot() if self.match_snapshot else None
+            if not self.can_rematch(match):
                 raise ValueError("This table is complete or unavailable. Choose Change setup to play more games.")
+            if match and match["chooser"] == "human":
+                if type(play_first) is not bool:
+                    raise ValueError("Choose whether to play first or draw first.")
+                self.human_first = play_first
+            else:
+                if play_first is not None:
+                    raise ValueError("You cannot choose the starting player for this game.")
+                # Basilisk always takes the play when it chooses. Single games still alternate.
+                self.human_first = False if match else not self.human_first
             self.human_deck = human_deck
             self.finished_id = None
             self.round += 1
@@ -208,8 +220,11 @@ class LocalRoom:
         self.game = {"room_id": self.room["room_id"], "game_id": secrets.token_hex(12),
                      "player_order": [name, self.bot], "player_decks": deck_info, "starting_life": 20}
         self._update()
-        for who in (name, HOST_NAME):
-            self._send(who, "GameStarted", **self.game)
+        self._send(name, "GameStarted", **self.game)
+        # The stock client's player order is a stable identity mapping. Only the local host
+        # needs to know which engine seat the human will occupy in this match game.
+        order = {"human_first": self.human_first} if self.match_snapshot else {}
+        self._send(HOST_NAME, "GameStarted", **self.game, **order)
 
     def concede(self, game_id: str) -> None:
         """Forward the player's directive. Never apply a stale click to a rematch."""

@@ -354,7 +354,8 @@ class Bridge:
                 self.starting = False
                 picked = next((decks.catalog_id(d.get("deck_name") or (d.get("deck") or {}).get("name"))
                                for d in msg.get("player_decks") or [] if d.get("username") == self.human), None)
-                self.starts.put({"game_id": self.game_id, "human_pick": picked if picked is not None else self.human_pick,
+                order = {"human_first": msg["human_first"]} if type(msg.get("human_first")) is bool else {}
+                self.starts.put({**order, "game_id": self.game_id, "human_pick": picked if picked is not None else self.human_pick,
                                  "picked_name": next((d.get("deck_name") for d in msg.get("player_decks") or []
                                                       if d.get("username") == self.human), None)})
                 self._gone = None

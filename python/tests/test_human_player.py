@@ -303,14 +303,32 @@ def test_play_again_is_bound_to_the_saved_game_and_rechecks_the_deck(tmp_path):
         rematch = {"game_id": "first", "human_deck": "Faeries"}
         assert controller.status()["page"].endswith("?round=1") and controller.status()["can_rematch"]
         assert request("/rematch", body=rematch)[0] == 403
-        for invalid in ({"game_id": "old"}, {"human_deck": "Elves"}, {"human_deck": None}):
+        for invalid in ({"game_id": "old"}, {"human_deck": "Elves"}, {"human_deck": None}, {"play_first": True}):
             assert request("/rematch", auth, rematch | invalid)[0] == 400
         assert room.human_deck == "Burn" and room.round == 1
         assert request("/rematch", auth, rematch)[0] == 200
         assert controller.options == basilisk.Options(human_deck="Faeries")
         assert room.human_deck == "Faeries" and room.finished_id is None
         assert controller.status()["page"].endswith("?round=2")
+        assert controller.status()["human_first"] is False
         assert request("/rematch", auth, rematch)[0] == 400 and room.round == 2
+
+
+@pytest.mark.parametrize("play_first", [True, False])
+def test_last_game_loser_chooses_the_next_starting_player_before_the_deal(tmp_path, play_first):
+    controller = player.Controller(tmp_path, history.History(tmp_path), None)
+    controller.options = basilisk.Options(best_of_three=True)
+    match = {"game": 1, "active": None, "over": False, "chooser": "human"}
+    room = controller.room = LocalRoom("Basilisk 4", human_deck="Burn", match_snapshot=lambda: match)
+    room.finished_id = "first"
+    with local_player(controller) as request:
+        auth = {"X-Basilisk": re.search(rb'<script nonce="([a-f0-9]+)"', request("/")[2]).group(1).decode()}
+        rematch = {"game_id": "first", "human_deck": "Burn"}
+        for invalid in ({}, {"play_first": 0}, {"play_first": "false"}, {"game_id": "old", "play_first": True}):
+            assert request("/rematch", auth, rematch | invalid)[0] == 400
+        assert request("/rematch", auth, rematch | {"play_first": play_first})[0] == 200
+        assert controller.status()["human_first"] is play_first and room.round == 2
+        assert request("/rematch", auth, rematch | {"play_first": not play_first})[0] == 400
 
 
 def test_receipt_survives_clock_changes_without_sharing_local_relay_ids(tmp_path):

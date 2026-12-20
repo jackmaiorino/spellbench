@@ -19,7 +19,7 @@ from spellbench.human.advisor import Advisor, AdvisorError, scorer_argv, softmax
 from spellbench.human.server import ADVISED_NOTE, Hub
 
 from test_human_manabrew import bridge_in_game
-from test_human_manabrew_london import ME, mulligan_decision, pending_of
+from test_human_manabrew_london import ME, after_keep, bottom_decision, mulligan_decision, pending_of
 
 FAKE = Path(__file__).resolve().parents[2] / "integrations" / "mtg_kernel" / "tests" / "fake_scorer.py"
 CONTRACT = "c4af415a3b0cf1e9c9960dbe2bc2d134c63e9f08206a9a364e113121fea5538b"
@@ -119,6 +119,22 @@ def test_a_scorer_that_never_becomes_ready_or_dies_is_an_advisor_error(advisor) 
     one.read("g-1", decision, model_input([0, 1]))
     with pytest.raises(AdvisorError):
         one.read("g-1", decision, model_input([0, 1]))
+
+
+def test_bottom_advice_is_hidden_until_the_person_keeps_the_redraw(advisor) -> None:
+    hub = Hub(advisor=advisor("argmax"))
+    hub.game_start({"game_id": "g-1", "seat": ME})
+    decision = bottom_decision(0, 1, hand=list(range(7)))
+    started = ask(hub, advised(decision, model_input(list(range(7)))))
+    assert hub.advice is None
+    pending = after_keep(hub, hub.pending)
+    assert hub.wait_reads(10)
+    assert hub.advice["seq"] == pending["seq"] and hub.advice["rows"]
+    assert all(row["text"].startswith("Bottom ") for row in hub.advice["rows"])
+    hub.answer_with(pending["seq"], 4)
+    started["thread"].join(timeout=3)
+    assert started["result"]["answer"] == 4
+    hub.close_advisor()
 
 
 def test_the_person_sees_the_read_with_their_own_choice_texts_and_the_record_keeps_it(advisor, tmp_path) -> None:

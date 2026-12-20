@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Mapping
 from urllib.parse import parse_qs, urlparse
 
-from . import narrate, text
+from . import london, narrate, text
 from .advisor import FLAT_EXTENSIONS, Advisor, AdvisorError
 
 if TYPE_CHECKING:
@@ -326,9 +326,6 @@ class Conceded(RuntimeError):
 # Said first in every game of a session with an advisor (its identity is in each game's record header).
 ADVISED_NOTE = ("Advisor on: {label} shows how it weighs your choices. This is advised play, not a measure of your "
                 "unassisted play.")
-# Said at the put-back prompt (in the log, and in the description of the plain selection used when the Manabrew prompt
-# cannot be built): the engine puts the cards back right after the new seven are drawn, before the next Keep or
-# Mulligan choice (a real table asks Keep or Mulligan first). It is the order the bots trained on.
 FULL_PRIORITY_NOTE = ("Full priority: you get priority in every step, and while your own spell is on the stack. The bot "
                       "plays as it trained: it does NOT respond to anything you do in upkeep, draw, beginning of "
                       "combat, combat damage, end of combat or the end step (so a spell you cast there cannot be "
@@ -348,8 +345,7 @@ ORDER_FIRST = {"library": "first = closest to the top of the library", "graveyar
 # Purposes of an ``order_pick`` the person orders in one step (``reorder``) with ``auto_graveyard_order``: card orders.
 # Trigger orders and the mulligan put-back have screens of their own.
 REORDER_PURPOSES = frozenset({"other", "library_top", "library_bottom", "arrangement"})
-PUT_BACK_NOTE = ("Put cards back now: this engine bottoms them right after the new seven are drawn, then asks Keep or "
-                 "Mulligan on the smaller hand (real tables ask Keep or Mulligan first, then bottom).")
+PUT_BACK_NOTE = "Put one card on the bottom of your library for each mulligan you took."
 # The person's pass-to-end mode (``Hub.pass_to_opponent_end``): its log lines, and why it ended (the client shows the key).
 PASS_MODE_ON = ("Passing for you until the opponent's end step. It stops for any spell, ability or attack of theirs "
                 "and for any choice you have to make.")
@@ -447,6 +443,7 @@ class Hub:
         self.pending: dict[str, Any] | None = None
         self.answer: int | None = None
         self.seq = 0
+        self._opening_choice: london.OpeningChoice | None = None
         self.plan: dict[str, Any] | None = None
         self.skip: dict[str, Any] | None = None  # {"turn", "active", "hard"}
         self.exhaust_stack = False  # pass every priority until the stack is empty (the client's "end turn" on a stack)
@@ -578,6 +575,7 @@ class Hub:
                 self._note("game", GRAVEYARD_ORDER_ASKED_NOTE.format(cards=", ".join(self.graveyard_readers))
                            if self.graveyard_readers else GRAVEYARD_ORDER_NOTE)
             self.plan = self.skip = self.game_over = None
+            self._opening_choice = None
             self._arranged_group, self._arranged = None, {}
             self.exhaust_stack, self.exhaust_ids = False, frozenset()
             self.hold = self.auto_attack_group = self.forced_attack_group = self.passed_at = self.pending_key = None
@@ -633,6 +631,7 @@ class Hub:
                                f" ({how})")
             self._write({"kind": "game_over", "terminal": terminal, "result": result})
             self._history_game = self._history_game_id = None
+            self._opening_choice = None
             self._drop_reads()
             if self._log_file is not None:
                 self._log_file.close()
@@ -710,21 +709,22 @@ class Hub:
             started = time.monotonic()
             how, candidate_id = self._begin(decision, request.get("clock") or {}, model_input=model_input,
                                             game_id=request.get("game_id"), line=line)
+            if how == "redraw":
+                # This first answer is for the display only. Never submit its id to the engine or the history.
+                keep = bool(self._wait_for_answer()[0])
+                group = decision["group"]
+                self._opening_choice = london.OpeningChoice(decision["acting_seat"], group["group_id"],
+                                                            group["substep_count"], keep)
+                if keep:
+                    self._ask(decision, model_input, request.get("game_id"), line)
+                else:
+                    # The entire hand will be shuffled back. Do not ask, hint at or display these bottom picks.
+                    how, candidate_id = "auto_order", decision["candidates"][0]["candidate_id"]
             chosen_text = None
             advice = None
             if candidate_id is None:
                 seq = self.pending["seq"]
-                while self.answer is None or self.pending is None:
-                    left = None if self._prompt_deadline is None else (self._prompt_deadline - time.monotonic_ns()) / 1e9
-                    if left is not None and left <= 0:
-                        self.concede("forfeit:timeout")
-                    else:
-                        self.cond.wait(left)
-                    if self.pending is None:  # the game ended underneath (host adjudication, or the person's concession)
-                        if self.conceded is not None and self.game is not None and self.game.get("game_id") == self.conceded:
-                            raise Conceded("conceded")
-                        raise RuntimeError("decision withdrawn")
-                candidate_id, how, chosen_text = self._take_answer()
+                candidate_id, how, chosen_text = self._wait_for_answer()
                 # the read of this decision as it stands now (its scores may still be on their way: then the record
                 # says so, and the panel's list fills in when they come)
                 advice = self.advice if self.advice is not None and self.advice.get("seq") == seq else None
@@ -735,6 +735,19 @@ class Hub:
             return self._conclude(decision, how, candidate_id, chosen_text, started, advice,
                                   game_id=request.get("game_id"))
 
+    def _wait_for_answer(self) -> tuple[int, str, str | None]:
+        while self.answer is None or self.pending is None:
+            left = None if self._prompt_deadline is None else (self._prompt_deadline - time.monotonic_ns()) / 1e9
+            if left is not None and left <= 0:
+                self.concede("forfeit:timeout")
+            else:
+                self.cond.wait(left)
+            if self.pending is None:  # the game ended underneath (host adjudication, or the person's concession)
+                if self.conceded is not None and self.game is not None and self.game.get("game_id") == self.conceded:
+                    raise Conceded("conceded")
+                raise RuntimeError("decision withdrawn")
+        return self._take_answer()
+
     def _begin(self, decision: Mapping[str, Any], clock: Mapping[str, Any], *, model_input: Any = None,
                game_id: Any = None, line: Any = None) -> tuple[str, int | None]:
         """Take in a decision. Returns how it is answered without the person and the candidate, or ``(how, None)``
@@ -742,6 +755,17 @@ class Hub:
         ``pass_with`` or ``plan_with``)."""
         if self.conceded is not None and self.game is not None and self.game.get("game_id") == self.conceded:
             raise Conceded(self.game_over.get("reason") if self.game_over else "conceded")
+        choice = self._opening_choice
+        if choice is not None:
+            if choice.next_bottom(decision):
+                if not choice.keep:
+                    return "auto_order", decision["candidates"][0]["candidate_id"]
+            else:
+                self._opening_choice = None
+                announcement = choice.announcement(decision)
+                if announcement is not None:
+                    self.plan = None
+                    return "plan", announcement
         self._absorb(decision, clock)
         observation = decision.get("observation") or {}
         stack = stack_ids(observation)
@@ -790,15 +814,26 @@ class Hub:
             self._expire_declaration(observation)
             self._pass_mode_asked(decision)
             self._priority_note(decision)
-            self.seq += 1
-            self.pending = self._view(decision)
-            if self.pending.get("screen") == "bottom":
-                self._note("game", PUT_BACK_NOTE)
-            self.pending_key = position_key(decision)
-            self.answer = None
-            self.advice = self._advise(decision, model_input, game_id, line)
-            self._bump()
+            if (decision.get("context") or {}).get("purpose") == "mulligan_bottom":
+                redraw = london.redraw(decision, (self.game or {}).get("seat"))
+                if redraw is not None:
+                    self._ask(redraw, None, game_id, None, local=True)
+                    return "redraw", None
+            self._ask(decision, model_input, game_id, line)
         return how, candidate_id
+
+    def _ask(self, decision: Mapping[str, Any], model_input: Any, game_id: Any, line: Any, *, local: bool = False) -> None:
+        self.seq += 1
+        self.pending = self._view(decision)
+        if local:
+            count = decision["candidates"][0]["semantic"]["mulligans_taken"]
+            self.pending["hint"] = f"Keep {7 - count} and choose which cards to put back, or draw a new seven."
+        elif self.pending.get("screen") == "bottom":
+            self._note("game", PUT_BACK_NOTE)
+        self.pending_key = position_key(decision)
+        self.answer = None
+        self.advice = None if local else self._advise(decision, model_input, game_id, line)
+        self._bump()
 
     def _advise(self, decision: Mapping[str, Any], model_input: Any, game_id: Any,
                 line: Any = None) -> dict[str, Any] | None:
@@ -1220,8 +1255,7 @@ class Hub:
                 size = 7 - taken
                 more = taken - opening[key]
                 what = "a mulligan" if more == 1 else f"{more} more mulligans"
-                self._note(who, f"{name} {what} (now {taken} taken: draws seven, puts {taken} on the bottom, "
-                                f"{size} cards if kept)", header=False)
+                self._note(who, f"{name} {what} (now {taken} taken, {size} cards if kept)", header=False)
                 opening[key] = taken
         if (observation.get("turn") or 0) >= 1:
             opening["done"] = True
@@ -1626,7 +1660,7 @@ class Hub:
     def _open_prompt(self) -> dict[str, Any] | None:
         # While choose() wakes, a duplicate packet can still have the same
         # sequence. The accepted answer has already stopped the match clock.
-        if self.match_clock and self.answer is not None:
+        if self.answer is not None:
             return None
         return self.pending
 

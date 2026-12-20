@@ -125,7 +125,7 @@ dialog::backdrop{background:#030910bd}
 #next{display:flex;align-items:center;gap:16px;margin-top:18px;padding-top:18px;border-top:1px solid var(--line);text-align:left}
 #next label{flex:1}
 #next .primary{width:auto;align-self:end;margin:0;font-size:15px;padding:10px 25px}
-#next label[hidden]+.primary{width:100%}
+#next label[hidden]~.primary{flex:1}
 #change{margin-top:10px}
 #saved .export{margin-top:14px}
 #result{flex:1;overflow:auto;display:flex;padding:20px;background:radial-gradient(ellipse at 50% 0,#173341,transparent 68%),var(--bg)}
@@ -247,6 +247,7 @@ dialog::backdrop{background:#030910bd}
       <div id="next">
         <label><span class="field">Your next deck</span><select id="againDeck"></select></label>
         <button class="primary" id="again">Play again</button>
+        <button class="primary" id="drawFirst" hidden>Draw first</button>
       </div>
       <p class="sub" id="seat"></p>
       <button class="link" id="change">Change setup</button>
@@ -257,7 +258,7 @@ dialog::backdrop{background:#030910bd}
 <dialog id="controls" aria-labelledby="how">
   <div class="between"><h2 id="how">How to play</h2><button class="small dismiss">Close</button></div>
   <h3>Opening hand</h3>
-  <p>With Basilisk 3 or 4, choose <strong>Keep</strong> or <strong>Mulligan</strong>. After each redraw, select the cards to put on the bottom and confirm. Then you can keep the smaller hand or mulligan again. Basilisk 1 and 2 start with seven cards.</p>
+  <p>With Basilisk 3 or 4, choose <strong>Keep</strong> or <strong>Mulligan</strong>. Each mulligan gives you a fresh seven. Once you keep, put one card on the bottom for each mulligan you took. Basilisk 1 and 2 start with seven cards.</p>
   <h3>Cards and targets</h3>
   <p>Cards can extend below the screen. Hover to enlarge one, check its name and click to play it. You can also open <strong>Hand list</strong> to inspect or play cards by name. Click outside the list to close it. The game can pay mana automatically. To target a player, click their portrait. Check the lower-right panel for any confirmation.</p>
   <h3>Pass priority</h3>
@@ -265,7 +266,7 @@ dialog::backdrop{background:#030910bd}
   <h3>Combat</h3>
   <p>Click each attacker, then its target. Use the single sword marked <strong>Attack</strong> when you hover, or press <kbd>Space</kbd> to confirm. To block, select a blocker and the attacker it will block, then confirm.</p>
   <h3>Best of three</h3>
-  <p>Choose Basilisk 4 with Fast or Deep search. Win twice or lead after three games to win the match. You play first, then alternate. Decks stay fixed, including a random pick. There’s no sideboarding.</p>
+  <p>Choose Basilisk 4 with Fast or Deep search. Win twice or lead after three games to win the match. You start game one. After a loss, choose <strong>Play first</strong> or <strong>Draw first</strong> for the next game. Basilisk chooses to play first after a loss. After a draw, the same player chooses again. Decks stay fixed, including a random pick. There’s no sideboarding.</p>
   <p>Each player gets __BANK_MINUTES__ minutes for the entire match. The arrow marks the running clock. There’s no increment. Running out of time loses the match, even if you’re ahead.</p>
   <p>Your clock pauses during Autopass countdowns. Full control puts you back on the clock. If you disconnect during a decision, your clock runs until you return or the game ends.</p>
   <h3>Return to a game</h3>
@@ -509,6 +510,7 @@ async function exportGames() {
   document.querySelectorAll(".export").forEach(b=>b.disabled=false);
   if(!historyDialog.open) toast(d.textContent);
 }
+const drawFirst=byId("drawFirst");
 let lockedDeck=null, unfinishedMatch=false;
 function showResult(s,r,match) {
   const practice=s.options.mode==="practice", timed=s.options.best_of_three;
@@ -528,16 +530,19 @@ function showResult(s,r,match) {
   lockedDeck=timed?s.options.human_deck:null;
   againDeck.parentElement.hidden=!!timed;
   if(!timed) choose(againDeck,decks[s.options.model],s.options.human_deck);
-  again.textContent=timed?"Play next game":"Play again";
+  const chooseOrder=timed && s.can_rematch && match?.chooser==="human";
+  again.textContent=chooseOrder?"Play first":timed?"Play next game":"Play again";
+  drawFirst.hidden=!chooseOrder;
   byId("next").hidden=!s.can_rematch;
-  const first=s.round%2?"Basilisk plays first next game.":"You play first next game.";
-  byId("seat").textContent=s.can_rematch?first+(timed?" Decks and clocks carry over.":""):
+  const first=timed||s.human_first?"Basilisk plays first next game.":"You play first next game.";
+  const order=chooseOrder?"Choose who starts. Draw first means you play second.":first;
+  byId("seat").textContent=s.can_rematch?order+(timed?" Decks and clocks carry over.":""):
     (timed && s.running && !match?.over?"Waiting for match status…":"Choose Change setup to start a new matchup.");
   byId("change").textContent=unfinishedMatch?"Leave match":"Change setup";
-  again.disabled=false;
+  again.disabled=drawFirst.disabled=false;
 }
 const instructions={
-  mulliganPutBack:"Select the cards to put on the bottom and confirm. You can still mulligan again.",
+  mulliganPutBack:"Select one card per mulligan to put on the bottom, then confirm.",
   chooseAttackers:"Select each attacker and its target. Confirm with the single sword or Space.",
   chooseBlockers:"Select blockers and the attackers they block, then confirm.",
   chooseBoardTargets:"Select a card or player portrait, then check the lower-right panel to confirm."
@@ -603,7 +608,7 @@ async function syncStatus() {
     byId("back").hidden=s.in_game || result;
     byId("vs").textContent="Basilisk "+opts.model+" · "+names[opts.policy];
     byId("tag").textContent=s.saving?"Saving game…":(opts.mode==="practice"?"Practice":"Eval · No suggestions");
-    byId("matchup").textContent=s.matchup?s.matchup.join(" vs ")+" · "+(s.round%2?"You play first":"Basilisk plays first"):
+    byId("matchup").textContent=s.matchup?s.matchup.join(" vs ")+" · "+(s.human_first?"You play first":"Basilisk plays first"):
       (s.page&&!s.finished_id&&!s.saving?"Opening table…":"");
     updatePrompt(s);
   } catch(e) {
@@ -639,14 +644,16 @@ byId("concede").onclick=async()=>{
   if(!game_id||!confirm("Concede this game? Your history will list it separately from finished games."))return;
   try{await api("/concede",{game_id});await syncStatus()}catch(e){toast(e.message)}
 };
-again.onclick=async()=>{
+async function nextGame(playFirst) {
   if(!finishedId||again.disabled) return;
-  again.disabled=true;
+  again.disabled=drawFirst.disabled=true;
   try {
-    await api("/rematch",{game_id:finishedId,human_deck:lockedDeck || againDeck.value});
+    await api("/rematch",{game_id:finishedId,human_deck:lockedDeck || againDeck.value,play_first:playFirst});
     await syncStatus();
-  }catch(e){again.disabled=false;toast(e.message)}
-};
+  }catch(e){again.disabled=drawFirst.disabled=false;toast(e.message)}
+}
+again.onclick=()=>nextGame(drawFirst.hidden?undefined:true);
+drawFirst.onclick=()=>nextGame(false);
 byId("change").onclick=byId("back").onclick=async()=>{
   if(unfinishedMatch && !confirm("Leave this match and return to setup? Saved games stay in history. You can’t resume the match.")) return;
   try {await api("/stop",{});await syncStatus()}catch(e){toast(e.message)}

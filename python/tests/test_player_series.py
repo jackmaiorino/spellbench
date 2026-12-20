@@ -72,8 +72,71 @@ class PlayerSeries(unittest.TestCase):
         game = self.room.game["game_id"]
         self.clock.start_game(game)
         attempt = self.writer.start(**self.options.profile(self.data), human_deck="Burn", opponent_deck="Spy",
-                                    human_seat="p1" if self.room.round == 2 else "p0", local_game_id=game)
+                                    human_seat="p0" if self.room.human_first else "p1", local_game_id=game)
         return game, attempt
+
+    def finish_round(self, winner):
+        game, attempt = self.begin()
+        human = "p0" if self.room.human_first else "p1"
+        bot = "p1" if self.room.human_first else "p0"
+        self.clock.end_game(game)
+        self.room._message(HOST_NAME, {"type": "EndGame", "game_id": game})
+        receipt = self.clock.finish(game, winner)
+        self.assertNotIn("chooser", receipt)
+        self.writer.finish(attempt, classification="natural", reason="game_over",
+                           winner={"human": human, "bot": bot, None: None}[winner], match=receipt)
+        return game
+
+    def test_after_a_loss_choose_before_dealing_and_never_change_the_fixed_lobby_order(self):
+        game = self.finish_round("bot")
+        self.assertEqual(self.controller.status()["match"]["chooser"], "human")
+        for invalid in (None, 0, 1, "false", []):
+            with self.assertRaisesRegex(ValueError, "play first or draw first"):
+                self.controller.rematch(game, "Burn", play_first=invalid)
+        self.assertEqual(self.room.round, 1)
+        self.controller.rematch(game, "Burn", play_first=True)
+        with self.assertRaises(ValueError):
+            self.controller.rematch(game, "Burn", play_first=False)
+        with patch.object(self.room, "_send") as sent:
+            game = self.finish_round("human")
+        starts = {c.args[0]: c.kwargs for c in sent.call_args_list if c.args[1] == "GameStarted"}
+        self.assertTrue(starts[HOST_NAME]["human_first"])
+        self.assertNotIn("human_first", starts["Guest"])
+        self.assertEqual(starts["Guest"]["player_order"], ["Guest", self.room.bot])
+        self.assertEqual(self.controller.history.overview(game)["receipt"]["human_seat"], "p0")
+        self.assertEqual(self.controller.status()["match"]["chooser"], "bot")
+        with self.assertRaisesRegex(ValueError, "cannot choose"):
+            self.controller.rematch(game, "Burn", play_first=True)
+        self.controller.rematch(game, "Burn")
+        self.assertFalse(self.controller.status()["human_first"])
+        self.assertEqual(self.room.round, 3)
+
+    def test_draw_keeps_the_chooser_even_when_they_played_second(self):
+        game = self.finish_round("bot")
+        self.controller.rematch(game, "Burn", play_first=False)
+        self.assertFalse(self.controller.status()["human_first"])
+        game = self.finish_round(None)
+        self.assertEqual(self.controller.status()["match"]["chooser"], "human")
+        self.controller.rematch(game, "Burn", play_first=True)
+        self.assertTrue(self.controller.status()["human_first"])
+        self.finish_round("human")
+        self.assertFalse(self.controller.status()["can_rematch"])
+
+    def test_bot_keeps_the_choice_after_a_draw(self):
+        game = self.finish_round("human")
+        self.controller.rematch(game, "Burn")
+        game = self.finish_round(None)
+        self.assertEqual(self.controller.status()["match"]["chooser"], "bot")
+        self.controller.rematch(game, "Burn")
+        self.assertFalse(self.controller.status()["human_first"])
+
+    def test_human_can_take_the_draw_in_game_three_after_winning_then_losing(self):
+        game = self.finish_round("human")
+        self.controller.rematch(game, "Burn")
+        game = self.finish_round("bot")
+        self.assertEqual(self.controller.status()["match"]["chooser"], "human")
+        self.controller.rematch(game, "Burn", play_first=False)
+        self.assertFalse(self.controller.status()["human_first"])
 
     def test_locked_decks_rematch_save_race_and_early_clinch(self):
         for number in (1, 2):
@@ -96,7 +159,7 @@ class PlayerSeries(unittest.TestCase):
                         self.controller.rematch(game, "Burn")
                 with self.assertRaises(ValueError):
                     self.controller.rematch(game, "Affinity")
-                self.controller.rematch(game, "Burn")
+                self.controller.rematch(game, "Burn", play_first=False)
                 self.deal("Affinity")
                 self.assertIsNone(self.room.game)
             with self.assertRaises(ValueError):

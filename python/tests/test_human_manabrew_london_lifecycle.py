@@ -52,7 +52,18 @@ def test_the_pregame_prompts_reach_the_client_and_the_held_log_is_resent_after_t
     assert sent and sent[0].startswith("TEST MODE: pregame banner")  # every opening line, in order, once
     again = pending_of(hub, bottom_decision(0, 1, hand=list(range(7)), group_id=1))
     bridge._push(hub.state())
-    assert prompt_types(bridge)[-1] == "mulliganPutBack"
+    assert prompt_types(bridge) == ["mulligan", "mulligan"]
+    redraw_id = bridge.prompt["id"]
+    keep = {"kind": "response", "promptId": redraw_id,
+            "action": {"type": "mulligan", "output": {"type": "mulliganDecision", "keep": True}}}
+    bridge._on_response("human", keep)
+    with hub.cond:
+        assert hub.cond.wait_for(lambda: hub.pending and hub.pending["screen"] == "bottom", timeout=3)
+    bridge._push(hub.state())
+    assert prompt_types(bridge) == ["mulligan", "mulligan", "mulliganPutBack"]
+    assert bridge.prompt["id"] != redraw_id
+    bridge._on_response("human", keep)
+    assert errors(bridge)[-1]["code"] == "stalePrompt"
     assert PUT_BACK_NOTE in log_lines(bridge)
     # a card that is not in the hand and a wrong count: typed codes, no change to the engine's decision
     bridge._on_response("human", {"kind": "response", "promptId": bridge.prompt["id"],
@@ -62,8 +73,11 @@ def test_the_pregame_prompts_reach_the_client_and_the_held_log_is_resent_after_t
                                   "action": {"type": "mulliganPutBack",
                                              "output": {"type": "mulliganPutBackDecision", "cardIds": ["c1", "c2"]}}})
     assert [e["code"] for e in errors(bridge)[-2:]] == ["unknownActionId", "invalidShape"]
-    hub.answer_with(again["pending"]["seq"], 0)
+    bridge._on_response("human", {"kind": "response", "promptId": bridge.prompt["id"],
+                                  "action": {"type": "mulliganPutBack",
+                                             "output": {"type": "mulliganPutBackDecision", "cardIds": ["c3"]}}})
     again["thread"].join(timeout=5)
+    assert again["result"]["answer"] == 3
 
 
 def test_a_failure_while_the_keep_or_mulligan_prompt_is_open_is_a_fatal_envelope_and_a_recorded_loss(monkeypatch, capsys) -> None:
