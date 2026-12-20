@@ -115,30 +115,44 @@ _AUTOPASS = """
 """
 
 
-# Focus the stock client's keyboard-accessible hand list. In Practice, also
-# wait for the client's own Play/Cast buttons before showing a hand hint.
+# Follow the stock client's own visible hand order, including manual reordering.
+# In Practice, also wait for its Play/Cast buttons before showing a hand hint.
 # No game actions or suggestions are sent to the client.
 _BOARD = """
 (() => {
   const launcher = __LAUNCHER__;
   if (parent === window) return;
   const findHand = () => document.querySelector('nav[aria-label="Game board controls"] details > summary');
-  const ready = new MutationObserver(() => {
-    const hand = findHand();
-    if (!hand) return;
-    ready.disconnect();
-    parent.postMessage("board-ready", launcher);
+  let list;
+  const report = () => {
+    // There is one labelled button per card, even if no image loaded.
+    // Its accessible name is "<name>, in your hand, ...". Ignore action buttons.
+    const cards = Array.from(list.querySelectorAll("button[aria-label]"), button => {
+      const label = button.getAttribute("aria-label");
+      const end = label.indexOf(", in your hand");
+      return end > 0 ? label.slice(0, end) : "";
+    });
+    parent.postMessage({type: "hand-names", cards: cards.every(Boolean) ? cards : []}, launcher);
     if (__PRACTICE__) {
-      const list = hand.parentElement;
-      const report = () => {
-        const labels = Array.from(list.querySelectorAll("button"), b => b.textContent.trim());
-        parent.postMessage({type: "hand-actions", labels: labels.filter(s => /^(Play|Cast) /.test(s))}, launcher);
-      };
-      new MutationObserver(report).observe(list, {childList: true, subtree: true, characterData: true});
-      report();
+      const labels = Array.from(list.querySelectorAll("button"), b => b.textContent.trim());
+      parent.postMessage({type: "hand-actions", labels: labels.filter(s => /^(Play|Cast) /.test(s))}, launcher);
     }
-  });
-  ready.observe(document, {childList: true, subtree: true});
+  };
+  const changes = new MutationObserver(report);
+  new MutationObserver(() => {
+    if (list?.isConnected) return;
+    if (list) {
+      changes.disconnect();
+      list = null;
+      parent.postMessage("board-closed", launcher);
+    }
+    const hand = findHand();
+    if (!hand?.textContent.startsWith("Your hand")) return;
+    list = hand.parentElement;
+    changes.observe(list, {childList: true, subtree: true, characterData: true, attributeFilter: ["aria-label"]});
+    parent.postMessage("board-ready", launcher);
+    report();
+  }).observe(document, {childList: true, subtree: true});
   window.addEventListener("message", event => {
     if (event.origin !== launcher || event.source !== parent || event.data !== "show-hand") return;
     const hand = findHand();

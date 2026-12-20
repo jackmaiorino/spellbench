@@ -100,3 +100,39 @@ def test_launcher_counts_after_bottom_and_resets_between_games(tmp_path, mode, s
     assert status["suggestion"] is None
     room.game = None
     assert controller.status()["library"] is None
+
+
+@pytest.mark.parametrize("deck,engine,printed,total", [
+    ("Spy", "Troll of Khazad-dum", "Troll of Khazad-dûm", 1),
+    ("CawGates", "Lorien Revealed", "Lórien Revealed", 3),
+])
+def test_printed_names_match_art_lookups_and_keep_card_counts_and_actions(tmp_path, deck, engine, printed, total):
+    # Manabrew matches the accented names in its image responses. The engine keys stay in ASCII.
+    assert engine in decks.card_names(deck)
+    assert any(card["name"] == printed for card in decks.preset(deck)["cards"])
+    assert sum(card["identity"]["name"] == printed for card in decks.lobby_deck(deck)["cards"]) == total
+    obs = board()
+    original = creature("test", engine, ME, "hand")
+    obs["players"][0].update(hand=[original], hand_count=1, library_count=59)
+    state = envelope(obs)
+    dto = view.card_dto(original, SEATS, "hand")
+    assert original["card_name"] == engine and dto["identity"]["name"] == printed
+    assert dto["text"] == view.CARDS[engine]["text"] and dto["manaCost"]
+    assert view.card_dto(dict(original, face_down=True), SEATS, "hand")["identity"]["name"] == ""
+    left = decks.remaining_cards(deck, state)
+    assert left["exact"] and counts(left).get(printed, 0) == total - 1 and engine not in counts(left)
+    prompt = {"promptId": 14, "input": {"type": "chooseAction", "actions": [
+        {"type": "cast", "id": "7", "cardId": "test", "label": "Cast " + engine}]}}
+    room = LocalRoom("Basilisk 4", practice=True, human_deck=deck)
+    room.game = {"game_id": "art"}
+    room.replay["state"] = state
+    room._hand_labels(prompt)
+    assert prompt["input"]["actions"][0]["label"] == "Cast"
+    room.replay["prompt"] = {"prompt": prompt}
+    room.advice = {"seq": 14, "rows": [{"text": "Cast " + engine, "ids": [7]}]}
+    controller = player.Controller(tmp_path, history.History(tmp_path), None)
+    controller.options = basilisk.Options(mode="practice", human_deck=deck)
+    controller.room = room
+    status = controller.status()
+    assert status["hand_hint"] and status["suggestion"] == "Cast " + printed
+    assert room.advice["rows"][0]["text"] == "Cast " + engine

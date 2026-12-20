@@ -107,6 +107,15 @@ dialog::backdrop{background:#030910bd}
 #bar .group{flex-wrap:wrap;gap:8px}
 #bar button{padding:6px 10px}
 #tag{color:var(--mint)}
+#handNames{display:flex;flex:none;gap:4px;align-items:center;overflow-x:auto;scrollbar-width:thin;
+ padding:3px 10px;background:#0b1826;border-bottom:1px solid var(--line)}
+#handNames button{flex:none;font-size:13px;white-space:nowrap;padding:3px 8px;border-radius:5px;font-weight:500}
+#handNames button:focus-visible{outline-offset:-2px}
+#handNames span{color:var(--mint);font-size:12px;font-variant-numeric:tabular-nums;margin-right:7px}
+#cardReader{width:min(480px,95vw)}
+#readRules strong{display:block;margin:8px 0;color:var(--mint);font-size:14px}
+#readRules p{white-space:pre-line;line-height:1.5}
+#readRules h3{font-size:18px;padding-top:14px;border-top:1px solid var(--line)}
 #matchup{font-size:13px;color:var(--muted)}
 #clocks{display:flex;align-items:center;gap:7px;font-size:13px;font-variant-numeric:tabular-nums}
 .clock{display:flex;align-items:center;gap:5px;color:var(--muted);border:1px solid var(--line);border-radius:7px;padding:2px 7px;background:var(--bg)}
@@ -236,6 +245,7 @@ dialog::backdrop{background:#030910bd}
       <button class="small" id="back" hidden>Change setup</button>
     </div>
   </div>
+  <div id="handNames" role="group" aria-label="Your hand from left to right. Select a name to read the card." hidden></div>
   <div id="advice" aria-live="polite" hidden></div>
   <div id="instructions" role="status" hidden></div>
   <div id="result" hidden>
@@ -263,7 +273,7 @@ dialog::backdrop{background:#030910bd}
   <h3>Opening hand</h3>
   <p>With Basilisk 3 or 4, choose <strong>Keep</strong> or <strong>Mulligan</strong>. Each mulligan gives you a fresh seven. Once you keep, put one card on the bottom for each mulligan you took. Basilisk 1 and 2 start with seven cards.</p>
   <h3>Cards and targets</h3>
-  <p>Cards can extend below the screen. Hover to enlarge one, check its name and click to play it. You can also open <strong>Hand list</strong> to inspect or play cards by name. Click outside the list to close it. The game can pay mana automatically. To target a player, click their portrait. Check the lower-right panel for any confirmation.</p>
+  <p>The numbered names above the board follow your hand from left to right. Click a name to read the card even when its image is missing. To play it, click the card on the board or use <strong>Hand list</strong>. Click outside the list to close it. The game can pay mana automatically. To target a player, click their portrait. Check the lower-right panel for any confirmation.</p>
   <h3>Your library</h3>
   <p>Open <strong>Library</strong> to see the remaining copies of each card in alphabetical order. Counts use your starting deck and the cards you can see. Cards you put on the bottom still count. Opening the list doesn’t pause play or your clock.</p>
   <h3>Pass priority</h3>
@@ -285,6 +295,11 @@ dialog::backdrop{background:#030910bd}
   <label><span class="field" style="margin-top:16px">Preview a deck</span><select id="preview"></select></label>
   <ul id="cards" class="card-list"></ul>
   <p class="sub">Preview only. Choose your deck on the setup screen.</p>
+</dialog>
+<dialog id="cardReader" aria-labelledby="readName">
+  <div class="between"><h2 id="readName"></h2><button class="small dismiss">Close</button></div>
+  <div id="readRules"></div>
+  <p class="note">Reading only. To play a card, use Hand list or click it on the board. Your clock keeps running.</p>
 </dialog>
 <dialog id="libraryDialog" aria-labelledby="libraryTitle">
   <div class="between"><h2 id="libraryTitle">Your library</h2><button class="small dismiss">Close</button></div>
@@ -322,9 +337,57 @@ let wanted={human_deck:"Burn",deck:"mirror",policy:"fast",best_of_three:false};
 let lastHint=null, showHintAt=0, toastTimer;
 const hand=byId("hand");
 let boardReady=false, handActions=[];
+const handNames=byId("handNames"), cardReader=byId("cardReader"), printedCards=__CARDS__;
+let visibleNames=[];
+function readCard(name) {
+  // The player's local card catalog works without the art server. Reading never plays the card.
+  const names=name==="Sagu Wildling" ? [name,"Roost Seek"] :
+              name==="The Modern Age" ? [name,"Vector Glider"] : name.split(" // ");
+  byId("readName").textContent=names[0];
+  const body=byId("readRules");
+  body.replaceChildren();
+  for(const face of names) {
+    const info=printedCards[face];
+    if(!info) continue;
+    if(face!==names[0]) {
+      const title=document.createElement("h3");
+      title.textContent=face;
+      body.append(title);
+    }
+    const line=document.createElement("strong"), rules=document.createElement("p");
+    const stats=info.power!=null && info.toughness!=null ? info.power+"/"+info.toughness : "";
+    line.textContent=[info.mana_cost,info.type_line,stats].filter(Boolean).join(" · ");
+    rules.textContent=info.text;
+    body.append(line,rules);
+  }
+  cardReader.showModal();
+}
+function showHandNames(cards) {
+  if(visibleNames.length===cards.length && cards.every((name,i)=>name===visibleNames[i])) return;
+  if(cardReader.open) cardReader.close();
+  visibleNames=cards;
+  handNames.replaceChildren(...cards.map((name,i)=>{
+    const button=document.createElement("button"), index=document.createElement("span");
+    index.textContent=i+1;
+    button.append(index,name);
+    button.title="Read "+name;
+    button.onclick=()=>readCard(name);
+    return button;
+  }));
+  handNames.scrollLeft=0;
+  handNames.hidden=!cards.length;
+}
+function resetBoard() {
+  boardReady=false;
+  handActions=[];
+  showHandNames([]);
+}
 window.addEventListener("message",event=>{
   if(!table.hasAttribute("src") || event.source!==table.contentWindow || event.origin!==new URL(table.src).origin) return;
   if(event.data==="board-ready") boardReady=true;
+  if(event.data==="board-closed") resetBoard();
+  if(boardReady && event.data?.type==="hand-names" && Array.isArray(event.data.cards)
+      && event.data.cards.every(name=>typeof name==="string")) showHandNames(event.data.cards);
   if(event.data?.type==="hand-actions" && Array.isArray(event.data.labels)) handActions=event.data.labels;
   if(event.data==="hand-unavailable") toast("Wait for the board to open, then try Hand list again.");
 });
@@ -587,6 +650,7 @@ function updatePrompt(s) {
   const advice=byId("advice"), tip=byId("instructions");
   const active=s.in_game&&!s.saving, practice=s.options.mode==="practice";
   hand.hidden=!active||!boardReady;
+  handNames.hidden=hand.hidden||!visibleNames.length;
   const hint=practice && active && boardReady && s.suggestion ? s.game_id+"-"+s.prompt_id+"-"+s.suggestion : null;
   // Manabrew animates a draw or a resolution after the engine moves on.
   // Drop obsolete hints immediately and wait for the new decision to settle.
@@ -618,7 +682,7 @@ async function syncStatus() {
     if(lastPage==="" && (s.running||s.finished_id)) useOptions(opts);
     const result=!!s.finished_id, changed=s.page!==lastPage || s.in_game!==lastGame || s.finished_id!==finishedId;
     if(changed) {
-      if(s.page!==lastPage || result){boardReady=false;handActions=[]}
+      if(s.page!==lastPage || result) resetBoard();
       if(!s.page||result) {
         table.removeAttribute("src");
       } else if(s.page!==lastPage){

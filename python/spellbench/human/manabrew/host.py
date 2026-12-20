@@ -155,8 +155,9 @@ def _deck(name: str, decklist: list[Mapping[str, Any]]) -> dict[str, Any]:
     for entry in decklist:
         info = view.CARDS.get(entry["name"], {})
         types = (info.get("type_line") or "").split(" - ")[0].split()
+        card = view.printed_name(entry["name"])
         for _ in range(int(entry.get("count", 1))):
-            cards.append({"identity": {"id": entry["name"], "name": entry["name"], "setCode": "", "cardNumber": ""},
+            cards.append({"identity": {"id": card, "name": card, "setCode": "", "cardNumber": ""},
                           "uris": {}, "color": "", "colorIdentity": [], "manaCost": info.get("mana_cost", ""),
                           "cmc": 0, "types": types, "subtypes": [], "supertypes": [], "text": info.get("text", "")})
     return {"name": name, "format": "pauper", "cards": cards, "sideboard": []}

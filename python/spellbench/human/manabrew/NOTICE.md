@@ -17,7 +17,9 @@ by acting as a room host on a Manabrew relay. It contains no code from the Manab
   on the player's machine. See [Manabrew source](https://github.com/witchesofthehill/manabrew/tree/2c5829c8da3c857b083347584c14bc92d78241cf).
   The ZIP includes neither the client nor the upstream relay. The web application files are unchanged.
   The player supplies its own deployment configuration in `/config.js`. For a timed match it reports the
-  browser's Autopass setting to the local table so the countdown can run off the clock. No preferences
+  browser's Autopass setting to the local table so the countdown can run off the clock. The launcher
+  reads the visible card names in the client's accessible hand list to show them in the same order.
+  It displays card text from the local catalog even if images cannot load. No preferences
   are changed and the client still handles all choices. For the assets whose upstream mirror
   disallows loopback origins, it directs the client's browser fetches to Scryfall for the card back and set icons
   and to the local symbol cache for mana symbols.

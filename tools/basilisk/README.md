@@ -12,7 +12,9 @@ Pick a model, mode and both decks, then click **Start game**. Try Burn with
 **Same as mine**. **View deck lists** shows the cards. The first use downloads
 the stock web client from GitHub (60 MiB) and opens your hand directly.
 
-Click a card to play it, or use **Hand list** for the names and actions.
+The numbered names above the board follow your hand from left to right.
+Click a name to read its cost and rules even if the artwork fails to load.
+To play a card, click it on the board or use **Hand list**.
 The orange button passes priority or advances the turn. **Controls** explains
 targets, combat and mulligans. The browser and engines run on this computer.
 Use one browser tab. If you lose it, reopen the address from the launcher
@@ -248,8 +250,9 @@ revision alone cannot establish which binaries were supplied.
    folder. Run `python tools/basilisk/smoke.py "path\to\Basilisk-Windows-x64"`
    against that copy. It creates test records using a scripted human seat.
 4. Try the actual launcher in a clean folder at 1100 × 620 and on a larger
-   desktop. Start directly from setup, play a card using **Hand list** and
-   confirm an attack. Check Practice hints against visible choices and play
+   desktop. Start directly from setup. With card images unavailable, check
+   the numbered names against **Hand list** and read a card without playing it.
+   Play a card using **Hand list** and confirm an attack. Check Practice hints against visible choices and play
    an Eval game without hints. Reload mid-decision, then close and reopen the
    tab within 90 seconds. Verify the same game resumes and accepts a move.
    Rematch with a different deck and check who plays first. Confirm that the

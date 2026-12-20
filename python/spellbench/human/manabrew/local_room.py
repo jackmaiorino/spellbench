@@ -13,7 +13,7 @@ import secrets
 import threading
 from typing import Any, Callable
 
-from . import decks
+from . import decks, view
 from .host import HOST_NAME, PROTOCOL_VERSION, pool_deck
 
 
@@ -247,8 +247,9 @@ class LocalRoom:
                 for c in zone["cards"] if c.get("visibility") == "visible"}
         for action in choice["actions"]:
             name = hand.get(action.get("cardId"))
-            if name and action.get("type") == "cast" and action.get("label") in (f"Play {name}", f"Cast {name}"):
-                action["label"] = action["label"].split(" ", 1)[0]
+            label = view.printed_action(action.get("label") or "")
+            if name and action.get("type") == "cast" and label in (f"Play {name}", f"Cast {name}"):
+                action["label"] = label.split(" ", 1)[0]
 
     def _game_message(self, name: str, msg: dict[str, Any]) -> None:
         kind = msg["type"]

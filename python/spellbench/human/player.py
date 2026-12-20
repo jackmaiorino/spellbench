@@ -16,7 +16,7 @@ from pathlib import Path
 
 from .basilisk import LOOPBACK, Options
 from .history import History
-from .manabrew import decks
+from .manabrew import decks, view
 from .match_clock import BANK_MINUTES
 
 
@@ -168,7 +168,7 @@ class Controller:
                         if (advice and prompt.get("promptId") is not None and advice.get("seq") == prompt["promptId"]
                                 and advice.get("chosen") is None and advice.get("rows")):
                             top = advice["rows"][0]
-                            suggestion = top["text"]
+                            suggestion = view.printed_action(top["text"])
                             # LocalRoom shortens only simple, visible hand actions.
                             # Other casts (e.g. flashback) need no hand button.
                             ids = {str(cid) for cid in top.get("ids", ())}
@@ -190,9 +190,12 @@ def handler(player: Controller, origin: str):
     token = secrets.token_hex(24)
     template = Path(__file__).with_name("player.html").read_text(encoding="utf-8")
     presets = {n: Options(model=n, policy="sampled").choices for n in ("1", "2", "3", "4")}
-    lists = {name: [[entry["count"], entry["name"]] for entry in cards] for name, cards in decks.DECKS.items()}
+    lists = {name: [[entry["count"], view.printed_name(entry["name"])] for entry in cards]
+             for name, cards in decks.DECKS.items()}
+    rules = {view.printed_name(name): info for name, info in view.CARDS.items()}
     page = (template.replace("__TOKEN__", token).replace("__DECKS__", json.dumps(presets))
             .replace("__BANK_MINUTES__", str(BANK_MINUTES))
+            .replace("__CARDS__", json.dumps(rules).replace("<", r"\u003c"))
             .replace("__LISTS__", json.dumps(lists).replace("<", r"\u003c")).encode())
 
     class PlayerPage(BaseHTTPRequestHandler):

@@ -13,7 +13,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from .view import CARDS
+from .view import CARDS, printed_name
 
 DECKS: dict[str, list[dict[str, Any]]] = json.loads(
     Path(__file__).with_name("pauper_decks.json").read_text(encoding="utf-8"))["decks"]
@@ -43,7 +43,7 @@ def remaining_cards(deck: str, state: dict[str, Any]) -> dict[str, Any] | None:
     left = Counter()
     faces = {"Roost Seek": "Sagu Wildling", "Sagu Wildling // Roost Seek": "Sagu Wildling"}
     for entry in DECKS[deck]:
-        name = entry["name"]
+        name = printed_name(entry["name"])
         left[name] += entry["count"]
         for face in name.split(" // "):
             faces[face] = name
@@ -53,7 +53,7 @@ def remaining_cards(deck: str, state: dict[str, Any]) -> dict[str, Any] | None:
             return
         identity = card.get("identity", {})
         if not identity.get("isToken") and (name := identity.get("name")):
-            left[faces.get(name, name)] -= 1
+            left[faces.get(name, printed_name(name))] -= 1
 
     for zone in zones:
         if zone.get("zone") == "hand":
@@ -116,7 +116,7 @@ def preset(catalog: str) -> dict[str, Any]:
     for entry in DECKS[catalog]:
         info = CARDS.get(entry["name"], {})
         types = (info.get("type_line") or "").split(" - ")[0].replace("Token ", "").split()
-        cards.append({"name": entry["name"], "count": entry["count"], "set": "", "cardNumber": "",
+        cards.append({"name": printed_name(entry["name"]), "count": entry["count"], "set": "", "cardNumber": "",
                       "manaCost": info.get("mana_cost", ""), "types": types, "text": info.get("text", ""),
                       "uris": {}})
     lands = {"Mountain", "Forest", "Island", "Swamp", "Plains", "Snow-Covered Forest"}
@@ -135,8 +135,9 @@ def lobby_deck(catalog: str) -> dict[str, Any]:
     cards = []
     for entry in DECKS[catalog]:
         info = CARDS.get(entry["name"], {})
+        name = printed_name(entry["name"])
         for _ in range(int(entry["count"])):
-            cards.append({"identity": {"id": entry["name"], "name": entry["name"], "setCode": "", "cardNumber": ""},
+            cards.append({"identity": {"id": name, "name": name, "setCode": "", "cardNumber": ""},
                           "uris": {}, "color": "", "colorIdentity": [], "manaCost": info.get("mana_cost", ""),
                           "cmc": 0, "types": [], "subtypes": [], "supertypes": [], "text": info.get("text", "")})
     return {"name": label(catalog), "format": "pauper", "cards": cards, "sideboard": []}

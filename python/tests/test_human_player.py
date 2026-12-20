@@ -112,6 +112,7 @@ def test_framed_table_only_relaxes_the_document_policy(monkeypatch, tmp_path, ti
             body = res.read()
             if path.endswith("config.js"):
                 assert origin.encode() in body and b"show-hand" in body and b"event.source !== parent" in body
+                assert b"hand-names" in body and b"button[aria-label]" in body
                 assert (b"manabrew.promptPreferences" in body) is timed
                 assert (b"BasiliskAutopass" in body) is timed
                 assert not timed or relay.encode() in body
@@ -258,6 +259,8 @@ def test_history_download_is_local_excludes_active_and_practice_and_survives_res
         assert b"Start game" in page and b"Hand list" in page and b"Play again" in page
         assert b"45 minutes each" in page and b"Autopass" in page and b"__BANK_MINUTES__" not in page
         assert b"__LISTS__" not in page and b"Lightning Bolt" in page and b"Join table" not in page
+        assert b"__CARDS__" not in page and b"handNames" in page and b"cardReader" in page
+        assert b"Roost Seek" in page and b"Swampcycling" in page
         assert "frame-ancestors 'none'" in headers["Content-Security-Policy"]
         token = re.search(rb'<script nonce="([a-f0-9]+)"', page).group(1).decode()
         auth = {"X-Basilisk": token}

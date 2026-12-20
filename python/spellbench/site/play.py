@@ -126,8 +126,9 @@ def body(repo: str) -> str:
         put one card on the bottom of your library for each mulligan. For example, after two mulligans,
         choose two cards to put back and confirm. You start with five.</p></li>
       <li><h3>Play your first turn</h3>
-        <p>If a card extends below the screen, hover to read it or use <strong>Hand list</strong> to play by name.
-        Click a Mountain to play it, then a spell to cast it. To target a player,
+        <p>The numbered names above the board match your hand from left to right.
+        Click a name to read a card even if the picture is missing. To play it, click the card on the
+        board or use <strong>Hand list</strong>. Try a Mountain, then a spell. To target a player,
         click their portrait. The orange button can say <strong>Pass</strong>, <strong>Go to attackers</strong>
         or <strong>End turn</strong>. Click <strong>Controls</strong> for help during a game.</p></li>
     </ol>

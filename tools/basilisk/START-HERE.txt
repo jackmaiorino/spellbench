@@ -18,9 +18,11 @@ Spellbench for Windows x64
    Once you keep, put one card on the bottom for each mulligan you
    took and confirm. Basilisk 1 and 2 start with seven cards and
    offer fewer chances to respond.
-5. Hover to check a card, then click to play it. Try a Mountain first
-   with Burn. Hand list shows cards by name. To target a player, click
-   their portrait. Use the orange button to pass or advance. It can
+5. The numbered names above the board match your hand from left to
+   right. Click a name to read the card, even without a picture.
+   Play it by clicking the card on the board or using Hand list.
+   Try a Mountain first with Burn. Click a player's portrait to target
+   them. Use the orange button to pass or advance. It can
    say Go to attackers or End turn. Click Controls for combat help.
 6. Autopass stops for creatures and other nonland mana sources.
    For Saruli Caretaker, choose a color, then click the creature
