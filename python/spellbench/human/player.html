@@ -93,9 +93,11 @@ dialog{color:var(--ink);width:min(660px,95vw);max-height:90dvh}
 dialog h3{font-size:15px;margin:18px 0 4px}
 dialog p{font-size:14px}
 kbd{color:var(--ink);font:inherit;border:1px solid #567287;border-radius:4px;padding:0 4px;white-space:nowrap}
-#cards{list-style:none;padding:0;columns:2;column-gap:20px}
-#cards li{break-inside:avoid;font-size:14px;line-height:1.8}
-#cards b{display:inline-block;color:var(--mint);width:2em}
+.card-list{list-style:none;padding:0;columns:2;column-gap:20px}
+.card-list li{break-inside:avoid;font-size:14px;line-height:1.8}
+.card-list b{display:inline-block;color:var(--mint);width:2em;font-variant-numeric:tabular-nums}
+#libraryCount{color:var(--mint);font-variant-numeric:tabular-nums}
+#libraryStatus{margin:12px 0 4px;color:var(--muted)}
 dialog::backdrop{background:#030910bd}
 #offline::backdrop{background:var(--bg)}
 #offline p{margin-top:12px}
@@ -150,7 +152,7 @@ dialog::backdrop{background:#030910bd}
 }
 @media(max-width:950px){#bar{font-size:13px}#bar .group{gap:5px}#bar button{padding:5px 7px}}
 @media(max-width:810px){.grid{grid-template-columns:1fr}.wrap{padding-inline:18px}.brand{font-size:16px}.group{gap:7px}.intro{font-size:15px}header small{display:none}}
-@media(max-width:500px){.options,.pickers{grid-template-columns:1fr}.pickers{gap:12px}.options span{padding:11px}.options small{margin-top:0}.brand svg{display:none}.wrap{padding-inline:12px}.panel{padding:17px}#cards{columns:1}#next .primary{padding:10px}#result{padding:10px}}
+@media(max-width:500px){.options,.pickers{grid-template-columns:1fr}.pickers{gap:12px}.options span{padding:11px}.options small{margin-top:0}.brand svg{display:none}.wrap{padding-inline:12px}.panel{padding:17px}.card-list{columns:1}#next .primary{padding:10px}#result{padding:10px}}
 </style>
 </head>
 <body>
@@ -227,6 +229,7 @@ dialog::backdrop{background:#030910bd}
     </div>
     <div class="group">
       <button class="small" id="hand" hidden>Hand list</button>
+      <button class="small" id="library" aria-haspopup="dialog" hidden>Library <span id="libraryCount"></span></button>
       <button class="small help">Controls</button>
       <button class="small history">Game history</button>
       <button class="small" id="concede" hidden>Concede</button>
@@ -261,9 +264,13 @@ dialog::backdrop{background:#030910bd}
   <p>With Basilisk 3 or 4, choose <strong>Keep</strong> or <strong>Mulligan</strong>. Each mulligan gives you a fresh seven. Once you keep, put one card on the bottom for each mulligan you took. Basilisk 1 and 2 start with seven cards.</p>
   <h3>Cards and targets</h3>
   <p>Cards can extend below the screen. Hover to enlarge one, check its name and click to play it. You can also open <strong>Hand list</strong> to inspect or play cards by name. Click outside the list to close it. The game can pay mana automatically. To target a player, click their portrait. Check the lower-right panel for any confirmation.</p>
+  <h3>Your library</h3>
+  <p>Open <strong>Library</strong> to see the remaining copies of each card in alphabetical order. Counts use your starting deck and the cards you can see. Cards you put on the bottom still count. Opening the list doesn’t pause play or your clock.</p>
   <h3>Pass priority</h3>
   <p>Use the orange button at the lower right. It can say <strong>Pass</strong>, <strong>Go to attackers</strong> or <strong>End turn</strong>. With the board focused, <kbd>Space</kbd> confirms the current action. Check the prompt before pressing it.</p>
-  <p>Need to tap a creature for mana before you can cast a spell? Click the board and press <kbd>Tab</kbd> to switch from <strong>Autopass</strong> to <strong>Full control</strong> before the countdown. Press <kbd>Tab</kbd> again to switch back.</p>
+  <p><strong>Autopass</strong> stops when you can use a creature or another nonland for mana. Click the board and press <kbd>Tab</kbd> for <strong>Full control</strong> to stop for lands too. Press <kbd>Tab</kbd> again to switch back. End turn and other passes you choose still apply.</p>
+  <h3>Using creatures for mana</h3>
+  <p>Some spells become available only after you make the mana. To use <strong>Saruli Caretaker</strong>, click it, pick a color, then click the other creature you want to tap. Use <strong>Cancel</strong> to go back before you tap it.</p>
   <h3>Combat</h3>
   <p>Click each attacker, then its target. Use the single sword marked <strong>Attack</strong> when you hover, or press <kbd>Space</kbd> to confirm. To block, select a blocker and the attacker it will block, then confirm.</p>
   <h3>Best of three</h3>
@@ -276,8 +283,14 @@ dialog::backdrop{background:#030910bd}
 <dialog id="deckLists" aria-labelledby="deckTitle">
   <div class="between"><h2 id="deckTitle">Starter decks</h2><button class="small dismiss">Close</button></div>
   <label><span class="field" style="margin-top:16px">Preview a deck</span><select id="preview"></select></label>
-  <ul id="cards"></ul>
+  <ul id="cards" class="card-list"></ul>
   <p class="sub">Preview only. Choose your deck on the setup screen.</p>
+</dialog>
+<dialog id="libraryDialog" aria-labelledby="libraryTitle">
+  <div class="between"><h2 id="libraryTitle">Your library</h2><button class="small dismiss">Close</button></div>
+  <p id="libraryStatus" role="status"></p>
+  <ul class="card-list" id="remaining"></ul>
+  <p class="sub">Based on your starting deck and visible cards. Listed alphabetically. Play continues while this is open.</p>
 </dialog>
 <dialog id="history" aria-labelledby="title">
   <div class="between"><h2 id="title">Game history</h2><button id="dismiss" class="small">Close</button></div>
@@ -378,19 +391,41 @@ for(const [select,key] of [[human,"human_deck"],[deck,"deck"],[policy,"policy"]]
   select.onchange=()=>{wanted[key]=select.value;updateForm()};
 }
 const preview=byId("preview");
-preview.onchange=()=>{
-  byId("cards").replaceChildren(...lists[preview.value].map(([count,name])=>{
+function listCards(id,rows) {
+  byId(id).replaceChildren(...rows.map(([count,name])=>{
     const li=document.createElement("li"), b=document.createElement("b");
     b.textContent=count;
     li.append(b," "+name);
     return li;
   }));
-};
+}
+preview.onchange=()=>listCards("cards",lists[preview.value]);
 byId("lists").onclick=()=>{
   choose(preview,decks[model.value],human.value);
   preview.onchange();
   byId("deckLists").showModal();
 };
+const libraryDialog=byId("libraryDialog"), libraryButton=byId("library");
+libraryButton.onclick=()=>libraryDialog.showModal();
+libraryDialog.onclose=()=>{if(!libraryButton.hidden) table.focus()};
+let lastLibrary="";
+function showLibrary(s) {
+  const data=s.game_id && !s.saving && s.library;
+  libraryButton.hidden=!data;
+  if(!data && libraryDialog.open) libraryDialog.close();
+  const key=data?JSON.stringify([s.game_id,data]):"";
+  if(lastLibrary===key) return;
+  lastLibrary=key;
+  byId("libraryCount").textContent=data?data.count:"";
+  listCards("remaining",data?.cards||[]);
+  let status="";
+  if(data) {
+    status=s.options.human_deck+" · "+data.count+(data.count===1?" card":" cards")+" remaining";
+    if(!data.cards) status+=". Only the total is available right now.";
+    else if(!data.exact) status+=". Some cards outside your library are unknown. Each count is the most you could have left.";
+  }
+  byId("libraryStatus").textContent=status;
+}
 function clockText(ms) {
   const seconds=Math.max(0,Math.ceil(ms/1000));
   return [Math.floor(seconds/60),seconds%60].map(n=>String(n).padStart(2,"0")).join(":");
@@ -564,7 +599,7 @@ function updatePrompt(s) {
     (s.suggestion==="Pass"?" · Use the orange next-step button.":"");
   if(!practice || !active) text="";
   if(advice.textContent!==text) advice.textContent=text;
-  const help=active && instructions[s.prompt_type] || "";
+  const help=active && (s.payment?s.payment+". Cancel to go back.":instructions[s.prompt_type]) || "";
   tip.hidden=!help;
   if(tip.textContent!==help) tip.textContent=help;
 }
@@ -605,6 +640,7 @@ async function syncStatus() {
     lastCanRematch=s.can_rematch;
     busy(s.running);
     showClocks(match,received);
+    showLibrary(s);
     byId("concede").hidden=!s.game_id;byId("concede").dataset.gameId=s.game_id||"";
     byId("back").hidden=s.in_game || result;
     byId("vs").textContent="Basilisk "+opts.model+" · "+names[opts.policy];
@@ -614,6 +650,7 @@ async function syncStatus() {
     updatePrompt(s);
   } catch(e) {
     showClocks(null);
+    showLibrary({});
     if(!offline.open) offline.showModal();
     disconnected=true;
     busy(true);

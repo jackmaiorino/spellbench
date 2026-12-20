@@ -159,7 +159,7 @@ def body(repo: str) -> str:
     and Basilisk will play first. After a draw, the same player chooses again.</p>
     <p>Decks stay fixed without sideboarding. The first player to two wins takes the match. After three games, the higher
     score wins and a tie is a draw. Setup, display pauses and breaks between games use no time.</p>
-    <p>Your clock pauses during <strong>Autopass</strong> countdowns when you can only activate mana abilities
+    <p>Your clock pauses during <strong>Autopass</strong> countdowns when you can only tap ordinary lands for mana
     or pass. <strong>Full control</strong> puts you back on the clock. If you close the tab during a decision,
     your clock runs while you’re away.</p></details>
   <details><summary>How do I attack, block or pass?</summary>
@@ -167,8 +167,15 @@ def body(repo: str) -> str:
     and the attacker it will block, then confirm. Hover over an icon for its label.</p>
     <p>With the board focused, <strong>Space</strong> confirms the current action. Read the prompt first.
     A Practice hint that says “Pass” refers to the orange button, even when it names the next step.</p>
-    <p>Need to tap a creature for mana before you can cast a spell? Click the board and press <strong>Tab</strong>
-    to turn on <strong>Full control</strong> ahead of time. Press <strong>Tab</strong> again to restore Autopass.</p></details>
+    <p>Autopass stops for creatures and other nonland mana sources. End turn and other passes you choose still apply.
+    To stop for lands too, click the board and press <strong>Tab</strong> for <strong>Full control</strong>.
+    Press <strong>Tab</strong> again to restore Autopass.</p>
+    <p>Some spells appear only after you make mana. For <strong>Saruli Caretaker</strong>, choose the color,
+    then click the creature to tap with it. Click <strong>Cancel</strong> to go back.</p></details>
+  <details><summary>What’s left in my library?</summary>
+    <p>Click <strong>Library</strong> next to Hand list in Eval or Practice. It shows remaining copies alphabetically,
+    using your starting deck and visible cards. Cards on the bottom still count. The list flags uncertain counts.
+    Play and any running clock continue while the list is open.</p></details>
   <details><summary>What’s in my export?</summary>
     <p>Each finished or conceded game includes decks, seats, bot settings, result and a record of your decisions.
     That can include your hand, the board you saw, legal moves, answers and timing.

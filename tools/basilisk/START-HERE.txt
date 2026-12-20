@@ -22,9 +22,14 @@ Spellbench for Windows x64
    with Burn. Hand list shows cards by name. To target a player, click
    their portrait. Use the orange button to pass or advance. It can
    say Go to attackers or End turn. Click Controls for combat help.
-6. Need to tap a creature for mana before you can cast a spell?
-   Click the board and press Tab to switch to Full control ahead
-   of time. Press Tab again to restore Autopass.
+6. Autopass stops for creatures and other nonland mana sources.
+   For Saruli Caretaker, choose a color, then click the creature
+   to tap with it. Some spells appear only after you make mana.
+   Click the board and press Tab for Full control to stop for
+   lands too. Press Tab again to restore Autopass.
+7. Click Library to see remaining copies in alphabetical order.
+   Eval and Practice both use your starting list and visible cards.
+   Play and any running clock continue while the list is open.
 
 These games are unrated. After a single game, click Play again to alternate
 who plays first. You can change your deck here. Choose Change setup to

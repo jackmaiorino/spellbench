@@ -783,10 +783,12 @@ class Bridge:
         return True
 
     def _send_prompt(self, pending: Mapping[str, Any], observation: Mapping[str, Any], *, error: str | None = None,
-                     fresh: bool = False) -> None:
+                     fresh: bool = False, followup: tuple[dict, prompts.Answer] | None = None) -> None:
         """Send a pending decision as a prompt. ``fresh`` sends it again under a new prompt id (``error``: why the
         answer to the last one was refused, shown by the combat prompt), the way their engines mint one per prompt."""
-        if self.fallback_seq == pending["seq"]:
+        if followup is not None:
+            data, answer = followup
+        elif self.fallback_seq == pending["seq"]:
             data, answer = prompts.selection(pending)
         else:
             data, answer = prompts.build(pending, observation, self.seats, error)
@@ -1050,6 +1052,18 @@ class Bridge:
             self._error(me, getattr(exc, "code", "invalidShape"), str(exc), envelope.get("promptId"))
             return
         seq = self.prompt["seq"]
+        if how in ("tap_cost", "reopen"):
+            # The board picker and Cancel are local steps of the same priority
+            # decision. Keep its clock and record only the final candidate.
+            with self.hub.cond:
+                pending = self.hub.pending
+                current = pending is not None and pending["seq"] == seq and self.hub.answer is None
+                observation = self.hub.observation
+            if not current:
+                self._error(me, "stalePrompt", "that prompt is no longer open", envelope.get("promptId"))
+                return
+            self._send_prompt(pending, observation or {}, fresh=True, followup=value)
+            return
         if how == "answer":
             error = self.hub.answer_with(seq, int(value))
         elif how == "pass":  # a pass with the client's pass-until and exhaustStack (prompts.hold_target)

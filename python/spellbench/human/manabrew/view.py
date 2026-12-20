@@ -206,6 +206,8 @@ def stack_dto(entry: Mapping[str, Any], seats: Seats, observation: Mapping[str, 
         "id": entry.get("object_id"), "sourceId": (source or {}).get("object_id") or entry.get("object_id"),
         "controllerId": seats.pid(entry.get("controller_seat")), "ownerId": seats.pid(entry.get("owner_seat")),
         "identity": {"name": name, "setCode": "", "cardNumber": "", "isToken": False}, "text": text,
+        # A source card pictured for an ability is not another card outside the library.
+        "isSpell": kind == "spell",
         "isPermanentSpell": kind == "spell" and bool({"creature", "artifact", "enchantment", "land",
                                                       "planeswalker"} & set(chars.get("types") or [])),
         "isCasting": False,

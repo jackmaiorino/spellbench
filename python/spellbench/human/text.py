@@ -39,6 +39,20 @@ ABILITY_KINDS = ("activated_ability", "triggered_ability")
 STACK_TOP_FIRST = True
 
 
+def manual_mana_ids(decision: Mapping[str, Any]) -> set[int]:
+    """Mana actions the client must show as choices, even before a spell is castable."""
+    observation = decision.get("observation") or {}
+    lands = set()
+    for player in observation.get("players") or []:
+        for card in player.get("battlefield") or []:
+            types = (card.get("characteristics") or {}).get("types") or []
+            if card.get("object_id") and "land" in types and "creature" not in types:
+                lands.add(card["object_id"])
+    return {c["candidate_id"] for c in decision.get("candidates") or []
+            if (s := c.get("semantic") or {}).get("kind") == "activate_mana_ability"
+            and ((s.get("source") or {}).get("object_id") not in lands or s.get("cost_target"))}
+
+
 def stack_top(stack: Any) -> Mapping[str, Any] | None:
     """The stack object that resolves next, or ``None`` when the stack is empty."""
     if not stack:
@@ -70,13 +84,17 @@ def _rules_text(name: str | None) -> str:
 
 
 def mode_label(semantic: Mapping[str, Any]) -> str:
-    """What a mode of a modal spell does: its bullet from the card's rules text (modes are in Oracle order), or for a
-    bestow card (two modes) the two ways to cast it. Falls back to the mode's number."""
+    """Describe both ways to cast a card or use its printed modal bullets in Oracle order."""
     index, count = int(semantic.get("mode_index", 0)), semantic.get("mode_count")
     name = (semantic.get("source") or {}).get("card_name") if isinstance(semantic.get("source"), Mapping) else None
+    # The kernel offers the creature at index 0 and its Omen at index 1.
+    # Neither face has a modal bullet. Use the printed index even when only one form is legal.
+    if count == 2 and index in (0, 1) and name in ("Sagu Wildling", "Sagu Wildling // Roost Seek", "Roost Seek"):
+        return ("Sagu Wildling {4}{G} · 3/3 flying Dragon. Gain 3 life.",
+                "Roost Seek {G} · Find a basic land for your hand. Shuffle Sagu back.")[index]
     rules = _rules_text(name)
-    bullets = [line[1:].strip() for line in rules.splitlines() if line.startswith("*")]
-    if len(bullets) == count and index < len(bullets):
+    bullets = [line[1:].strip() for line in rules.splitlines() if line.startswith(("*", "•"))]
+    if len(bullets) == count and 0 <= index < len(bullets):
         return f"Mode {index + 1}: {bullets[index]}"
     if count == 2 and rules.startswith("Bestow"):
         return ["Cast it as a creature", "Cast it with bestow (an Aura on a target creature)"][min(index, 1)]

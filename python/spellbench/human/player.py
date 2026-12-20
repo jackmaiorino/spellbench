@@ -143,6 +143,7 @@ class Controller:
             human_first = None
             suggestion = None
             hand_hint = False
+            library = None
             prompt = {}
             if self.room is not None:
                 with self.room.lock:
@@ -159,6 +160,7 @@ class Controller:
                         matchup = [decks.catalog_id(d["deck_name"]) for d in self.room.game["player_decks"]]
                     if in_game and "state" in self.room.replay:
                         game_id = self.room.game["game_id"]
+                        library = decks.remaining_cards(self.options.human_deck, self.room.replay["state"])
                     if in_game:
                         prompt = self.room.replay.get("prompt", {}).get("prompt", {})
                     if in_game and self.options.mode == "practice":
@@ -172,13 +174,16 @@ class Controller:
                             ids = {str(cid) for cid in top.get("ids", ())}
                             hand_hint = any(a.get("id") in ids and a.get("label") in ("Play", "Cast")
                                             for a in prompt.get("input", {}).get("actions", ()))
+            choice = prompt.get("input", {})
+            payment = (choice.get("presentation", {}).get("title") if choice.get("type") == "chooseBoardTargets"
+                       and choice.get("cancellable") else None)
             page = f"{self.page}?round={number}" if self.page else None
             return {"running": self.thread is not None, "page": page, "in_game": in_game or saving,
                     "finished_id": finished_id, "can_rematch": can_rematch, "round": number, "matchup": matchup,
                     "match": match, "human_first": human_first, "saving": saving, "error": self.error, "progress": self.progress,
                     "prompt_type": prompt.get("input", {}).get("type"), "prompt_id": prompt.get("promptId"),
                     "game_id": game_id, "options": asdict(self.options), "suggestion": suggestion,
-                    "hand_hint": hand_hint}
+                    "hand_hint": hand_hint, "library": library, "payment": payment}
 
 
 def handler(player: Controller, origin: str):

@@ -60,12 +60,21 @@ opponent deck is drawn once.
 Two wins end the match. After three games the higher score wins, with equal
 scores a draw. Closing the launcher ends the session.
 
-Your clock runs from the displayed prompt until an accepted answer. When
-your only choices are mana abilities and passing, the Autopass countdown
-is free. You can still activate a mana ability during the countdown.
-Click the board and press Tab to toggle Full control. Turn it on before
-a window where you need to activate a mana ability to make a spell
-castable, such as tapping a creature for mana in Spy.
+Open **Library** next to **Hand list** in Eval or Practice to see how many
+copies remain. It subtracts visible cards you own from your starting list,
+including spells on the stack. The list is alphabetical. If some cards are
+unaccounted for, it labels the counts as upper bounds or shows just the
+total. Checking the list does not pause play.
+
+Your clock runs from the displayed prompt until an accepted answer.
+Autopass stops for creatures and other nonland mana sources. Some spells
+only appear after you make the mana. For Saruli Caretaker, click the card,
+pick a color and click the other creature to tap. Cancel returns to the
+original decision with the same clock. Passes you choose still apply.
+
+When you can only activate ordinary land mana abilities or pass, the
+Autopass countdown is free. You can still tap lands during the countdown.
+Click the board and press Tab to toggle Full control.
 Switching to Full control or disconnecting starts the clock again. A
 stalled countdown can pause the clock for up to 90 seconds total per
 prompt, even across reloads. Basilisk’s clock covers
@@ -144,8 +153,11 @@ fails or reaches the per-game size limit. The game result remains available.
 Each decision records the board visible to the player, their hand, public events,
 legal candidates, answer, elapsed milliseconds and whether it was presented.
 Use `how` to separate direct answers (`human`) from parts of a submitted choice
-(`plan`), forced choices (`single`), automatic passes (`auto_pass`) and graveyard
-ordering (`auto_order`). The stock client can send the same pass for a click
+(`plan`), forced choices (`single`), automatic passes (`auto_pass`) and
+automatic ordering (`auto_order`). The latter includes the intermediate
+bottom picks the engine needs for a hand the player chose to redraw.
+Saruli Caretaker’s two clicks resolve to a single recorded activation with
+the chosen color and cost. The stock client can send the same pass for a click
 and a countdown. Such frames can carry `client_autopass_possible`. Timing
 includes client and display delays. Use the match receipt for clock balances.
 This is a player-perspective record with

@@ -759,7 +759,8 @@ def main(argv: list[str] | None = None) -> int:
               real_action_stops=args.client == "manabrew", advisor=advisor, full_priority=args.full_priority,
               bot_windows=args.bot_windows,
               auto_graveyard_order=args.auto_graveyard_order,
-              client_autopass=args.full_priority and not args.keep_mana_autopass)
+              client_autopass=args.full_priority and not args.keep_mana_autopass,
+              stop_nonland_mana=bool(args.player_history) and not args.keep_mana_autopass)
     server = make_server(hub, port=args.port)
     host, port = server.server_address[:2]
     os.environ[relay.URL_ENV] = f"http://{host}:{port}"

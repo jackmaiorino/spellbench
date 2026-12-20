@@ -276,7 +276,8 @@ class History:
                                 if action["candidate_id"] == candidate_id)
                 kinds = {action["semantic"]["kind"] for action in frame["candidates"]}
                 # The stock client sends the same pass for a click and the mana-window countdown.
-                if selected == "pass" and kinds == {"pass", "activate_mana_ability"}:
+                if (selected == "pass" and kinds == {"pass", "activate_mana_ability"}
+                        and not text.manual_mana_ids(decision)):
                     frame["client_autopass_possible"] = True
             encoded = _json_line(frame)
             size = self._sizes.get(attempt, 0) + len(encoded)

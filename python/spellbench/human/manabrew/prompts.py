@@ -3,7 +3,8 @@
 ``build(pending, observation, seats)`` returns ``(input, answer)``: the prompt input (``AgentPrompt.input``) and a
 function that maps the client's ``PromptOutput`` to ``("answer", candidate_id)`` or ``("plan", plan)`` for the
 play server (``Hub.answer_with`` / ``Hub.plan_with``), or raises ``Rejected`` (a ``ValueError`` that carries the
-protocol error code) for an answer that names no candidate. Every decision kind is answerable: kinds without a
+protocol error code) for an answer that names no candidate. A staged mana cost can also open a local board
+picker or return to the action menu before submitting anything. Every decision kind is answerable: kinds without a
 dedicated prompt become ``chooseFromSelection`` with our own candidate labels.
 """
 
@@ -69,10 +70,6 @@ def _cid(c: Mapping[str, Any]) -> str:
     return str(c["id"])
 
 
-def _by_id(pending: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
-    return {_cid(c): c for c in pending.get("candidates") or []}
-
-
 def _produced(semantic: Mapping[str, Any]) -> list[dict]:
     choice = semantic.get("mana_choice")
     if isinstance(choice, str) and choice:
@@ -81,9 +78,32 @@ def _produced(semantic: Mapping[str, Any]) -> list[dict]:
     return []
 
 
+def tap_for_mana(color: str, by_card: dict[str, int]) -> tuple[dict, Answer]:
+    """The creature is part of Saruli Caretaker's cost. No action has been taken yet."""
+    title = f"Saruli Caretaker · Choose another creature to tap for {color} mana"
+    data = {"type": "chooseBoardTargets", "presentation": {"title": title, "targets": []},
+            "candidates": [{"kind": "card", "id": key} for key in by_card],
+            "hostile": False, "intent": "friendly", "minTargets": 1, "maxTargets": 1, "chosenTargets": 0,
+            "cancellable": True}
+
+    def answer(output: Mapping[str, Any]) -> tuple[str, Any]:
+        if output.get("type") == "cancel":
+            return "reopen", None
+        picked = output.get("chosen")
+        if (output.get("type") != "boardTargets" or not isinstance(picked, list) or len(picked) != 1
+                or not isinstance(picked[0], Mapping) or picked[0].get("kind") != "card"
+                or picked[0].get("id") not in by_card):
+            raise Rejected("Choose one highlighted creature to tap.", "unknownActionId")
+        return "answer", by_card[picked[0]["id"]]
+
+    return data, answer
+
+
 def choose_action(pending: Mapping[str, Any], seats: Seats) -> tuple[dict, Answer]:
     actions = []
     passing = None
+    groups = {}
+    tap_costs: dict[str, tuple[str, dict[str, int]]] = {}
     for c in pending.get("candidates") or []:
         s = c.get("semantic") or {}
         kind = s.get("kind")
@@ -100,11 +120,24 @@ def choose_action(pending: Mapping[str, Any], seats: Seats) -> tuple[dict, Answe
                 or CARDS.get(name, {}).get("text", "")
             if (s.get("source") or {}).get("zone") == "hand" and kind == "activate_ability":
                 described += " (from your hand)"  # ninjutsu, cycling and the like: say where it is activated from
+            # Manabrew counts down when every button is a mana shortcut. Use ordinary
+            # activation buttons for manual sources, keeping the exact engine candidates.
+            shortcut = kind == "activate_mana_ability" and not c.get("manual_mana")
+            cost = ((s.get("cost_target") or {}).get("object") or {}).get("object_id")
+            if c.get("manual_mana") and name == "Saruli Caretaker" and cost and s.get("mana_choice"):
+                # One button per color, followed by a click on the actual permanent.
+                color = s["mana_choice"]
+                key = (source, s.get("ability_index"), color)
+                first = groups.setdefault(key, _cid(c))
+                _, choices = tap_costs.setdefault(first, (color, {}))
+                choices[cost] = c["id"]
+                if first != _cid(c):
+                    continue
+                described = f"Add {{{color}}} · Choose a creature to tap"
             actions.append({"id": _cid(c), "type": "activateAbility", "cardId": source,
                             "abilityIndex": s.get("ability_index") or 0,
-                            "description": described,
-                            "isManaAbility": kind == "activate_mana_ability",
-                            **({"producedMana": _produced(s)} if kind == "activate_mana_ability" else {})})
+                            "description": described, "isManaAbility": shortcut,
+                            **({"producedMana": _produced(s)} if shortcut else {})})
 
     def answer(output: Mapping[str, Any]) -> tuple[str, Any]:
         if output.get("type") == "pass":
@@ -119,7 +152,11 @@ def choose_action(pending: Mapping[str, Any], seats: Seats) -> tuple[dict, Answe
             return "pass", {"until": until, "exhaust_stack": bool(output.get("exhaustStack"))}
         if output.get("type") == "act":
             action = str(output.get("actionId"))
-            if action in _by_id(pending):
+            if action in tap_costs:
+                color, choices = tap_costs[action]
+                label = next((name for name, letter in COLOR_LETTERS.items() if letter == color), color)
+                return "tap_cost", tap_for_mana(label, choices)
+            if any(a["id"] == action for a in actions):
                 return "answer", int(action)
             raise Rejected(f"action id {action!r} was not advertised by the prompt", "unknownActionId")
         raise Rejected("unknown action")

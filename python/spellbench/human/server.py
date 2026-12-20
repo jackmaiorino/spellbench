@@ -176,9 +176,7 @@ def _ms() -> int:
 
 
 def real_actions(candidates: Any) -> list[Mapping[str, Any]]:
-    """The candidates of a priority decision that are a real choice: everything but passing and mana abilities
-    (floating mana alone does nothing, and the engine's autopay pays for spells). Read from the engine's own list of
-    what is legal, so it names no card and no ability."""
+    """Non-mana actions at this priority. Mana-only stops are handled separately in Hub._automatic."""
     return [c for c in candidates or [] if (c.get("semantic") or {}).get("kind") not in ("pass", "activate_mana_ability")]
 
 
@@ -379,7 +377,7 @@ class Hub:
                  opponent: str = "the bot", record_root: Path | None = None, real_action_stops: bool = False,
                  banner: str | None = None, advisor: Advisor | None = None, full_priority: bool = False,
                  bot_windows: bool = False,
-                 client_autopass: bool = False, auto_graveyard_order: bool = False,
+                 client_autopass: bool = False, stop_nonland_mana: bool = False, auto_graveyard_order: bool = False,
                  evaluation_history: bool = False) -> None:
         if evaluation_history and advisor is not None:
             raise ValueError("Evaluation history requires play without the advisor")
@@ -407,11 +405,10 @@ class Hub:
         # The bot's seat plays on its training window rule (``--bot-windows``): said in every game and its log.
         self.bot_windows = bot_windows
         self.priority_steps = FULL_PRIORITY_STEPS if full_priority else ENGINE_PRIORITY_STEPS
-        # True (with ``real_action_stops``): a window at which the person has mana abilities and nothing else is sent
-        # to the client instead of being passed here, under the same hold, stack and combat rules as a window with a
-        # real action; the client passes it after its AUTOPASS countdown unless its Full control is on. A window with
-        # nothing but passing is always passed here.
+        # The stock client can count down land-only windows. Creature and other nonland mana
+        # activations can unlock new spells, even on boards where they are the only actions.
         self.client_autopass = client_autopass and real_action_stops
+        self.stop_nonland_mana = real_action_stops and (client_autopass or stop_nonland_mana)
         # A second scorer that reads the person's own decisions (``advisor.py``). ``advice`` is its read of the
         # decision in front of the person, then of the one they answered last (with ``chosen``), until the next.
         self.advisor = advisor
@@ -672,7 +669,8 @@ class Hub:
                     and self._prompt_deadline is None):
                 mana_only = (choose_action and self.client_autopass
                              and (self.pending.get("context") or {}).get("kind") == "priority"
-                             and {c["kind"] for c in self.pending["candidates"]} == {"pass", "activate_mana_ability"})
+                             and {c["kind"] for c in self.pending["candidates"]} == {"pass", "activate_mana_ability"}
+                             and not any(c.get("manual_mana") for c in self.pending["candidates"]))
                 self._prompt_deadline = self.match_clock.present(
                     self.game["game_id"], mana_only=mana_only, autopass=self._autopass_enabled)
                 self.cond.notify_all()
@@ -1373,9 +1371,10 @@ class Hub:
         if passing is None:
             return "human", None
         if kinds <= {"pass", "activate_mana_ability"}:
-            if self.client_autopass and "activate_mana_ability" in kinds and self._stops_here(decision, True):
-                return "human", None  # the client's own countdown, or its Full control, answers this one
-            return "auto_pass", passing  # mana is paid automatically; floating it alone does nothing
+            show_mana = self.client_autopass or (self.stop_nonland_mana and bool(text.manual_mana_ids(decision)))
+            if show_mana and "activate_mana_ability" in kinds and self._stops_here(decision, True):
+                return "human", None
+            return "auto_pass", passing
         real = self.real_action_stops and bool(real_actions(candidates))
         return ("human", None) if self._stops_here(decision, real) else ("auto_pass", passing)
 
@@ -1623,10 +1622,12 @@ class Hub:
         lands = frozenset(o.get("object_id") for player in observation.get("players") or []
                           for o in player.get("battlefield") or []
                           if "land" in ((o.get("characteristics") or {}).get("types") or []))
+        manual = text.manual_mana_ids(decision) if self.stop_nonland_mana else set()
         candidates = []
         for c in decision.get("candidates") or []:
             semantic = c.get("semantic") or {}
             candidates.append({"id": c["candidate_id"], "kind": semantic.get("kind"),
+                               **({"manual_mana": True} if c["candidate_id"] in manual else {}),
                                "text": text.candidate(semantic, me, lands), "engine_text": c.get("display_text"),
                                "refs": sorted(set(text.refs(semantic))), "semantic": semantic})
         options = text.effect_options(decision, me)
