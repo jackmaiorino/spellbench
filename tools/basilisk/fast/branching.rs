@@ -1,8 +1,8 @@
 //! Basilisk 4 search for the 25-minute match. Grow a new tree at each
 //! decision, using only sampled worlds and actor-visible continuation keys.
 //! The live model supplies the fallback even if no complete check fits.
-use super::*;
 use super::super::tree::{self, Canon, Key};
+use super::*;
 use std::collections::HashMap;
 
 const SCREEN: u64 = 8;
@@ -58,8 +58,8 @@ impl Evidence {
 // Weights and grants use tenths of a tactical decision. Keep fractional
 // milliseconds until the last division, including at the end of the bank.
 fn grant(prior_weight: &mut u64, weight: u64, available_ms: u32) -> Duration {
-    let pending = 98_u64.saturating_sub(*prior_weight / 3).max(50)
-        + prior_weight.saturating_sub(180) / 6;
+    let pending =
+        98_u64.saturating_sub(*prior_weight / 3).max(50) + prior_weight.saturating_sub(180) / 6;
     *prior_weight += weight;
     let available = u64::from(available_ms) * 1_000_000;
     Duration::from_nanos((available * weight / pending).min(6_500_000_000 * weight))
@@ -362,7 +362,10 @@ impl Fast {
             return Ok(0);
         }
         if root.pauper_london_pending_v1() {
-            return self.live.select_fast_session_v1(root).map_err(PlayErr::Fault);
+            return self
+                .live
+                .select_fast_session_v1(root)
+                .map_err(PlayErr::Fault);
         }
         let (raw, scores, _) = self
             .live
