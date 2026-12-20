@@ -168,7 +168,7 @@ def body(repo: str) -> str:
     and the attacker it will block, then confirm. Hover over an icon for its label.</p>
     <p>With the board focused, <strong>Space</strong> confirms the current action. Read the prompt first.
     A Practice hint that says “Pass” refers to the orange button, even when it names the next step.</p>
-    <p>Autopass stops for creatures and other nonland mana sources. End turn and other passes you choose still apply.
+    <p>Autopass stops for creatures and other nonland mana sources. A land countdown passes once. End turn and explicit fast-forward controls still apply.
     With Basilisk 3 or 4, click the board and press <strong>Tab</strong> for <strong>Full control</strong> to stop for lands too.
     Press <strong>Tab</strong> again to restore Autopass.</p>
     <p>When searching for a card, type in the search box to filter the choices.
@@ -177,7 +177,8 @@ def body(repo: str) -> str:
     <p>To choose which lands to use, tap them before casting. Automatic payment tries to save dual lands for both players.
     With an Island and an untapped white-blue dual, Brainstorm uses the Island so you can still make white.</p>
     <p>Some spells appear only after you make mana. For <strong>Saruli Caretaker</strong>, choose the color,
-    then click the creature to tap with it. If there’s only one, confirm its name. Click <strong>Cancel</strong> to go back.</p></details>
+    then click the creature to tap with it. Use the crossed circle at bottom right to cancel.
+    If there’s only one choice, confirm its name or click <strong>Cancel</strong>.</p></details>
   <details><summary>What’s left in my library?</summary>
     <p>Click <strong>Library</strong> next to Hand list in Eval or Practice. It shows remaining copies alphabetically,
     using your starting deck and visible cards. Cards on the bottom still count. The list flags uncertain counts.

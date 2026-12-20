@@ -75,8 +75,8 @@ Your clock runs from the displayed prompt until an accepted answer.
 Autopass stops for creatures and other nonland mana sources. Some spells
 only appear after you make the mana. For Saruli Caretaker, click the card,
 pick a color and click the other creature to tap. If only one is eligible,
-confirm it by name. Cancel returns to the original decision with the same
-clock. Passes you choose still apply.
+confirm it by name. The crossed circle at bottom right or Cancel on the
+confirmation returns to the same decision with the same clock.
 
 To choose your own lands, tap them before casting. The game uses floating
 mana first when it fits. With Island and an untapped Azorius Guildgate,
@@ -86,6 +86,9 @@ individual sources before casting.
 
 When you can only activate ordinary land mana abilities or pass, the
 Autopass countdown is free. You can still tap lands during the countdown.
+The countdown and the ordinary pass button during it pass just once, so
+you can respond at the next decision. End turn, passing through the stack
+and explicit fast-forward controls still apply.
 With Basilisk 3 or 4, click the board and press Tab to toggle Full control.
 Switching to Full control or disconnecting starts the clock again. A
 stalled countdown can pause the clock for up to 90 seconds total per
@@ -168,7 +171,7 @@ Use `how` to separate direct answers (`human`) from parts of a submitted choice
 (`plan`), forced choices (`single`), automatic passes (`auto_pass`) and
 automatic ordering (`auto_order`). The latter includes the intermediate
 bottom picks the engine needs for a hand the player chose to redraw.
-Saruli Caretaker’s two clicks resolve to a single recorded activation with
+Saruli Caretaker’s choices resolve to a single recorded activation with
 the chosen color and cost. The stock client can send the same pass for a click
 and a countdown. Such frames can carry `client_autopass_possible`. Timing
 includes client and display delays. Use the match receipt for clock balances.

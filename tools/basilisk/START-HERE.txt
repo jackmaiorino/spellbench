@@ -26,7 +26,9 @@ Spellbench for Windows x64
    say Go to attackers or End turn. Click Controls for combat help.
 6. Autopass stops for creatures and other nonland mana sources.
    For Saruli Caretaker, choose a color, then click the creature
-   to tap with it. Some spells appear only after you make mana.
+   to tap with it. Use the crossed circle at bottom right to cancel.
+   If there is just one choice, confirm its name or click Cancel.
+   Some spells appear only after you make mana.
    Automatic payment tries to leave dual lands untapped for both
    players. To choose the lands yourself, tap them before casting.
    With Basilisk 3 or 4, click the board and press Tab for Full

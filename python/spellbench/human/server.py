@@ -662,25 +662,28 @@ class Hub:
                 "winner": "p1" if seat == "p0" else "p0", "classification": reason, "reason": reason}})
             return True
 
+    def _countdown_menu(self, pending: Mapping[str, Any]) -> bool:
+        """Only a land-mana prompt can count down in the stock client."""
+        return (self.client_autopass and (pending.get("context") or {}).get("kind") == "priority"
+                and {c["kind"] for c in pending["candidates"]} == {"pass", "activate_mana_ability"}
+                and not any(c.get("manual_mana") for c in pending["candidates"]))
+
     def presented(self, seq: int, *, choose_action: bool = False) -> None:
         """The prompt was sent after pacing. Reconnects and retries keep the original deadline."""
         with self.cond:
             if (self.match_clock and self.pending and self.pending["seq"] == seq and self.answer is None
                     and self._prompt_deadline is None):
-                mana_only = (choose_action and self.client_autopass
-                             and (self.pending.get("context") or {}).get("kind") == "priority"
-                             and {c["kind"] for c in self.pending["candidates"]} == {"pass", "activate_mana_ability"}
-                             and not any(c.get("manual_mana") for c in self.pending["candidates"]))
+                mana_only = choose_action and self._countdown_menu(self.pending)
                 self._prompt_deadline = self.match_clock.present(
                     self.game["game_id"], mana_only=mana_only, autopass=self._autopass_enabled)
                 self.cond.notify_all()
 
     def set_autopass(self, enabled: bool) -> None:
-        """Only the local timed table reports this preference. It never answers a decision."""
+        """The local table reports its preference in both single games and timed matches."""
         with self.cond:
-            if self.match_clock and self._autopass_enabled != enabled:
+            if self._autopass_enabled != enabled:
                 self._autopass_enabled = enabled
-                if self._prompt_deadline is not None:
+                if self.match_clock and self._prompt_deadline is not None:
                     self._prompt_deadline = self.match_clock.set_autopass(self.game["game_id"], enabled)
                     self.cond.notify_all()
 
@@ -1792,6 +1795,12 @@ class Hub:
             observation = self.observation or {}
             if exhaust_stack:
                 self.exhaust_stack, self.exhaust_ids = True, frozenset(stack_ids(observation))
+            # The stock countdown calls the ordinary pass button. Its next-stop target can skip an
+            # attack, a spell or a nonland mana source several steps later. Pass this position only.
+            # End Turn (through combat), stack exhaustion and P / Shift+P are explicit controls.
+            if (self._autopass_enabled and isinstance(until, Mapping) and not until.get("through_combat")
+                    and not exhaust_stack and self._countdown_menu(pending)):
+                until = None
             if isinstance(until, Mapping) and until.get("step") in STEP_ORDER and until.get("seat") in ("p0", "p1"):
                 phase = observation.get("phase_step")
                 origin = (observation.get("turn"), observation.get("active_seat"))

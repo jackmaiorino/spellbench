@@ -170,16 +170,18 @@ class PlayerSeries(unittest.TestCase):
         self.assertEqual(overview["summary"]["evaluation"]["completed"], 0)
         self.assertEqual(overview["receipt"]["match"], receipt)
 
-    def test_only_seated_player_can_report_autopass_on_the_timed_table(self):
+    def test_only_seated_player_can_report_autopass_in_singles_and_matches(self):
         self.deal()
         msg = {"type": "BasiliskAutopass", "enabled": True, "username": "Other", "extra": "ignored"}
         with patch.object(self.room, "_send") as sent:
             self.room._message(HOST_NAME, msg)
             self.room._message(self.room.bot, msg)
             self.room._message("Other", msg)
+            sent.assert_not_called()
             with patch.object(self.room, "match_snapshot", None):
                 self.room._message("Guest", msg)
-            sent.assert_not_called()
+            sent.assert_called_once_with(HOST_NAME, "BasiliskAutopass", username="Guest", enabled=True)
+            sent.reset_mock()
             self.room._message("Guest", msg)
             sent.assert_called_once_with(HOST_NAME, "BasiliskAutopass", username="Guest", enabled=True)
             self.room._message("Guest", msg | {"enabled": "true"})

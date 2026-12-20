@@ -366,8 +366,7 @@ class Bridge:
             elif kind == "BasiliskAutopass" and self.human and msg.get("username") == self.human:
                 self.hub.set_autopass(msg.get("enabled") is True)
             elif kind in ("PlayerDisconnected", "PlayerLeft") and msg.get("username") == (self.human or self.last_human):
-                if getattr(self.hub, "match_clock", None):
-                    self.hub.set_autopass(False)
+                self.hub.set_autopass(False)
                 self._human_gone(left=kind == "PlayerLeft")
             elif kind == "PlayerConnected" and msg.get("username") == (self.human or self.last_human):
                 self._human_back()
