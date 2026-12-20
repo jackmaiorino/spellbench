@@ -217,7 +217,7 @@ class Options:
             "search_mode": self.policy if self.policy in ("fast", "deep") else "none",
             "settings": {"board_id": "pauper-london-human-v1" if self.london else "pauper-ladder-v3",
                          "engine_revision": bundle["london" if self.london else "kernel"],
-                         "hand_knowledge": bundle["hand_knowledge"],
+                         "hand_knowledge": bundle["hand_knowledge"], "payment_policy": bundle["payment_policy"],
                          "bridge_sha256": bundle["files"]["bin/london_bridge.exe" if self.london
                                                           else "bin/agent_bridge_v1.exe"],
                          "bundle_version": bundle["version"], "bundle_sha256": digest(manifest),

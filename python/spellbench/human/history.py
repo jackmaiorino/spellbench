@@ -49,6 +49,7 @@ _SETTINGS_CHOICES = {
     "opponent_deck_rule": ("mirror", "random", *ALL_DECKS),
     "mulligan": ("none", "london"),
     "hand_knowledge": ("hand_knowledge_by_name_v2",),
+    "payment_policy": ("preserve_duals_v1",),
 }
 _SETTINGS_PATTERNS = {"engine_revision": REVISION, "bundle_version": VERSION, "bundle_sha256": DIGEST,
                       "bridge_sha256": DIGEST}

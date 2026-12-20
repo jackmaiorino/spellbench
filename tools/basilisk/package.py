@@ -232,7 +232,7 @@ def main() -> None:
     native(args.kernel.resolve(), args.binaries.resolve(), args.london.resolve(), args.london_binaries.resolve(), root)
     files = {p.relative_to(root).as_posix(): digest(p) for p in sorted(root.rglob("*")) if p.is_file()}
     info = {"version": VERSION, "kernel": KERNEL, "london": fast.BASE, "hand_knowledge": knowledge.RUNTIME,
-            "backports": [knowledge.DEPARTURES, knowledge.REVEALS],
+            "payment_policy": fast.PAYMENT, "backports": [knowledge.DEPARTURES, knowledge.REVEALS],
             "spellbench": output(REPO, "git", "rev-parse", "HEAD"), "models": releases, "files": files}
     (root / "bundle.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
     copy(Path(__file__).with_name("START-HERE.txt"), folder / "START-HERE.txt")

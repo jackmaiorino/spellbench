@@ -24,7 +24,7 @@ class PlayerSeries(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.data = Path(temporary.name)
         bundle = {"london": "a" * 40, "hand_knowledge": "hand_knowledge_by_name_v2",
-                  "version": "play-test", "files": {"bin/london_bridge.exe": "b" * 64}}
+                  "payment_policy": "preserve_duals_v1", "version": "play-test", "files": {"bin/london_bridge.exe": "b" * 64}}
         (self.data / "bundle.json").write_text(json.dumps(bundle))
         self.options = basilisk.Options(policy="deep", best_of_three=True, deck="random")
         self.writer = history.History(self.data)
@@ -314,6 +314,7 @@ class PlayerSeries(unittest.TestCase):
         old_path = self.writer.games / f"{old_id}.json"
         old = json.loads(old_path.read_bytes())
         old["settings"].update(bundle_version="play-v1.2.0", bank_minutes=25)
+        old["settings"].pop("payment_policy")
         old["match"].update(human_ms=1_495_000, bot_ms=1_500_000)
         old_path.write_text(json.dumps(old), encoding="utf-8")
         current = self.writer.start(**self.options.profile(self.data), human_deck="Burn", opponent_deck="Spy",
@@ -330,6 +331,9 @@ class PlayerSeries(unittest.TestCase):
         self.assertEqual({key[-1] for key in totals}, {"Bo3 25m", "Bo3 45m"})
         with ZipFile(archive) as z:
             saved = json.loads(z.read(f"games/{old_id}.jsonl"))
+            self.assertNotIn("payment_policy", saved["settings"])
+            new_settings = json.loads(z.read(f"games/{current}.jsonl"))["settings"]
+            self.assertEqual(new_settings["payment_policy"], "preserve_duals_v1")
         for side in ("human_ms", "bot_ms"):
             saved["match"] = old["match"] | {side: 1_500_001}
             with self.assertRaisesRegex(ValueError, "Invalid match receipt"):

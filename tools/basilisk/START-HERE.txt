@@ -27,6 +27,8 @@ Spellbench for Windows x64
 6. Autopass stops for creatures and other nonland mana sources.
    For Saruli Caretaker, choose a color, then click the creature
    to tap with it. Some spells appear only after you make mana.
+   Automatic payment tries to leave dual lands untapped for both
+   players. To choose the lands yourself, tap them before casting.
    With Basilisk 3 or 4, click the board and press Tab for Full
    control to stop for lands too. Press Tab to restore Autopass.
 7. Click Library to see remaining copies in alphabetical order.

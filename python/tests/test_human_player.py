@@ -27,7 +27,8 @@ def runtime(tmp_path):
     root = tmp_path / "runtime"
     root.mkdir()
     bundle = {"london": "a" * 40, "kernel": "b" * 40, "hand_knowledge": "hand_knowledge_by_name_v2",
-              "version": "play-v1.0.0", "files": {"bin/london_bridge.exe": "c" * 64,
+              "payment_policy": "preserve_duals_v1",
+              "version": "play-v1.3.0", "files": {"bin/london_bridge.exe": "c" * 64,
                                                   "bin/agent_bridge_v1.exe": "d" * 64}}
     (root / "bundle.json").write_text(json.dumps(bundle))
     return root
@@ -89,6 +90,7 @@ def test_fixed_table_settings_flow_into_the_session(monkeypatch, tmp_path, model
     assert profile["settings"]["bridge_sha256"] == ("c" if opts.london else "d") * 64
     assert profile["search_mode"] == ("fast" if policy == "fast" else "none")
     assert profile["settings"]["display_pace"] == 0.5
+    assert profile["settings"]["payment_policy"] == "preserve_duals_v1"
     scorer = json.loads((folder / "scorer.json").read_bytes())
     assert scorer["selection"] == ("argmax-first-v1" if policy == "argmax" else "sampled-wide-v1")
 
@@ -280,6 +282,8 @@ def test_history_download_is_local_excludes_active_and_practice_and_survives_res
         assert 'filename="Basilisk-Eval.zip"' in headers["Content-Disposition"]
         with zipfile.ZipFile(io.BytesIO(blob)) as saved:
             assert json.loads(saved.read("manifest.json"))["completed_games"] == [done]
+            game = json.loads(saved.read(f"games/{done}.jsonl").splitlines()[0])
+            assert game["settings"]["payment_policy"] == "preserve_duals_v1"
             assert not saved.read("attempts.jsonl")
             assert all(i.encode() not in saved.read(n) for i in (live, practice) for n in saved.namelist())
         assert request("/export", auth, {})[2] == blob

@@ -174,6 +174,8 @@ def body(repo: str) -> str:
     <p>When searching for a card, type in the search box to filter the choices.
     New boards use printed images in these windows. To change that, open <strong>Board settings</strong>,
     then <strong>Cards and previews</strong> and <strong>Prompt and dialog default view</strong>.</p>
+    <p>To choose which lands to use, tap them before casting. Automatic payment tries to save dual lands for both players.
+    With an Island and an untapped white-blue dual, Brainstorm uses the Island so you can still make white.</p>
     <p>Some spells appear only after you make mana. For <strong>Saruli Caretaker</strong>, choose the color,
     then click the creature to tap with it. If there’s only one, confirm its name. Click <strong>Cancel</strong> to go back.</p></details>
   <details><summary>What’s left in my library?</summary>

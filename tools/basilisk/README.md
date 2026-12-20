@@ -78,6 +78,12 @@ pick a color and click the other creature to tap. If only one is eligible,
 confirm it by name. Cancel returns to the original decision with the same
 clock. Passes you choose still apply.
 
+To choose your own lands, tap them before casting. The game uses floating
+mana first when it fits. With Island and an untapped Azorius Guildgate,
+Brainstorm taps Island and leaves the Gate available for white. The same
+automatic payment rule applies to Basilisk. The bot can also choose to tap
+individual sources before casting.
+
 When you can only activate ordinary land mana abilities or pass, the
 Autopass countdown is free. You can still tap lands during the countdown.
 With Basilisk 3 or 4, click the board and press Tab to toggle Full control.
@@ -183,6 +189,15 @@ no wall-clock timestamps, secret seeds, raw engine states or hidden bot hand.
   [#570](https://github.com/mtg-kernel/mtg-kernel/pull/570) as needed. If a
   previously revealed Island might have been the one played, the opponent
   cannot tell which copy left the hand. Both live and lockstep states opt in.
+- The [player payment rule](fast/payment.rs) applies in the live game,
+  the synchronized engine and Fast simulations. After finding a legal
+  payment, the player may substitute an unused single-color land for an
+  ordinary dual that can produce that color. Only generic costs can change
+  the color paid. The rule preserves required colors, reserved sources and
+  floating mana spent. It leaves special costs such as Convoke alone.
+  New game exports record `payment_policy` as `preserve_duals_v1`. Earlier
+  games keep their original settings. Use the matching version of the ZIP
+  for replay. The benchmark engines are unchanged.
 - The [London overlay](fast/fast.rs) applies Fast only to the bot seat. The
   bridge uses fresh randomness and a fixed nine-deck prior, then pairs each
   comparison in the same sampled world. Response windows in a simulation
@@ -190,7 +205,7 @@ no wall-clock timestamps, secret seeds, raw engine states or hidden bot hand.
   ninjutsu could distinguish interchangeable cards during sampling, the
   bot uses its policy for either copy. The player build differs from a
   benchmark or research run. `runtime/bundle.json` records the base commits,
-  hand rule, Spellbench revision, model identities and hashes of the shipped files.
+  hand and payment rules, Spellbench revision, model identities and hashes of the shipped files.
 - [Manabrew 3.80.0](https://github.com/witchesofthehill/manabrew/tree/2c5829c8da3c857b083347584c14bc92d78241cf)
   runs as a separate application. The launcher verifies the image layer and
   web files on the player's machine, serves the client on loopback, and supplies
@@ -247,7 +262,7 @@ revision alone cannot establish which binaries were supplied.
 1. Run the human-session, inference, London adapter and site tests. Build the
    full site with `uv run spellbench site benchmarks site`.
 2. In each engine tree, with its own target directory, run
-   `cargo test --locked -p mtg-kernel --lib -- issue567 a_named_same_name_departure stage4a::fast::tests fast_skips_either_hidden_copy`.
+   `cargo test --locked -p mtg-kernel --lib -- mana::tests mana::player_payment issue567 a_named_same_name_departure stage4a::fast::tests fast_skips_either_hidden_copy`.
    The Fast-specific tests are London only.
 3. Verify `Basilisk-Windows-x64.zip.sha256`. Extract a fresh copy in a disposable
    folder. Run `python tools/basilisk/smoke.py "path\to\Basilisk-Windows-x64"`
