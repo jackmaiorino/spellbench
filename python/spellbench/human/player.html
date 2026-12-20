@@ -284,10 +284,10 @@ dialog::backdrop{background:#030910bd}
   <p>Open <strong>Library</strong> to see the remaining copies of each card in alphabetical order. Counts use your starting deck and the cards you can see. Cards you put on the bottom still count. Opening the list doesn’t pause play or your clock.</p>
   <h3>Pass priority</h3>
   <p>Use the orange button at the lower right. It can say <strong>Pass</strong>, <strong>Go to attackers</strong> or <strong>End turn</strong>. With the board focused, <kbd>Space</kbd> confirms the current action. Check the prompt before pressing it.</p>
-  <p><strong>Autopass</strong> stops when you can use a creature or another nonland for mana. With Basilisk 3 or 4, click the board and press <kbd>Tab</kbd> for <strong>Full control</strong> to stop for lands too. Press <kbd>Tab</kbd> again to switch back. End turn and other passes you choose still apply.</p>
+  <p><strong>Autopass</strong> stops when you can use a creature or another nonland for mana. With Basilisk 3 or 4, click the board and press <kbd>Tab</kbd> for <strong>Full control</strong> to stop for lands too. Press <kbd>Tab</kbd> again to switch back. During a land countdown, the regular pass button passes once. End turn and explicit fast-forward controls still apply.</p>
   <h3>Using creatures for mana</h3>
   <p>To pick the lands yourself, tap them before casting. Automatic payment uses floating mana first when it fits the cost. With an Island and an untapped white-blue dual, it taps the Island for Brainstorm so you can still make white. Basilisk uses the same rule.</p>
-  <p>Some spells become available only after you make the mana. To use <strong>Saruli Caretaker</strong>, click it, pick a color, then click the other creature to tap. If only one is eligible, confirm it by name. Use <strong>Cancel</strong> to go back before you tap it.</p>
+  <p>Some spells become available only after you make the mana. To use <strong>Saruli Caretaker</strong>, click it, pick a color, then click the other creature to tap. If only one is eligible, confirm it by name. To go back, use the crossed circle at bottom right or <strong>Cancel</strong> on the confirmation.</p>
   <h3>Combat</h3>
   <p>Click each attacker, then its target. Use the single sword marked <strong>Attack</strong> when you hover, or press <kbd>Space</kbd> to confirm. To block, select a blocker and the attacker it will block, then confirm.</p>
   <h3>Best of three</h3>
@@ -675,7 +675,7 @@ function updatePrompt(s) {
     (s.suggestion==="Pass"?" · Use the orange next-step button.":"");
   if(!practice || !active) text="";
   if(advice.textContent!==text) advice.textContent=text;
-  const help=active && (s.payment?s.payment+". Cancel to go back.":instructions[s.prompt_type]) || "";
+  const help=active && (s.payment?s.payment+". Use the crossed circle at bottom right to cancel.":instructions[s.prompt_type]) || "";
   tip.hidden=!help;
   if(tip.textContent!==help) tip.textContent=help;
 }

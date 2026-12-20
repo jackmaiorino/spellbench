@@ -329,8 +329,7 @@ def table(dist: Path, symbols: Path, room: LocalRoom, *, parent: str | None = No
             config = {"relay": {"host": LOOPBACK, "port": port, "password": room.player_key},
                       "hubApiUrl": origin, "hostedAiEnabled": True}
             js = f"window.__MANABREW_RUNTIME__ = {json.dumps(config)};\n{_ASSETS}".encode()
-            if room.match_snapshot:
-                js += _AUTOPASS.replace("__RELAY__", json.dumps(url)).encode()
+            js += _AUTOPASS.replace("__RELAY__", json.dumps(url)).encode()
             if parent:
                 js += (_BOARD.replace("__LAUNCHER__", json.dumps(parent))
                        .replace("__PRACTICE__", json.dumps(room.practice))).encode()

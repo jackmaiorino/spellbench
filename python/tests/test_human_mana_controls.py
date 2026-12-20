@@ -96,12 +96,18 @@ def test_saruli_color_then_creature_pays_only_once_and_cancel_preserves_the_cloc
         original = prompt(sent)
         assert match_clock.snapshot(path)["active"] == "human"
         actions = [a for a in original["input"]["actions"] if a["cardId"] == "saruli"]
-        assert len(actions) == 5 and all(not a["isManaAbility"] for a in actions)
-        assert len({a["description"] for a in actions}) == 5
-        green = next(a["id"] for a in actions if "{G}" in a["description"])
+        [caretaker] = actions
+        assert not caretaker["isManaAbility"]
         # Quit the payment, then choose another color. Neither click settles the priority.
         now += 2_000 * match_clock.MS
-        respond(bridge, original, type="act", actionId=green)
+        respond(bridge, original, type="act", actionId=caretaker["id"])
+        colors = prompt(sent)
+        assert colors["input"]["type"] == "chooseColor" and colors["input"]["validColors"] == list("WUBRG")
+        assert colors["input"]["amount"] == 1 and not colors["input"]["repeatAllowed"]
+        for invalid in ({}, {"G": True}, {"G": 2}, {"C": 1}, {"G": 1, "B": 1}):
+            respond(bridge, colors, type="colorDecision", chosenColors=invalid)
+            assert sent[-1]["state"]["kind"] == "error" and hub.answer is None
+        respond(bridge, colors, type="colorDecision", chosenColors={"G": 1})
         picking = prompt(sent)
         assert hub.answer is None and picking["promptId"] != original["promptId"]
         assert picking["input"]["cancellable"] and "green mana" in picking["input"]["presentation"]["title"]
@@ -113,8 +119,11 @@ def test_saruli_color_then_creature_pays_only_once_and_cancel_preserves_the_cloc
         assert len({p["promptId"] for p in (original, picking, reopened)}) == 3
         respond(bridge, picking, type="boardTargets", chosen=[{"kind": "card", "id": "wall-a"}])
         assert sent[-1]["state"]["error"]["code"] == "stalePrompt" and hub.answer is None
-        blue = next(a["id"] for a in actions if "{U}" in a["description"])
-        respond(bridge, reopened, type="act", actionId=blue)
+        respond(bridge, reopened, type="act", actionId=caretaker["id"])
+        fresh = prompt(sent)
+        respond(bridge, colors, type="colorDecision", chosenColors={"G": 1})
+        assert sent[-1]["state"]["error"]["code"] == "stalePrompt" and hub.answer is None
+        respond(bridge, fresh, type="colorDecision", chosenColors={"U": 1})
         current = prompt(sent)
         assert "blue mana" in current["input"]["presentation"]["title"]
         for ids in [[], ["wall-c"], ["saruli"], ["wall-a", "wall-b"]]:
@@ -133,6 +142,31 @@ def test_saruli_color_then_creature_pays_only_once_and_cancel_preserves_the_cloc
         assert hub.answer == next(c["candidate_id"] for c in raw["candidates"] if c["semantic"] == final)
     finally:
         hub.match_clock.close()
+
+
+@pytest.mark.parametrize("timed", [False, True])
+@pytest.mark.parametrize("autopass,through,held", [(True, False, False), (False, False, True), (True, True, True)])
+def test_stock_land_countdown_cannot_carry_a_pass_into_a_later_mana_window(tmp_path, timed, autopass, through, held):
+    hub = full_hub()
+    if timed:
+        hub.match_clock = match_clock.MatchClock.create(tmp_path / "match.sqlite", 25_000)
+        hub.match_clock.start_game("g-1")
+    try:
+        hub.set_autopass(autopass)
+        land = permanent("f", "Forest", "land")
+        menu = priority([land], [mana(land)])
+        menu["observation"]["phase_step"] = "postcombat_main"
+        bridge, sent = push(hub, menu)
+        target = {"playerId": "player-1", "phase": "endOfTurn", "throughCombat": through}
+        respond(bridge, prompt(sent), type="pass", until=target, exhaustStack=False)
+        assert hub.answer == 0 and bool(hub.hold) == held
+        assert hub._automatic(menu) == ("auto_pass", 0)  # redundant priority is still suppressed
+        later = spy()
+        later["observation"]["phase_step"] = "end_step"
+        assert hub._automatic(later) == (("auto_pass", 0) if held else ("human", None))
+    finally:
+        if timed:
+            hub.match_clock.close()
 
 
 def test_ordinary_land_only_menu_still_counts_down_and_explicit_pass_is_respected():

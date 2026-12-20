@@ -78,6 +78,31 @@ def _produced(semantic: Mapping[str, Any]) -> list[dict]:
     return []
 
 
+def mana_color(choices: list[Mapping[str, Any]]) -> tuple[dict, Answer]:
+    """Show all five colors together. The card's compact ability menu clips the last row."""
+    by_color: dict[str, list[Mapping[str, Any]]] = {}
+    for candidate in choices:
+        by_color.setdefault(candidate["semantic"]["mana_choice"], []).append(candidate)
+    if len(by_color) == 1:
+        return tap_for_mana(choices)
+    data = {"type": "chooseColor", "presentation": {"title": "Saruli Caretaker · Choose a mana color", "targets": []},
+            "validColors": [symbol for symbol in COLOR_LETTERS.values() if symbol in by_color],
+            "amount": 1, "repeatAllowed": False}
+
+    def answer(output: Mapping[str, Any]) -> tuple[str, Any]:
+        if output.get("type") == "cancel":
+            return "reopen", None
+        colors = output.get("chosenColors")
+        if output.get("type") != "colorDecision" or not isinstance(colors, Mapping) or len(colors) != 1:
+            raise Rejected("Choose one mana color.")
+        symbol, amount = next(iter(colors.items()))
+        if symbol not in by_color or type(amount) is not int or amount != 1:
+            raise Rejected("Choose one of the offered mana colors.")
+        return "tap_cost", tap_for_mana(by_color[symbol])
+
+    return data, answer
+
+
 def tap_for_mana(choices: list[Mapping[str, Any]]) -> tuple[dict, Answer]:
     """The creature is part of Saruli Caretaker's cost. No action has been taken yet."""
     symbol = choices[0]["semantic"]["mana_choice"]
@@ -145,15 +170,15 @@ def choose_action(pending: Mapping[str, Any], seats: Seats) -> tuple[dict, Answe
             # activation buttons for manual sources, keeping the exact engine candidates.
             shortcut = kind == "activate_mana_ability" and not c.get("manual_mana")
             cost = (s.get("cost_target") or {}).get("object") or {}
-            if c.get("manual_mana") and name == "Saruli Caretaker" and cost.get("object_id") and s.get("mana_choice"):
-                # One button per color, followed by a click on the actual permanent.
-                color = s["mana_choice"]
-                key = (source, s.get("ability_index"), color)
+            if (c.get("manual_mana") and name == "Saruli Caretaker" and cost.get("object_id")
+                    and s.get("mana_choice") in COLOR_LETTERS.values()):
+                # A single click opens the color picker before the player pays the tap cost.
+                key = (source, s.get("ability_index"))
                 first = groups.setdefault(key, _cid(c))
                 tap_costs.setdefault(first, []).append(c)
                 if first != _cid(c):
                     continue
-                described = f"Add {{{color}}} · Choose a creature to tap"
+                described = "Choose a mana color and another creature to tap"
             actions.append({"id": _cid(c), "type": "activateAbility", "cardId": source,
                             "abilityIndex": s.get("ability_index") or 0,
                             "description": described, "isManaAbility": shortcut,
@@ -173,7 +198,7 @@ def choose_action(pending: Mapping[str, Any], seats: Seats) -> tuple[dict, Answe
         if output.get("type") == "act":
             action = str(output.get("actionId"))
             if action in tap_costs:
-                return "tap_cost", tap_for_mana(tap_costs[action])
+                return "tap_cost", mana_color(tap_costs[action])
             if any(a["id"] == action for a in actions):
                 return "answer", int(action)
             raise Rejected(f"action id {action!r} was not advertised by the prompt", "unknownActionId")
