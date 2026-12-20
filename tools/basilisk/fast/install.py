@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import subprocess
+import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -190,35 +191,28 @@ PAYMENT = "preserve_duals_v1"
 PAYMENT_MODULE = "mana/player_payment.rs"
 
 
-def payment_plan(root: Path, base: str) -> dict[Path, str]:
-    """Install the same post-solve preference in both pinned player engines."""
+def apply_payment(root: Path, base: str, files: dict[Path, str]) -> None:
+    """Apply the same payment rule to both pinned player builds in scratch."""
     src = root / "mtg-kernel/src"
     mana = subprocess.check_output(["git", "-C", str(root), "show", f"{base}:mtg-kernel/src/mana.rs"],
                                    encoding="utf-8")
-    if hashlib.sha256(mana.encode()).hexdigest() != "8fe6e488b06d81b4a2243527583060aa8bc8ce6be9dd77ad19d868ed42d3c373":
+    if (hashlib.sha256(mana.encode()).hexdigest() != "8fe6e488b06d81b4a2243527583060aa8bc8ce6be9dd77ad19d868ed42d3c373"
+            or src / "mana.rs" in files or src / PAYMENT_MODULE in files):
         raise ValueError("Unexpected player payment source")
-    # Work with each caller's actual filtered source list. Convoke and
-    # improvise have separate costs and aliases and keep their original plans.
-    for name, args in (
-        ("can_pay_spell", "state, &sources, cost.pips"),
-        ("can_pay_owned_from_sources", "state, sources, pips"),
-        ("plan_spell_mana_total_with_restrictions_with_grant_v72", "state, &sources, pips"),
-        ("can_pay_excluding_sources", "state, &sources, cost.pips"),
-        ("plan_activation_mana_v1", "&projected, &sources, cost.pips"),
-    ):
-        marker = f"fn {name}("
-        target = "    separate_restricted_spending("
-        start = mana.index(marker)
-        end = mana.index("\n}", start)
-        if mana.count(marker) != 1 or mana.count(target, start, end) != 1:
-            raise ValueError(f"Unexpected payment planning path in {name}")
-        call = f"    player_payment::prefer_single_color({args}, &mut plan);\n"
-        if name.endswith("_with_grant_v72"):
-            call = "    if grant.is_none() {\n    " + call + "    }\n"
-        pos = mana.index(target, start, end)
-        mana = mana[:pos] + call + mana[pos:]
-    return {src / "mana.rs": mana + "\nmod player_payment;\n",
-            src / PAYMENT_MODULE: (HERE / "payment.rs").read_text(encoding="utf-8")}
+    # The hand-knowledge overlay already pins the full contents of both
+    # cost callers. Pass selected objects separately from reserved taps.
+    names = ("mana.rs", "engine.rs", "spell_costs_v1.rs")
+    with tempfile.TemporaryDirectory() as temp:
+        scratch = Path(temp)
+        for name in names:
+            text = mana if name == "mana.rs" else files[src / name]
+            (scratch / name).write_bytes(text.encode())
+        patch = (HERE / "payment.patch").read_text(encoding="utf-8")
+        subprocess.run(["git", "apply", "--no-index", "--whitespace=error", "-"], cwd=scratch,
+                       input=patch.encode(), check=True)
+        for name in names:
+            files[src / name] = (scratch / name).read_text(encoding="utf-8")
+    files[src / PAYMENT_MODULE] = (HERE / "payment.rs").read_text(encoding="utf-8")
 
 
 def player_plan(root: Path) -> dict[Path, str]:
@@ -255,10 +249,7 @@ def player_plan(root: Path) -> dict[Path, str]:
     }
 
 """ + before)
-    payment = payment_plan(root, base)
-    if payment.keys() & files.keys():
-        raise ValueError("Unexpected overlap with player payment overlay")
-    files.update(payment)
+    apply_payment(root, base, files)
     return files
 
 

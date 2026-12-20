@@ -193,8 +193,10 @@ no wall-clock timestamps, secret seeds, raw engine states or hidden bot hand.
   the synchronized engine and Fast simulations. After finding a legal
   payment, the player may substitute an unused single-color land for an
   ordinary dual that can produce that color. Only generic costs can change
-  the color paid. The rule preserves required colors, reserved sources and
-  floating mana spent. It leaves special costs such as Convoke alone.
+  the color paid. The rule checks the whole payment so two single-color
+  lands can replace two overlapping duals. A land selected for sacrifice
+  can supply mana before it leaves. The rule preserves required colors,
+  reserved sources and floating mana spent. It leaves Convoke alone.
   New game exports record `payment_policy` as `preserve_duals_v1`. Earlier
   games keep their original settings. Use the matching version of the ZIP
   for replay. The benchmark engines are unchanged.

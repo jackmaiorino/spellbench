@@ -2,6 +2,7 @@
 //! solver's legality, reservations, floating mana and tap count intact.
 use super::{GameState, ManaColor, ManaColorSetV1, ManaSource, PaymentPlan, Pip};
 use crate::card_def::{CardType, CARD_DEFS};
+use crate::ids::ObjectId;
 
 fn ordinary_land(state: &GameState, source: &ManaSource) -> bool {
     let obj = state.objects.get(source.id);
@@ -23,13 +24,66 @@ fn ordinary_land(state: &GameState, source: &ManaSource) -> bool {
     printed.as_slice() == source.choices.as_slice()
 }
 
-/// Replace a planned dual tap only with an available one-color land that
-/// the dual could stand in for later. For example, an Island can stand in
-/// for a Guildgate paying blue. An unrelated Mountain cannot, even for {1}.
+/// A tapped dual can move one payment between its colors. Look for a
+/// sequence of moves from a color with a spare generic payment to one with
+/// an unused single-color land. Intermediate colors retain their totals.
+/// For example, paying {2} with UB, BR, B and R can shift U -> B -> R to
+/// use both single-color lands. Matching one tap at a time can strand UB.
+fn improve(
+    plan: &mut PaymentPlan,
+    duals: &[(usize, [ManaColor; 2])],
+    room: &mut [i32; 6],
+    extra: &mut [i32; 6],
+) -> bool {
+    let mut reached = [false; 6];
+    let mut via = [None; 6];
+    let mut queue = std::collections::VecDeque::new();
+    for color in ManaColor::ALL {
+        let c = color.pool_index();
+        if room[c] < 0 && extra[c] > 0 {
+            reached[c] = true;
+            queue.push_back(color);
+        }
+    }
+    while let Some(color) = queue.pop_front() {
+        for &(i, [a, b]) in duals {
+            if plan.taps[i].1 != color {
+                continue;
+            }
+            let to = if color == a { b } else { a };
+            let end = to.pool_index();
+            if reached[end] {
+                continue;
+            }
+            reached[end] = true;
+            via[end] = Some((i, color));
+            if room[end] > 0 {
+                let mut current = to;
+                while let Some((tap, from)) = via[current.pool_index()] {
+                    plan.taps[tap].1 = current;
+                    current = from;
+                }
+                let start = current.pool_index();
+                extra[start] -= 1;
+                extra[end] += 1;
+                room[start] += 1;
+                room[end] -= 1;
+                return true;
+            }
+            queue.push_back(to);
+        }
+    }
+    false
+}
+
+/// Work only on a legal plan and only with the exact sources that the
+/// caller allowed for this payment. A saved dual must be able to make the
+/// color of the land tapped in its place, even when paying a generic cost.
 pub(super) fn prefer_single_color(
     state: &GameState,
     sources: &[ManaSource],
     pips: &[Pip],
+    chosen: &[ObjectId],
     plan: &mut PaymentPlan,
 ) {
     if plan.taps.is_empty()
@@ -42,7 +96,6 @@ pub(super) fn prefer_single_color(
         return;
     }
 
-    // Only a color paid in excess of its printed requirements can change.
     let mut extra = plan.pool_used.map(i32::from);
     for &(_, color) in &plan.taps {
         extra[color.pool_index()] += 1;
@@ -55,31 +108,64 @@ pub(super) fn prefer_single_color(
             return;
         }
     }
-    for i in (0..plan.taps.len()).rev() {
-        let (paid, color) = plan.taps[i];
-        let Some(dual) = sources.iter().find(|s| s.id == paid) else {
-            continue;
-        };
-        if dual.choices.len() != 2 || !ordinary_land(state, dual) {
+
+    // Sacrifice and return costs are paid after mana. If the selected
+    // land can make the same payment, use it before it leaves play.
+    for &id in chosen {
+        if plan.taps.iter().any(|t| t.0 == id) {
             continue;
         }
-        let replacement = sources
+        let Some(leaving) = sources
             .iter()
-            .filter_map(|s| {
-                let &[one] = s.choices.as_slice() else {
-                    return None;
-                };
-                (dual.choices.contains(&one)
-                    && (one == color || extra[color.pool_index()] > 0)
-                    && !plan.taps.iter().any(|(id, _)| *id == s.id)
-                    && ordinary_land(state, s))
-                .then_some((s.id, one))
-            })
-            .min_by_key(|&(_, one)| one != color);
-        if let Some((id, one)) = replacement {
-            plan.taps[i] = (id, one);
-            extra[color.pool_index()] -= 1;
-            extra[one.pool_index()] += 1;
+            .find(|s| s.id == id && ordinary_land(state, s))
+        else {
+            continue;
+        };
+        if let Some(tap) = plan.taps.iter_mut().rev().find(|(paid, color)| {
+            !chosen.contains(paid)
+                && leaving.choices.contains(color)
+                && sources
+                    .iter()
+                    .any(|s| s.id == *paid && ordinary_land(state, s))
+        }) {
+            tap.0 = id;
+        }
+    }
+
+    let mut room = [0i32; 6];
+    let mut duals = Vec::new();
+    for (i, &(id, color)) in plan.taps.iter().enumerate().rev() {
+        if chosen.contains(&id) {
+            continue;
+        }
+        let Some(source) = sources.iter().find(|s| s.id == id) else {
+            continue;
+        };
+        if let &[a, b] = source.choices.as_slice() {
+            if ordinary_land(state, source) {
+                duals.push((i, [a, b]));
+                room[color.pool_index()] -= 1;
+            }
+        }
+    }
+    if duals.is_empty() {
+        return;
+    }
+    let mut singles = Vec::new();
+    for s in sources {
+        if let &[one] = s.choices.as_slice() {
+            if !plan.taps.iter().any(|t| t.0 == s.id) && ordinary_land(state, s) {
+                singles.push((s.id, one));
+                room[one.pool_index()] += 1;
+            }
+        }
+    }
+    // Each successful path saves one more dual. Use the first available
+    // land in battlefield order for ties and retain the original tap order.
+    while room.iter().any(|&n| n > 0) && improve(plan, &duals, &mut room, &mut extra) {}
+    for (i, _) in duals {
+        if let Some(j) = singles.iter().position(|t| t.1 == plan.taps[i].1) {
+            plan.taps[i] = singles.remove(j);
         }
     }
 }
@@ -88,14 +174,14 @@ pub(super) fn prefer_single_color(
 mod tests {
     use super::*;
     use crate::card_def::card_id_by_name;
-    use crate::engine::pay_plan;
-    use crate::ids::{ObjectId, PlayerId};
+    use crate::engine::{self, pay_plan, Action, Decision};
+    use crate::ids::PlayerId;
     use crate::mana::{
         can_pay, can_pay_excluding_sources, can_pay_owned, gather_sources, plan_activation_mana_v1,
         plan_spell_mana_total_v1, solve, Cost,
     };
     use crate::policy_observation_v6::tests::put;
-    use crate::state::Zone;
+    use crate::state::{Step, Target, Zone};
     use ManaColor::{B, R, U, W};
 
     fn table<const N: usize>(player: PlayerId, names: [&str; N]) -> (GameState, [ObjectId; N]) {
@@ -183,7 +269,7 @@ mod tests {
             generic: 1,
             ..Cost::zero()
         };
-        for (gate, basic, color) in [("Sea Gate", "Plains", W), ("Citadel Gate", "Island", U)] {
+        for (gate, basic, color) in [("Sea Gate", "Mountain", R), ("Citadel Gate", "Island", U)] {
             let (mut state, [dual, single]) = table(p, [gate, basic]);
             for choice in [None, Some(B), Some(color)] {
                 state.objects.get_mut(dual).v4.chosen_color = choice;
@@ -207,6 +293,83 @@ mod tests {
     }
 
     #[test]
+    fn spend_a_sacrificed_bridge_before_the_furnace_for_activations_and_spells() {
+        let player = PlayerId::P0;
+        for activated in [true, false] {
+            for order in [
+                ["Drossforge Bridge", "Great Furnace"],
+                ["Great Furnace", "Drossforge Bridge"],
+            ] {
+                let (mut state, ids) = table(player, order);
+                let bridge = ids[usize::from(order[1] == "Drossforge Bridge")];
+                let furnace = ids[usize::from(order[1] == "Great Furnace")];
+                state.step = Step::Main1;
+                state.active_player = player;
+                state.priority_player = player;
+                if activated {
+                    let source = put(&mut state, player, "Makeshift Munitions", Zone::Battlefield);
+                    engine::step(&mut state, Action::ActivateAbility(source, 0)).unwrap();
+                    assert!(matches!(
+                        engine::advance_until_decision(&mut state),
+                        Decision::ChooseTargets { .. }
+                    ));
+                    engine::step(
+                        &mut state,
+                        Action::ChooseTarget(Target::Player(PlayerId::P1)),
+                    )
+                    .unwrap();
+                } else {
+                    // Reckoner's Bargain costs {1}{B}. Black is already floating.
+                    state.players[player.index()].mana_pool[B.pool_index()] = 1;
+                    let spell = put(&mut state, player, "Reckoner's Bargain", Zone::Hand);
+                    engine::step(&mut state, Action::CastSpell(spell)).unwrap();
+                }
+                assert!(matches!(
+                    engine::advance_until_decision(&mut state),
+                    Decision::ChooseCostTargets { .. }
+                ));
+                engine::step(&mut state, Action::ChooseCostTarget(bridge)).unwrap();
+                engine::advance_until_decision(&mut state);
+                assert_eq!(state.objects.get(bridge).zone, Zone::Graveyard);
+                assert!(!state.objects.get(furnace).tapped);
+                assert_eq!(state.players[player.index()].mana_pool, [0; 6]);
+                assert_eq!(state.stack.len(), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn joint_generic_payment_keeps_blue_and_preserves_mandatory_pips() {
+        let p = PlayerId::P1;
+        let (mut state, [ub, br, black, red]) = table(
+            p,
+            [
+                "Mistvault Bridge",
+                "Drossforge Bridge",
+                "Vault of Whispers",
+                "Great Furnace",
+            ],
+        );
+        let required = can_pay_owned(&[Pip::Colored(U)], 1, p, &state).unwrap();
+        assert!(required.taps.contains(&(ub, U)));
+        assert!(required.taps.contains(&(black, B)) || required.taps.contains(&(red, R)));
+        let cost = cost("Ichor Wellspring");
+        let plan =
+            plan_spell_mana_total_v1(cost.pips, u32::from(cost.generic), p, &state, false, &[], 0)
+                .unwrap();
+        assert!(plan.taps.contains(&(black, B)));
+        assert!(plan.taps.contains(&(red, R)));
+        pay_plan(&mut state, p, &plan);
+        assert!(!state.objects.get(ub).tapped && !state.objects.get(br).tapped);
+        assert_eq!(
+            can_pay_owned(&[Pip::Colored(U)], 0, p, &state)
+                .unwrap()
+                .taps,
+            [(ub, U)]
+        );
+    }
+
+    #[test]
     fn ordinary_payments_preserve_affordability_and_required_colors() {
         let p = PlayerId::P1;
         const COSTS: &[&[Pip]] = &[
@@ -220,7 +383,7 @@ mod tests {
             &[Pip::Phyrexian(U)],
         ];
         for a in ["Azorius Guildgate", "Island", "Mistvault Bridge"] {
-            for b in ["Plains", "Island", "Great Furnace"] {
+            for b in ["Mountain", "Island", "Vault of Whispers"] {
                 let (mut state, _) = table(p, [a, b, "Idyllic Beachfront", "Island"]);
                 for floating in [0, 1] {
                     state.players[p.index()].mana_pool[U.pool_index()] = floating;
