@@ -138,6 +138,7 @@ def test_branching_activates_on_scheduled_reset_and_charges_grouped_choices(game
     try:
         live = "botwin-42"
         clock.start_game(live)
+        game.peer.child = Mock()
         game.fast = game.fast._replace(clock=clock, live_game=live, branching=True)
         preflight = reset_value(CATALOG, 41, first=native)
         preflight["rules"]["extensions"] = [engine.FLAT, engine.LINE]
@@ -165,6 +166,7 @@ def test_branching_activates_on_scheduled_reset_and_charges_grouped_choices(game
         assert [r["expected_step"] for r in actual] == [0, 1]
         assert 600_000 < actual[1]["search_budget_ms"] <= actual[0]["search_budget_ms"] == 640_000
         assert engine.match_clock.snapshot(clock.path)["active"] is None
+        game.peer.child.kill.assert_not_called()
     finally:
         clock.close()
 
