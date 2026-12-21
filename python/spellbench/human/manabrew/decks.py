@@ -9,10 +9,11 @@ paths from here, so the table offers exactly these decks. A pick reaches the roo
 from __future__ import annotations
 
 import json
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from .view import CARDS
+from .view import CARDS, printed_name
 
 DECKS: dict[str, list[dict[str, Any]]] = json.loads(
     Path(__file__).with_name("pauper_decks.json").read_text(encoding="utf-8"))["decks"]
@@ -27,6 +28,52 @@ COLORS = {"Wildfire": "text-green-400", "Rally": "text-red-400", "Affinity": "te
 def card_names(deck_name: str) -> list[str]:
     """The distinct card names of a board deck's list (main deck), in list order."""
     return list(dict.fromkeys(row["name"] for row in DECKS[deck_name]))
+
+
+def remaining_cards(deck: str, state: dict[str, Any]) -> dict[str, Any] | None:
+    """Subtract visible, owned cards from a preset. Never read library contents or an opposing hand."""
+    me = state.get("forPlayer")
+    board = state.get("state", {}).get("gameView", {})
+    if deck not in DECKS or not me or not any(p.get("id") == me and p.get("isHuman") for p in board.get("players", [])):
+        return None
+    zones = board.get("zones", [])
+    count = next((z.get("count") for z in zones if z.get("zone") == "library" and z.get("ownerId") == me), None)
+    if type(count) is not int or count < 0:
+        return None
+    left = Counter()
+    faces = {"Roost Seek": "Sagu Wildling", "Sagu Wildling // Roost Seek": "Sagu Wildling"}
+    for entry in DECKS[deck]:
+        name = printed_name(entry["name"])
+        left[name] += entry["count"]
+        for face in name.split(" // "):
+            faces[face] = name
+
+    def subtract(card: dict[str, Any]) -> None:
+        if card.get("ownerId") != me or card.get("isFaceDown") or card.get("isCopy"):
+            return
+        identity = card.get("identity", {})
+        if not identity.get("isToken") and (name := identity.get("name")):
+            left[faces.get(name, printed_name(name))] -= 1
+
+    for zone in zones:
+        if zone.get("zone") == "hand":
+            if zone.get("ownerId") != me:
+                continue
+        elif zone.get("zone") not in ("battlefield", "graveyard", "exile"):
+            continue
+        for card in zone.get("cards", []):
+            if card.get("visibility") == "visible":
+                subtract(card)
+    for item in board.get("stack", []):
+        if item.get("isSpell") and item.get("sourceCard"):
+            subtract(item["sourceCard"])
+
+    # If a card outside the library is unknown, the remaining copies are upper bounds.
+    # An inconsistent view can support only the visible total.
+    if left.total() < count or any(n < 0 for n in left.values()):
+        return {"count": count, "cards": None, "exact": False}
+    cards = [[min(n, count), name] for name, n in sorted(left.items()) if n and count]
+    return {"count": count, "cards": cards, "exact": not count or left.total() == count}
 
 
 def exclude(names: list[str] | tuple[str, ...]) -> tuple[str, ...]:
@@ -69,7 +116,7 @@ def preset(catalog: str) -> dict[str, Any]:
     for entry in DECKS[catalog]:
         info = CARDS.get(entry["name"], {})
         types = (info.get("type_line") or "").split(" - ")[0].replace("Token ", "").split()
-        cards.append({"name": entry["name"], "count": entry["count"], "set": "", "cardNumber": "",
+        cards.append({"name": printed_name(entry["name"]), "count": entry["count"], "set": "", "cardNumber": "",
                       "manaCost": info.get("mana_cost", ""), "types": types, "text": info.get("text", ""),
                       "uris": {}})
     lands = {"Mountain", "Forest", "Island", "Swamp", "Plains", "Snow-Covered Forest"}
@@ -88,8 +135,9 @@ def lobby_deck(catalog: str) -> dict[str, Any]:
     cards = []
     for entry in DECKS[catalog]:
         info = CARDS.get(entry["name"], {})
+        name = printed_name(entry["name"])
         for _ in range(int(entry["count"])):
-            cards.append({"identity": {"id": entry["name"], "name": entry["name"], "setCode": "", "cardNumber": ""},
+            cards.append({"identity": {"id": name, "name": name, "setCode": "", "cardNumber": ""},
                           "uris": {}, "color": "", "colorIdentity": [], "manaCost": info.get("mana_cost", ""),
                           "cmc": 0, "types": [], "subtypes": [], "supertypes": [], "text": info.get("text", "")})
     return {"name": label(catalog), "format": "pauper", "cards": cards, "sideboard": []}

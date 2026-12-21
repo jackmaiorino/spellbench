@@ -71,12 +71,12 @@ def hub() -> Hub:
     return hub
 
 
-def pending_of(hub: Hub, decision: dict) -> dict:
+def pending_of(hub: Hub, decision: dict, *, request_id: str | None = None) -> dict:
     """Runs ``hub.choose`` in a thread to the point where the person is asked, and returns the pending decision."""
     result: dict = {}
 
     def run() -> None:
-        result["answer"] = hub.choose({"decision": decision})
+        result["answer"] = hub.choose({"game_id": hub.game["game_id"], "request_id": request_id, "decision": decision})
 
     thread = threading.Thread(target=run, daemon=True)
     thread.start()
@@ -85,6 +85,24 @@ def pending_of(hub: Hub, decision: dict) -> dict:
             hub.cond.wait(0.05)
         pending = hub.pending
     return {"pending": pending, "thread": thread, "result": result}
+
+
+def after_keep(hub: Hub, redraw: dict) -> dict:
+    data, answer = prompts.build(redraw, hub.observation, SEATS)
+    assert data["type"] == "mulligan" and len(data["handCardIds"]) == 7
+    assert answer({"type": "mulliganDecision", "keep": True}) == ("answer", 1)
+    with hub.cond:
+        assert hub.answer_with(redraw["seq"], 1) is None
+        assert hub.answer_with(redraw["seq"], 0) == "stale decision"
+        assert hub.cond.wait_for(lambda: hub.pending and hub.pending["seq"] != redraw["seq"], timeout=3)
+        assert hub.pending["screen"] == "bottom"
+        return hub.pending
+
+
+def automatic(hub: Hub, decision: dict, *, request_id: str | None = None) -> int:
+    step = pending_of(hub, decision, request_id=request_id)
+    assert step["pending"] is None, "unexpected prompt"
+    return step["result"]["answer"]
 
 
 def test_a_keep_or_mulligan_is_manabrews_mulligan_prompt(hub: Hub) -> None:
@@ -113,8 +131,12 @@ def test_the_mulligan_count_and_hand_follow_the_decision(hub: Hub) -> None:
 def test_a_mulligan_bottom_group_is_one_put_back_prompt_and_replays_the_picks_in_click_order(hub: Hub) -> None:
     hand = list(range(7))
     started = pending_of(hub, bottom_decision(0, 2, hand=hand))
-    pending = started["pending"]
-    assert pending["screen"] == "bottom"
+    redraw = started["pending"]
+    data, _ = prompts.build(redraw, hub.observation, SEATS)
+    assert data == {"type": "mulligan", "handCardIds": [f"c{i}" for i in hand], "mulliganCount": 2}
+    assert not any(entry["text"] == PUT_BACK_NOTE for entry in hub.log)
+    pending = after_keep(hub, redraw)
+    assert started["thread"].is_alive() and hub.answer_with(redraw["seq"], 0) == "stale decision"
     data, answer = prompts.build(pending, hub.observation, SEATS)
     assert data["type"] == "mulliganPutBack" and data["count"] == 2
     assert data["handCardIds"] == [f"c{i}" for i in hand] and [c["id"] for c in data["cards"]] == data["handCardIds"]
@@ -130,8 +152,130 @@ def test_a_mulligan_bottom_group_is_one_put_back_prompt_and_replays_the_picks_in
     assert started["result"]["answer"] == 5  # candidate of c5: the first click is bottomed first
     # The second substep is answered from the plan with no prompt: position 1 names c2.
     rest = [i for i in hand if i != 5]
-    assert hub.choose({"decision": bottom_decision(1, 2, hand=rest)}) == rest.index(2)
+    assert automatic(hub, bottom_decision(1, 2, hand=rest)) == rest.index(2)
+    announcement = mulligan_decision(5, 2, group_id=2)
+    announcement["candidates"][1]["candidate_id"] = 91
+    assert automatic(hub, announcement) == 91
     assert hub.pending is None
+
+
+def test_repeated_mulligans_go_to_a_new_seven_without_displaying_discarded_picks(hub: Hub) -> None:
+    for count in (1, 2):
+        group = 2 * count - 1
+        hand = list(range(7))
+        decision = bottom_decision(0, count, hand=hand, group_id=group)
+        decision["candidates"][0]["candidate_id"] = 42
+        started = pending_of(hub, decision)
+        data, answer = prompts.build(started["pending"], hub.observation, SEATS)
+        assert data["type"] == "mulligan" and data["mulliganCount"] == count
+        assert len(data["handCardIds"]) == 7
+        how, candidate = answer({"type": "mulliganDecision", "keep": False})
+        assert how == "answer" and hub.answer_with(started["pending"]["seq"], candidate) is None
+        started["thread"].join(timeout=3)
+        assert started["result"]["answer"] == 42
+        if count == 2:
+            assert automatic(hub, bottom_decision(1, 2, hand=hand[1:], group_id=group)) == 0
+        announcement = mulligan_decision(7 - count, count, group_id=group + 1)
+        announcement["candidates"][0]["candidate_id"] = 83
+        announcement["candidates"].reverse()
+        assert automatic(hub, announcement) == 83
+        assert hub.observation["players"][0]["hand_count"] == 7
+        assert all("bottom" not in line["text"].lower() for line in hub.log)
+    kept = pending_of(hub, bottom_decision(0, 3, hand=list(range(7)), group_id=5))
+    bottom = after_keep(hub, kept["pending"])
+    assert prompts.build(bottom, hub.observation, SEATS)[0]["count"] == 3
+    assert hub.plan_with(bottom["seq"], {"kind": "bottom", "cards": ["c6", "c0", "c2"]}) is None
+    kept["thread"].join(timeout=3)
+    assert kept["result"]["answer"] == 6
+
+
+@pytest.mark.parametrize("change", ["group", "count", "new_game"])
+def test_never_carry_a_saved_choice_to_a_different_announcement(hub: Hub, change: str) -> None:
+    started = pending_of(hub, bottom_decision(0, 1, hand=list(range(7))))
+    hub.answer_with(started["pending"]["seq"], 0)
+    started["thread"].join(timeout=3)
+    if change == "new_game":
+        hub.game_start({"game_id": "g-2", "seat": ME})
+    taken = 2 if change == "count" else 1
+    fresh = pending_of(hub, mulligan_decision(7 - taken, taken, group_id=3 if change == "group" else 2))
+    assert fresh["pending"]["prompt"] == "Keep or mulligan?"
+    hub.answer_with(fresh["pending"]["seq"], 1)
+    fresh["thread"].join(timeout=3)
+    assert fresh["result"]["answer"] == 1
+
+
+def test_redraw_and_put_back_share_the_bank_without_charging_hidden_steps(hub: Hub, tmp_path, monkeypatch) -> None:
+    from spellbench.human import match_clock
+
+    now = 1_000_000_000
+    monkeypatch.setattr(match_clock.time, "monotonic_ns", lambda: now)
+    path = tmp_path / "match.sqlite"
+    clock = hub.match_clock = match_clock.MatchClock.create(path, bank_ms=30_000)
+    try:
+        clock.start_game("g-1")
+        started = pending_of(hub, bottom_decision(0, 1, hand=list(range(7))))
+        hub.presented(started["pending"]["seq"])
+        now += 3_000_000_000
+        pending = after_keep(hub, started["pending"])
+        assert match_clock.snapshot(path)["human_ms"] == 27_000
+        now += 2_000_000_000  # display delay
+        hub.presented(pending["seq"])
+        now += 1_000_000_000
+        hub.presented(pending["seq"])  # resync
+        now += 3_000_000_000
+        assert hub.plan_with(pending["seq"], {"kind": "bottom", "cards": ["c2"]}) is None
+        started["thread"].join(timeout=3)
+        assert started["result"]["answer"] == 2
+        now += 1_000_000_000
+        announcement = mulligan_decision(6, 1, group_id=2)
+        assert automatic(hub, announcement, request_id="r-3") == 1
+        version = hub.version
+        now += 1_000_000_000
+        assert automatic(hub, announcement, request_id="r-3") == 1  # lost HTTP response
+        assert hub.version == version
+        assert match_clock.snapshot(path)["human_ms"] == 23_000
+        assert match_clock.snapshot(path)["active"] is None
+    finally:
+        clock.close()
+
+
+def test_eval_records_only_real_engine_choices_and_distinguishes_automatic_bottoms(tmp_path) -> None:
+    from zipfile import ZipFile
+    from spellbench.human.history import History
+    from test_human_history import lines, start
+
+    history = History(tmp_path)
+    attempt = start(history, model="Basilisk 4")
+    hub = Hub(evaluation_history=True)
+    hub.start_evaluation_history(history, attempt)
+    hub.game_start({"game_id": "g-1", "seat": ME})
+    decision = bottom_decision(0, 1, hand=list(range(7)))
+    decision["candidates"][0]["candidate_id"] = 90
+    first = pending_of(hub, decision, request_id="r-2")
+    assert hub.advice is None
+    assert hub.answer_with(first["pending"]["seq"], 0) is None
+    first["thread"].join(timeout=3)
+    assert first["result"]["answer"] == 90
+    assert automatic(hub, decision, request_id="r-2") == 90
+    announcement = mulligan_decision(6, 1, group_id=2)
+    announcement["seat_step"] = 1
+    assert automatic(hub, announcement, request_id="r-3") == 0
+    assert automatic(hub, announcement, request_id="r-3") == 0
+    history.finish(attempt, classification="forfeit", reason="conceded", winner="p1")
+    with ZipFile(history.export(tmp_path / "Share.zip")) as archive:
+        _, bottom, choice = lines(archive, f"concessions/{attempt}.jsonl")
+    assert (bottom["candidate_id"], bottom["how"], bottom["presented"]) == (90, "auto_order", False)
+    assert (choice["candidate_id"], choice["how"], choice["presented"]) == (0, "plan", False)
+    assert choice["candidates"][0]["semantic"]["keep"] is False
+
+
+def test_no_extra_mulligan_at_the_forced_zero_card_hand(hub: Hub) -> None:
+    started = pending_of(hub, bottom_decision(0, 7, hand=list(range(7))))
+    data, _ = prompts.build(started["pending"], hub.observation, SEATS)
+    assert data["type"] == "mulliganPutBack" and data["count"] == 7
+    hub.answer_with(started["pending"]["seq"], 3)
+    started["thread"].join(timeout=3)
+    assert started["result"]["answer"] == 3
 
 
 def test_a_put_back_that_is_not_the_visible_hand_falls_back_to_a_selection(hub: Hub) -> None:
@@ -218,6 +362,7 @@ def test_a_lost_connection_at_the_put_back_prompt_ends_the_game_the_same_way(hub
     with hub.cond:
         while hub.pending is None:
             hub.cond.wait(0.05)
+    after_keep(hub, hub.pending)
     assert hub.concede("connection_lost") is True
     thread.join(timeout=5)
     assert errors and isinstance(errors[0], Conceded)
@@ -234,16 +379,17 @@ def test_the_pregame_prompts_answer_with_the_typed_protocol_codes(hub: Hub) -> N
     hub.answer_with(started["pending"]["seq"], 1)
     started["thread"].join(timeout=5)
     started = pending_of(hub, bottom_decision(0, 2, hand=list(range(7)), group_id=2))
-    _, answer = prompts.build(started["pending"], hub.observation, SEATS)
+    pending = after_keep(hub, started["pending"])
+    _, answer = prompts.build(pending, hub.observation, SEATS)
     for bad, code in ((["c1"], "invalidShape"), (["c1", "c1"], "invalidShape"), (["c1", "zzz"], "unknownActionId")):
         with pytest.raises(prompts.Rejected) as caught:
             answer({"type": "mulliganPutBackDecision", "cardIds": bad})
         assert caught.value.code == code, bad
-    hub.answer_with(started["pending"]["seq"], 0)
+    hub.answer_with(pending["seq"], 0)
     started["thread"].join(timeout=5)
 
 
-@pytest.mark.parametrize("which", ["mulligan", "bottom"])
+@pytest.mark.parametrize("which", ["mulligan", "redraw", "bottom"])
 def test_a_hold_never_answers_a_mulligan_or_put_back_prompt(which: str) -> None:
     hub = Hub(real_action_stops=True)  # the Manabrew path: pass-until holds are honoured
     hub.game_start({"game_id": "g-1", "seat": ME, "own_deck": {"name": "Burn"}, "opponent_deck": {"name": "Burn"}})
@@ -254,17 +400,20 @@ def test_a_hold_never_answers_a_mulligan_or_put_back_prompt(which: str) -> None:
     started = pending_of(hub, decision)
     assert started["pending"] is not None
     assert started["thread"].is_alive() and "answer" not in started["result"]  # the engine waits for the person
-    hub.answer_with(started["pending"]["seq"], 1 if which == "mulligan" else 0)
+    pending = after_keep(hub, started["pending"]) if which == "bottom" else started["pending"]
+    hub.answer_with(pending["seq"], 1 if which == "mulligan" else 0)
     started["thread"].join(timeout=5)
 
 
-def test_the_put_back_prompt_says_the_order_the_engine_uses(hub: Hub) -> None:
+def test_the_put_back_hint_appears_only_after_keeping(hub: Hub) -> None:
     started = pending_of(hub, bottom_decision(0, 1, hand=list(range(7))))
+    assert "Keep 6" in started["pending"]["hint"]
+    pending = after_keep(hub, started["pending"])
     assert any(entry["text"] == PUT_BACK_NOTE for entry in hub.log)
-    assert started["pending"]["hint"] == PUT_BACK_NOTE
+    assert pending["hint"] == PUT_BACK_NOTE
     decision = bottom_decision(0, 1, hand=list(range(7)), group_id=3)
     decision["observation"]["players"][0]["hand"].pop()  # forces the plain selection
-    hub.answer_with(started["pending"]["seq"], 0)
+    hub.answer_with(pending["seq"], 0)
     started["thread"].join(timeout=5)
     started = pending_of(hub, decision)
     data, _ = prompts.build(started["pending"], hub.observation, SEATS)

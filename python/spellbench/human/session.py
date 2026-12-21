@@ -407,7 +407,8 @@ def play_picked_games(args: Any, base: dict[str, Any], hub: Hub, server: Any, st
                       name: str, shown: str) -> int:
     """The Manabrew table: each game plays the deck the person picks there (one of the training decks), against
     the bot's deck for that pick (``--opponent-deck``). Each game is its own run ``<name>-gNN``, stopped after its
-    first game (so it publishes as aborted with that one game); the person alternates between seat p0 and p1.
+    first game (so it publishes as aborted with that one game). Single games alternate seats. In a timed match
+    the local room sends the play/draw decision before each new deal.
     A pick that is not a training deck is replaced by the next deck of ``--decks`` (or the pool), and the play log,
     the player's name row and the console say so. The bot's deck is chosen when the person picks (``DeckPlan``), so
     its lobby deck is the one it plays."""
@@ -461,7 +462,7 @@ def play_picked_games(args: Any, base: dict[str, Any], hub: Hub, server: Any, st
             if timed:
                 locked_decks = (human, bot)
             note = pick_note(start, human)
-            human_first = played % 2 == 0
+            human_first = start["human_first"] if timed and played else played % 2 == 0
             bridge.dealt = {"human": human, "bot": bot, "differs": bool(note)}
             line = (f"Game {played + 1}: you play {human}, {shown} plays {bot}; "
                     f"you are seat {'p0' if human_first else 'p1'}")
@@ -758,7 +759,8 @@ def main(argv: list[str] | None = None) -> int:
               real_action_stops=args.client == "manabrew", advisor=advisor, full_priority=args.full_priority,
               bot_windows=args.bot_windows,
               auto_graveyard_order=args.auto_graveyard_order,
-              client_autopass=args.full_priority and not args.keep_mana_autopass)
+              client_autopass=args.full_priority and not args.keep_mana_autopass,
+              stop_nonland_mana=bool(args.player_history) and not args.keep_mana_autopass)
     server = make_server(hub, port=args.port)
     host, port = server.server_address[:2]
     os.environ[relay.URL_ENV] = f"http://{host}:{port}"

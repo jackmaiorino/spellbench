@@ -33,7 +33,7 @@ RELEASES = {
 }
 MODEL_LICENSE = "5520321d4815ed47d0deb479601c610f04f1aef705c1249ef75f129611c16262"
 NAME = "Basilisk-Windows-x64"
-VERSION = "play-v1.2.1"
+VERSION = "play-v1.3.0"
 SOURCE_WEIGHTS = {
     "1": "8a52be51b92d9f7bbca211c5f0a20c7f291c1c78a74f1dd83fb71c1cb27c8837",
     "2": "a4d9838498dfd9e9be9a2ff166fd3efe40b16787a49d2093518764fb0d6344ab",
@@ -232,7 +232,7 @@ def main() -> None:
     native(args.kernel.resolve(), args.binaries.resolve(), args.london.resolve(), args.london_binaries.resolve(), root)
     files = {p.relative_to(root).as_posix(): digest(p) for p in sorted(root.rglob("*")) if p.is_file()}
     info = {"version": VERSION, "kernel": KERNEL, "london": fast.BASE, "hand_knowledge": knowledge.RUNTIME,
-            "backports": [knowledge.DEPARTURES, knowledge.REVEALS],
+            "payment_policy": fast.PAYMENT, "backports": [knowledge.DEPARTURES, knowledge.REVEALS],
             "spellbench": output(REPO, "git", "rev-parse", "HEAD"), "models": releases, "files": files}
     (root / "bundle.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
     copy(Path(__file__).with_name("START-HERE.txt"), folder / "START-HERE.txt")

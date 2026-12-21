@@ -155,8 +155,9 @@ def _deck(name: str, decklist: list[Mapping[str, Any]]) -> dict[str, Any]:
     for entry in decklist:
         info = view.CARDS.get(entry["name"], {})
         types = (info.get("type_line") or "").split(" - ")[0].split()
+        card = view.printed_name(entry["name"])
         for _ in range(int(entry.get("count", 1))):
-            cards.append({"identity": {"id": entry["name"], "name": entry["name"], "setCode": "", "cardNumber": ""},
+            cards.append({"identity": {"id": card, "name": card, "setCode": "", "cardNumber": ""},
                           "uris": {}, "color": "", "colorIdentity": [], "manaCost": info.get("mana_cost", ""),
                           "cmc": 0, "types": types, "subtypes": [], "supertypes": [], "text": info.get("text", "")})
     return {"name": name, "format": "pauper", "cards": cards, "sideboard": []}
@@ -354,7 +355,8 @@ class Bridge:
                 self.starting = False
                 picked = next((decks.catalog_id(d.get("deck_name") or (d.get("deck") or {}).get("name"))
                                for d in msg.get("player_decks") or [] if d.get("username") == self.human), None)
-                self.starts.put({"game_id": self.game_id, "human_pick": picked if picked is not None else self.human_pick,
+                order = {"human_first": msg["human_first"]} if type(msg.get("human_first")) is bool else {}
+                self.starts.put({**order, "game_id": self.game_id, "human_pick": picked if picked is not None else self.human_pick,
                                  "picked_name": next((d.get("deck_name") for d in msg.get("player_decks") or []
                                                       if d.get("username") == self.human), None)})
                 self._gone = None
@@ -364,8 +366,7 @@ class Bridge:
             elif kind == "BasiliskAutopass" and self.human and msg.get("username") == self.human:
                 self.hub.set_autopass(msg.get("enabled") is True)
             elif kind in ("PlayerDisconnected", "PlayerLeft") and msg.get("username") == (self.human or self.last_human):
-                if getattr(self.hub, "match_clock", None):
-                    self.hub.set_autopass(False)
+                self.hub.set_autopass(False)
                 self._human_gone(left=kind == "PlayerLeft")
             elif kind == "PlayerConnected" and msg.get("username") == (self.human or self.last_human):
                 self._human_back()
@@ -697,12 +698,18 @@ class Bridge:
         advice = state.get("advice")
         if not advice or (not over and time.time() < self._log_hold_until):
             return
-        key = ((state.get("game") or {}).get("game_id"), advice.get("seq"), advice.get("chosen"), advice.get("rev"),
+        # Cancel restores the same decision with a fresh client prompt. Only its
+        # display copy follows the new ID. The Hub and its records keep the original.
+        shown_id = advice.get("seq")
+        if self.prompt and self.prompt["seq"] == shown_id and self.prompt["type"] == "chooseAction":
+            shown_id = self.prompt.get("id", shown_id)
+        key = ((state.get("game") or {}).get("game_id"), shown_id, advice.get("chosen"), advice.get("rev"),
                self.rejoins)
         if key == self.sent_advice:
             return
         self.sent_advice = key
         shown = {name: value for name, value in advice.items() if name != "scores"}  # the record's, not the panel's
+        shown["seq"] = shown_id
         question = shown.get("question")
         if isinstance(question, Mapping):
             # Whether the client took this declaration on one combat screen (every creature at once) while the
@@ -782,10 +789,12 @@ class Bridge:
         return True
 
     def _send_prompt(self, pending: Mapping[str, Any], observation: Mapping[str, Any], *, error: str | None = None,
-                     fresh: bool = False) -> None:
+                     fresh: bool = False, followup: tuple[dict, prompts.Answer] | None = None) -> None:
         """Send a pending decision as a prompt. ``fresh`` sends it again under a new prompt id (``error``: why the
         answer to the last one was refused, shown by the combat prompt), the way their engines mint one per prompt."""
-        if self.fallback_seq == pending["seq"]:
+        if followup is not None:
+            data, answer = followup
+        elif self.fallback_seq == pending["seq"]:
             data, answer = prompts.selection(pending)
         else:
             data, answer = prompts.build(pending, observation, self.seats, error)
@@ -1049,12 +1058,30 @@ class Bridge:
             self._error(me, getattr(exc, "code", "invalidShape"), str(exc), envelope.get("promptId"))
             return
         seq = self.prompt["seq"]
+        if how in ("tap_cost", "reopen"):
+            # The board picker and Cancel are local steps of the same priority
+            # decision. Keep its clock and record only the final candidate.
+            with self.hub.cond:
+                pending = self.hub.pending
+                current = pending is not None and pending["seq"] == seq and self.hub.answer is None
+                observation = self.hub.observation
+                restore = self.hub.state() if how == "reopen" and self.hub.advice else None
+            if not current:
+                self._error(me, "stalePrompt", "that prompt is no longer open", envelope.get("promptId"))
+                return
+            self._send_prompt(pending, observation or {}, fresh=True, followup=value)
+            if restore:
+                self._send_advice(restore, False)
+            return
         if how == "answer":
             error = self.hub.answer_with(seq, int(value))
         elif how == "pass":  # a pass with the client's pass-until and exhaustStack (prompts.hold_target)
             error = self.hub.pass_with(seq, value["until"], exhaust_stack=value["exhaust_stack"])
         else:
             error = self.hub.plan_with(seq, value)
+        if error == "stale decision":
+            self._error(me, "stalePrompt", "that prompt is no longer open", envelope.get("promptId"))
+            return
         if error is not None:
             pending = self.hub.pending
             if (how == "plan" and self.prompt["type"] == "chooseBlockers" and self.resent_seq != seq

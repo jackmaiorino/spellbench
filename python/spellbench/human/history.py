@@ -49,6 +49,7 @@ _SETTINGS_CHOICES = {
     "opponent_deck_rule": ("mirror", "random", *ALL_DECKS),
     "mulligan": ("none", "london"),
     "hand_knowledge": ("hand_knowledge_by_name_v2",),
+    "payment_policy": ("preserve_duals_v1",),
 }
 _SETTINGS_PATTERNS = {"engine_revision": REVISION, "bundle_version": VERSION, "bundle_sha256": DIGEST,
                       "bridge_sha256": DIGEST}
@@ -276,7 +277,8 @@ class History:
                                 if action["candidate_id"] == candidate_id)
                 kinds = {action["semantic"]["kind"] for action in frame["candidates"]}
                 # The stock client sends the same pass for a click and the mana-window countdown.
-                if selected == "pass" and kinds == {"pass", "activate_mana_ability"}:
+                if (selected == "pass" and kinds == {"pass", "activate_mana_ability"}
+                        and not text.manual_mana_ids(decision)):
                     frame["client_autopass_possible"] = True
             encoded = _json_line(frame)
             size = self._sizes.get(attempt, 0) + len(encoded)

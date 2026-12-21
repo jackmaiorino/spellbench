@@ -79,6 +79,7 @@ def smoke(folder: Path, model: str, policy: str, games: int, mode: str = "evalua
                 or saved["model_sha256"] != identity["checkpoint_sha256"]
                 or saved["settings"]["bridge_sha256"] != bridge_sha
                 or saved["settings"]["hand_knowledge"] != bundle["hand_knowledge"]
+                or saved["settings"]["payment_policy"] != bundle["payment_policy"]
                 or saved["settings"]["advisor"] != (mode == "practice")
                 or saved["search_mode"] != ("fast" if policy == "fast" else "none")
                 or saved["play_policy"] != ("argmax" if policy == "argmax" else "sampled")):

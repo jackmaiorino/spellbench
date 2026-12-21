@@ -16,7 +16,7 @@ from pathlib import Path
 
 from .basilisk import LOOPBACK, Options
 from .history import History
-from .manabrew import decks
+from .manabrew import decks, view
 from .match_clock import BANK_MINUTES
 
 
@@ -122,12 +122,12 @@ class Controller:
                 raise ValueError("There is no open table.")
             self.room.concede(game_id)
 
-    def rematch(self, game_id: str, human_deck: str) -> None:
+    def rematch(self, game_id: str, human_deck: str, *, play_first: bool | None = None) -> None:
         with self.lock:
             if self.room is None:
                 raise ValueError("The table closed. Start a new game from setup.")
             options = replace(self.options, human_deck=human_deck)
-            self.room.rematch(game_id, human_deck)
+            self.room.rematch(game_id, human_deck, play_first=play_first)
             self.options = options
 
     def status(self) -> dict:
@@ -140,14 +140,17 @@ class Controller:
             match = self.last_match
             number = match["game"] if match else 1
             matchup = None
+            human_first = None
             suggestion = None
             hand_hint = False
+            library = None
             prompt = {}
             if self.room is not None:
                 with self.room.lock:
                     in_game = self.room.game is not None
                     saving = self.room.saving()
                     number = self.room.round
+                    human_first = self.room.human_first
                     if self.room.match_snapshot:
                         match = self.room.match_snapshot()
                     if not saving:
@@ -157,6 +160,7 @@ class Controller:
                         matchup = [decks.catalog_id(d["deck_name"]) for d in self.room.game["player_decks"]]
                     if in_game and "state" in self.room.replay:
                         game_id = self.room.game["game_id"]
+                        library = decks.remaining_cards(self.options.human_deck, self.room.replay["state"])
                     if in_game:
                         prompt = self.room.replay.get("prompt", {}).get("prompt", {})
                     if in_game and self.options.mode == "practice":
@@ -164,28 +168,34 @@ class Controller:
                         if (advice and prompt.get("promptId") is not None and advice.get("seq") == prompt["promptId"]
                                 and advice.get("chosen") is None and advice.get("rows")):
                             top = advice["rows"][0]
-                            suggestion = top["text"]
+                            suggestion = view.printed_action(top["text"])
                             # LocalRoom shortens only simple, visible hand actions.
                             # Other casts (e.g. flashback) need no hand button.
                             ids = {str(cid) for cid in top.get("ids", ())}
                             hand_hint = any(a.get("id") in ids and a.get("label") in ("Play", "Cast")
                                             for a in prompt.get("input", {}).get("actions", ()))
+            choice = prompt.get("input", {})
+            payment = (choice.get("presentation", {}).get("title") if choice.get("type") == "chooseBoardTargets"
+                       and choice.get("cancellable") else None)
             page = f"{self.page}?round={number}" if self.page else None
             return {"running": self.thread is not None, "page": page, "in_game": in_game or saving,
                     "finished_id": finished_id, "can_rematch": can_rematch, "round": number, "matchup": matchup,
-                    "match": match, "saving": saving, "error": self.error, "progress": self.progress,
+                    "match": match, "human_first": human_first, "saving": saving, "error": self.error, "progress": self.progress,
                     "prompt_type": prompt.get("input", {}).get("type"), "prompt_id": prompt.get("promptId"),
                     "game_id": game_id, "options": asdict(self.options), "suggestion": suggestion,
-                    "hand_hint": hand_hint}
+                    "hand_hint": hand_hint, "library": library, "payment": payment}
 
 
 def handler(player: Controller, origin: str):
     token = secrets.token_hex(24)
     template = Path(__file__).with_name("player.html").read_text(encoding="utf-8")
     presets = {n: Options(model=n, policy="sampled").choices for n in ("1", "2", "3", "4")}
-    lists = {name: [[entry["count"], entry["name"]] for entry in cards] for name, cards in decks.DECKS.items()}
+    lists = {name: [[entry["count"], view.printed_name(entry["name"])] for entry in cards]
+             for name, cards in decks.DECKS.items()}
+    rules = {view.printed_name(name): info for name, info in view.CARDS.items()}
     page = (template.replace("__TOKEN__", token).replace("__DECKS__", json.dumps(presets))
             .replace("__BANK_MINUTES__", str(BANK_MINUTES))
+            .replace("__CARDS__", json.dumps(rules).replace("<", r"\u003c"))
             .replace("__LISTS__", json.dumps(lists).replace("<", r"\u003c")).encode())
 
     class PlayerPage(BaseHTTPRequestHandler):
@@ -257,7 +267,7 @@ def handler(player: Controller, origin: str):
                         if not isinstance(opts, dict) or not isinstance(opts.get("game_id"), str):
                             raise ValueError("Missing game ID.")
                         if self.path == "/rematch":
-                            player.rematch(opts["game_id"], opts.get("human_deck"))
+                            player.rematch(opts["game_id"], opts.get("human_deck"), play_first=opts.get("play_first"))
                         else:
                             player.concede(opts["game_id"])
                     elif not isinstance(opts, dict) or (set(opts) | {"best_of_three"}) != set(asdict(Options())):

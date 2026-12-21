@@ -1,0 +1,174 @@
+--- a/mana.rs
++++ b/mana.rs
+@@ -8,6 +8,8 @@
+ //! `backtracking_is_required_for_modal_sources` below for a case greedy
+ //! gets wrong: a dual source assigned to the wrong pip first can strand a
+ //! later pip only that dual could pay.
++
++mod player_payment;
+
+ use crate::ids::{ObjectId, PlayerId};
+ use crate::state::GameState;
+@@ -434,6 +436,7 @@
+     let mut plan = solve(cost, x_value, pool, &sources).filter(|plan| {
+         life_payment_affordable(plan.life_paid, state.players[player.index()].life)
+     })?;
++    player_payment::prefer_single_color(state, &sources, cost.pips, &[], &mut plan);
+     separate_restricted_spending(
+         &mut plan,
+         state,
+@@ -486,6 +489,7 @@
+     {
+         return None;
+     }
++    player_payment::prefer_single_color(state, sources, pips, &[], &mut plan);
+     separate_restricted_spending(
+         &mut plan,
+         state,
+@@ -644,6 +648,7 @@
+         None,
+         false,
+         false,
++        &[],
+     )
+ }
+
+@@ -662,6 +667,7 @@
+     grant: Option<&crate::engine::tinybones_v72::ManaGrantV72>,
+     artifact_spell: bool,
+     colorless_eldrazi_spell: bool,
++    chosen: &[ObjectId],
+ ) -> Option<PaymentPlan> {
+     let life = i64::from(state.players[player.index()].life);
+     if additional_life != 0 && i64::from(additional_life) > life {
+@@ -709,6 +715,9 @@
+         PipManaPolicyV72::from_grant(grant),
+     ) {
+         return None;
++    }
++    if grant.is_none() {
++        player_payment::prefer_single_color(state, &sources, pips, chosen, &mut plan);
+     }
+     separate_restricted_spending(
+         &mut plan,
+@@ -1254,6 +1263,17 @@
+     state: &GameState,
+     excluded: &[ObjectId],
+ ) -> Option<PaymentPlan> {
++    player_excluding_sources(cost, x_value, player, state, excluded, &[])
++}
++
++fn player_excluding_sources(
++    cost: &Cost,
++    x_value: u8,
++    player: PlayerId,
++    state: &GameState,
++    excluded: &[ObjectId],
++    chosen: &[ObjectId],
++) -> Option<PaymentPlan> {
+     let sources = gather_sources(player, state)
+         .into_iter()
+         .filter(|source| !excluded.contains(&source.id))
+@@ -1265,6 +1285,7 @@
+         &sources,
+     )
+     .filter(|plan| life_payment_affordable(plan.life_paid, state.players[player.index()].life))?;
++    player_payment::prefer_single_color(state, &sources, cost.pips, chosen, &mut plan);
+     separate_restricted_spending(
+         &mut plan,
+         state,
+@@ -1710,6 +1731,18 @@
+     source: ObjectId,
+     excluded: &[ObjectId],
+ ) -> Option<PaymentPlan> {
++    player_activation_mana(cost, x, player, state, source, excluded, &[])
++}
++
++pub(crate) fn player_activation_mana(
++    cost: &Cost,
++    x: u8,
++    player: PlayerId,
++    state: &GameState,
++    source: ObjectId,
++    excluded: &[ObjectId],
++    chosen: &[ObjectId],
++) -> Option<PaymentPlan> {
+     let eligible =
+         crate::engine::object_has_type(state, source, crate::card_def::CardType::Creature);
+     let has_courtyard = state.players[player.index()].battlefield.iter().any(|id| {
+@@ -1722,7 +1755,7 @@
+             .is_empty()
+             && !has_courtyard)
+     {
+-        return can_pay_excluding_sources(cost, x, player, state, excluded);
++        return player_excluding_sources(cost, x, player, state, excluded, chosen);
+     }
+     let mut projected = state.clone();
+     let allowed = state.players[player.index()]
+@@ -1809,6 +1842,7 @@
+         &sources,
+     )
+     .filter(|p| life_payment_affordable(p.life_paid, projected.players[player.index()].life))?;
++    player_payment::prefer_single_color(&projected, &sources, cost.pips, chosen, &mut plan);
+     separate_restricted_spending(
+         &mut plan,
+         &projected,
+--- a/engine.rs
++++ b/engine.rs
+@@ -7339,7 +7339,9 @@
+     // loyalty X above must not erase the printed cost slice's identity.
+     let mana_cost = activation_mana_payment(printed_components, player, source, state);
+     let mana_plan = mana_cost.map(|cost| {
+-        mana::plan_activation_mana_v1(&cost, x_value, player, state, source, &reserved)
++        mana::player_activation_mana(
++            &cost, x_value, player, state, source, &reserved, object_cost_chosen,
++        )
+     });
+     if mana_plan.as_ref().is_some_and(Option::is_none) {
+         return None;
+--- a/spell_costs_v1.rs
++++ b/spell_costs_v1.rs
+@@ -154,6 +154,9 @@
+ }
+
+ pub(super) struct SelectedSpellManaCostsV1 {
++    // Separate from reservations. A land sacrificed for this cost is still
++    // available for mana, but leaving it untapped cannot help the next spell.
++    player_cost_objects: Vec<ObjectId>,
+     granted_flashback_v1: bool,
+     tinybones_mana_v72: Option<super::tinybones_v72::ManaGrantV72>,
+     /// Whether the last component group is retrace's land discard
+@@ -531,6 +534,7 @@
+                 self.tinybones_mana_v72.as_ref(),
+                 self.types.contains(&CardType::Artifact),
+                 self.colorless_eldrazi,
++                &self.player_cost_objects,
+             ) {
+                 return Some(SpellManaPaymentV1 {
+                     mana,
+@@ -631,6 +635,7 @@
+     state: &GameState,
+ ) -> Option<SelectedSpellManaCostsV1> {
+     let mut selected = SelectedSpellManaCostsV1 {
++        player_cost_objects: Vec::new(),
+         granted_flashback_v1: false,
+         tinybones_mana_v72: None,
+         retrace: false,
+@@ -1623,7 +1628,7 @@
+     let definition = &card_def::CARD_DEFS[state.objects.get(pending.spell).card_def as usize];
+     let player = pending.controller;
+     let source = pending.spell;
+-    let selected = selected_spell_mana_costs_for_source_v1(
++    let mut selected = selected_spell_mana_costs_for_source_v1(
+         source,
+         definition,
+         (
+@@ -1709,6 +1714,8 @@
+         Some(projected)
+     };
+     let resources = resource_projection.as_ref().unwrap_or(state);
++    selected.player_cost_objects.extend_from_slice(&pending.sacrifice_chosen);
++    selected.player_cost_objects.extend_from_slice(&optional_objects);
+     let mana = selected.payment_plan_with_component_choices_v1(
+         pending.selected_x_v59().unwrap_or(0),
+         player,

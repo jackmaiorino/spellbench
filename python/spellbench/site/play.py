@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from html import escape
 
-RELEASE = "play-v1.2.1"
+RELEASE = "play-v1.3.0"
 ARCHIVE = "Basilisk-Windows-x64.zip"
 
 STYLE = """
@@ -122,11 +122,13 @@ def body(repo: str) -> str:
         you change <strong>Basilisk’s deck</strong>. First use downloads Manabrew from GitHub (60 MiB).
         You go straight to your opening hand.</p></li>
       <li><h3>Keep or mulligan</h3>
-        <p>Choose <strong>Keep</strong> to play your hand. If you choose <strong>Mulligan</strong>,
-        select the requested cards to put on the bottom and confirm. Then choose whether to keep or mulligan again.</p></li>
+        <p>Each <strong>Mulligan</strong> gives you a fresh seven. Once you choose <strong>Keep</strong>,
+        put one card on the bottom of your library for each mulligan. For example, after two mulligans,
+        choose two cards to put back and confirm. You start with five.</p></li>
       <li><h3>Play your first turn</h3>
-        <p>If a card extends below the screen, hover to read it or use <strong>Hand list</strong> to play by name.
-        Click a Mountain to play it, then a spell to cast it. To target a player,
+        <p>The numbered names above the board match your hand from left to right.
+        Click a name to read a card even if the picture is missing. To play it, click the card on the
+        board or use <strong>Hand list</strong>. Try a Mountain, then a spell. To target a player,
         click their portrait. The orange button can say <strong>Pass</strong>, <strong>Go to attackers</strong>
         or <strong>End turn</strong>. Click <strong>Controls</strong> for help during a game.</p></li>
     </ol>
@@ -153,17 +155,34 @@ def body(repo: str) -> str:
     Check <strong>Best of three</strong> and click <strong>Start match</strong>. You each get
     <strong>45 minutes</strong> for the entire match. The arrow marks the running clock.
     Running out of time loses the match, even if you’re ahead.</p>
-    <p>Click <strong>Play next game</strong> between games. You alternate who plays first and keep the same
-    decks without sideboarding. The first player to two wins takes the match. After three games, the higher
+    <p>You start game one. If you lose, choose <strong>Play first</strong> or <strong>Draw first</strong>
+    to start the next game. Drawing first means you play second. If you win, click <strong>Play next game</strong>
+    and Basilisk will play first. After a draw, the same player chooses again.</p>
+    <p>Decks stay fixed without sideboarding. The first player to two wins takes the match. After three games, the higher
     score wins and a tie is a draw. Setup, display pauses and breaks between games use no time.</p>
-    <p>Your clock pauses during <strong>Autopass</strong> countdowns when you can only activate mana abilities
+    <p>Your clock pauses during <strong>Autopass</strong> countdowns when you can only tap ordinary lands for mana
     or pass. <strong>Full control</strong> puts you back on the clock. If you close the tab during a decision,
     your clock runs while you’re away.</p></details>
   <details><summary>How do I attack, block or pass?</summary>
     <p>Click an attacker and its target, then confirm with the single sword button. To block, pick your blocker
     and the attacker it will block, then confirm. Hover over an icon for its label.</p>
     <p>With the board focused, <strong>Space</strong> confirms the current action. Read the prompt first.
-    A Practice hint that says “Pass” refers to the orange button, even when it names the next step.</p></details>
+    A Practice hint that says “Pass” refers to the orange button, even when it names the next step.</p>
+    <p>Autopass stops for creatures and other nonland mana sources. A land countdown passes once. End turn and explicit fast-forward controls still apply.
+    With Basilisk 3 or 4, click the board and press <strong>Tab</strong> for <strong>Full control</strong> to stop for lands too.
+    Press <strong>Tab</strong> again to restore Autopass.</p>
+    <p>When searching for a card, type in the search box to filter the choices.
+    New boards use printed images in these windows. To change that, open <strong>Board settings</strong>,
+    then <strong>Cards and previews</strong> and <strong>Prompt and dialog default view</strong>.</p>
+    <p>To choose which lands to use, tap them before casting. Automatic payment tries to save dual lands for both players.
+    With an Island and an untapped white-blue dual, Brainstorm uses the Island so you can still make white.</p>
+    <p>Some spells appear only after you make mana. For <strong>Saruli Caretaker</strong>, choose the color,
+    then click the creature to tap with it. Use the crossed circle at bottom right to cancel.
+    If there’s only one choice, confirm its name or click <strong>Cancel</strong>.</p></details>
+  <details><summary>What’s left in my library?</summary>
+    <p>Click <strong>Library</strong> next to Hand list in Eval or Practice. It shows remaining copies alphabetically,
+    using your starting deck and visible cards. Cards on the bottom still count. The list flags uncertain counts.
+    Play and any running clock continue while the list is open.</p></details>
   <details><summary>What’s in my export?</summary>
     <p>Each finished or conceded game includes decks, seats, bot settings, result and a record of your decisions.
     That can include your hand, the board you saw, legal moves, answers and timing.

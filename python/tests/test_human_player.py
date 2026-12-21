@@ -27,7 +27,8 @@ def runtime(tmp_path):
     root = tmp_path / "runtime"
     root.mkdir()
     bundle = {"london": "a" * 40, "kernel": "b" * 40, "hand_knowledge": "hand_knowledge_by_name_v2",
-              "version": "play-v1.0.0", "files": {"bin/london_bridge.exe": "c" * 64,
+              "payment_policy": "preserve_duals_v1",
+              "version": "play-v1.3.0", "files": {"bin/london_bridge.exe": "c" * 64,
                                                   "bin/agent_bridge_v1.exe": "d" * 64}}
     (root / "bundle.json").write_text(json.dumps(bundle))
     return root
@@ -89,6 +90,7 @@ def test_fixed_table_settings_flow_into_the_session(monkeypatch, tmp_path, model
     assert profile["settings"]["bridge_sha256"] == ("c" if opts.london else "d") * 64
     assert profile["search_mode"] == ("fast" if policy == "fast" else "none")
     assert profile["settings"]["display_pace"] == 0.5
+    assert profile["settings"]["payment_policy"] == "preserve_duals_v1"
     scorer = json.loads((folder / "scorer.json").read_bytes())
     assert scorer["selection"] == ("argmax-first-v1" if policy == "argmax" else "sampled-wide-v1")
 
@@ -112,9 +114,11 @@ def test_framed_table_only_relaxes_the_document_policy(monkeypatch, tmp_path, ti
             body = res.read()
             if path.endswith("config.js"):
                 assert origin.encode() in body and b"show-hand" in body and b"event.source !== parent" in body
-                assert (b"manabrew.promptPreferences" in body) is timed
-                assert (b"BasiliskAutopass" in body) is timed
-                assert not timed or relay.encode() in body
+                assert b"hand-names" in body and b"button[aria-label]" in body
+                assert b"localStorage.getItem(key) === null" in body and b'promptCardStyle: "printed"' in body
+                assert b"inGameCardPreviewStyle" not in body and b"handCardStyle" not in body
+                assert b"manabrew.promptPreferences" in body and b"BasiliskAutopass" in body
+                assert relay.encode() in body
                 assert b"__RELAY__" not in body
             if path.endswith("index.json"):
                 assert len(json.loads(body)) == 6 and b"elves" not in body and b"wildfire" not in body
@@ -165,6 +169,25 @@ def test_only_practice_can_present_an_advisor_read_and_only_for_the_open_prompt(
                                   "state": {"kind": "error", "error": {"promptId": seq}}})
         assert ("prompt" in room.replay) == (seq == 12)
     assert room.replay["prompt"]["prompt"]["promptId"] == 12
+
+
+def test_duplicate_redraw_response_does_not_reopen_a_closed_prompt(monkeypatch):
+    room = LocalRoom("Basilisk 4", human_deck="Burn")
+    room.player = "Test"
+    room.seats["Test"] = {}
+    room.game = {"game_id": "one"}
+    room.replay["prompt"] = {"kind": "prompt", "prompt": {"promptId": 3, "input": {"type": "mulligan"}}}
+    messages = []
+    monkeypatch.setattr(room, "_send", lambda name, kind, **fields: messages.append((name, kind, fields)))
+    response = {"type": "BroadcastState", "state": {"kind": "response", "promptId": 3}}
+    room._message("Test", response)
+    room._message("Test", response)
+    assert len(messages) == 1 and messages[0][0] == HOST_NAME
+    room._message(HOST_NAME, {"type": "BroadcastState", "target_player": "Test",
+                              "state": {"kind": "error", "error": {"promptId": 3, "code": "stalePrompt"}}})
+    messages.clear()
+    room._message("Test", {"type": "RequestResync"})
+    assert "prompt" not in room.replay and not messages
 
 
 def test_concession_stays_busy_until_result_saved(tmp_path, monkeypatch):
@@ -239,6 +262,8 @@ def test_history_download_is_local_excludes_active_and_practice_and_survives_res
         assert b"Start game" in page and b"Hand list" in page and b"Play again" in page
         assert b"45 minutes each" in page and b"Autopass" in page and b"__BANK_MINUTES__" not in page
         assert b"__LISTS__" not in page and b"Lightning Bolt" in page and b"Join table" not in page
+        assert b"__CARDS__" not in page and b"handNames" in page and b"cardReader" in page
+        assert b"Roost Seek" in page and b"Swampcycling" in page
         assert "frame-ancestors 'none'" in headers["Content-Security-Policy"]
         token = re.search(rb'<script nonce="([a-f0-9]+)"', page).group(1).decode()
         auth = {"X-Basilisk": token}
@@ -256,6 +281,8 @@ def test_history_download_is_local_excludes_active_and_practice_and_survives_res
         assert 'filename="Basilisk-Eval.zip"' in headers["Content-Disposition"]
         with zipfile.ZipFile(io.BytesIO(blob)) as saved:
             assert json.loads(saved.read("manifest.json"))["completed_games"] == [done]
+            game = json.loads(saved.read(f"games/{done}.jsonl").splitlines()[0])
+            assert game["settings"]["payment_policy"] == "preserve_duals_v1"
             assert not saved.read("attempts.jsonl")
             assert all(i.encode() not in saved.read(n) for i in (live, practice) for n in saved.namelist())
         assert request("/export", auth, {})[2] == blob
@@ -303,14 +330,32 @@ def test_play_again_is_bound_to_the_saved_game_and_rechecks_the_deck(tmp_path):
         rematch = {"game_id": "first", "human_deck": "Faeries"}
         assert controller.status()["page"].endswith("?round=1") and controller.status()["can_rematch"]
         assert request("/rematch", body=rematch)[0] == 403
-        for invalid in ({"game_id": "old"}, {"human_deck": "Elves"}, {"human_deck": None}):
+        for invalid in ({"game_id": "old"}, {"human_deck": "Elves"}, {"human_deck": None}, {"play_first": True}):
             assert request("/rematch", auth, rematch | invalid)[0] == 400
         assert room.human_deck == "Burn" and room.round == 1
         assert request("/rematch", auth, rematch)[0] == 200
         assert controller.options == basilisk.Options(human_deck="Faeries")
         assert room.human_deck == "Faeries" and room.finished_id is None
         assert controller.status()["page"].endswith("?round=2")
+        assert controller.status()["human_first"] is False
         assert request("/rematch", auth, rematch)[0] == 400 and room.round == 2
+
+
+@pytest.mark.parametrize("play_first", [True, False])
+def test_last_game_loser_chooses_the_next_starting_player_before_the_deal(tmp_path, play_first):
+    controller = player.Controller(tmp_path, history.History(tmp_path), None)
+    controller.options = basilisk.Options(best_of_three=True)
+    match = {"game": 1, "active": None, "over": False, "chooser": "human"}
+    room = controller.room = LocalRoom("Basilisk 4", human_deck="Burn", match_snapshot=lambda: match)
+    room.finished_id = "first"
+    with local_player(controller) as request:
+        auth = {"X-Basilisk": re.search(rb'<script nonce="([a-f0-9]+)"', request("/")[2]).group(1).decode()}
+        rematch = {"game_id": "first", "human_deck": "Burn"}
+        for invalid in ({}, {"play_first": 0}, {"play_first": "false"}, {"game_id": "old", "play_first": True}):
+            assert request("/rematch", auth, rematch | invalid)[0] == 400
+        assert request("/rematch", auth, rematch | {"play_first": play_first})[0] == 200
+        assert controller.status()["human_first"] is play_first and room.round == 2
+        assert request("/rematch", auth, rematch | {"play_first": not play_first})[0] == 400
 
 
 def test_receipt_survives_clock_changes_without_sharing_local_relay_ids(tmp_path):

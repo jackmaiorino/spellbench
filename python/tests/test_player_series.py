@@ -24,7 +24,7 @@ class PlayerSeries(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.data = Path(temporary.name)
         bundle = {"london": "a" * 40, "hand_knowledge": "hand_knowledge_by_name_v2",
-                  "version": "play-test", "files": {"bin/london_bridge.exe": "b" * 64}}
+                  "payment_policy": "preserve_duals_v1", "version": "play-test", "files": {"bin/london_bridge.exe": "b" * 64}}
         (self.data / "bundle.json").write_text(json.dumps(bundle))
         self.options = basilisk.Options(policy="deep", best_of_three=True, deck="random")
         self.writer = history.History(self.data)
@@ -72,8 +72,71 @@ class PlayerSeries(unittest.TestCase):
         game = self.room.game["game_id"]
         self.clock.start_game(game)
         attempt = self.writer.start(**self.options.profile(self.data), human_deck="Burn", opponent_deck="Spy",
-                                    human_seat="p1" if self.room.round == 2 else "p0", local_game_id=game)
+                                    human_seat="p0" if self.room.human_first else "p1", local_game_id=game)
         return game, attempt
+
+    def finish_round(self, winner):
+        game, attempt = self.begin()
+        human = "p0" if self.room.human_first else "p1"
+        bot = "p1" if self.room.human_first else "p0"
+        self.clock.end_game(game)
+        self.room._message(HOST_NAME, {"type": "EndGame", "game_id": game})
+        receipt = self.clock.finish(game, winner)
+        self.assertNotIn("chooser", receipt)
+        self.writer.finish(attempt, classification="natural", reason="game_over",
+                           winner={"human": human, "bot": bot, None: None}[winner], match=receipt)
+        return game
+
+    def test_after_a_loss_choose_before_dealing_and_never_change_the_fixed_lobby_order(self):
+        game = self.finish_round("bot")
+        self.assertEqual(self.controller.status()["match"]["chooser"], "human")
+        for invalid in (None, 0, 1, "false", []):
+            with self.assertRaisesRegex(ValueError, "play first or draw first"):
+                self.controller.rematch(game, "Burn", play_first=invalid)
+        self.assertEqual(self.room.round, 1)
+        self.controller.rematch(game, "Burn", play_first=True)
+        with self.assertRaises(ValueError):
+            self.controller.rematch(game, "Burn", play_first=False)
+        with patch.object(self.room, "_send") as sent:
+            game = self.finish_round("human")
+        starts = {c.args[0]: c.kwargs for c in sent.call_args_list if c.args[1] == "GameStarted"}
+        self.assertTrue(starts[HOST_NAME]["human_first"])
+        self.assertNotIn("human_first", starts["Guest"])
+        self.assertEqual(starts["Guest"]["player_order"], ["Guest", self.room.bot])
+        self.assertEqual(self.controller.history.overview(game)["receipt"]["human_seat"], "p0")
+        self.assertEqual(self.controller.status()["match"]["chooser"], "bot")
+        with self.assertRaisesRegex(ValueError, "cannot choose"):
+            self.controller.rematch(game, "Burn", play_first=True)
+        self.controller.rematch(game, "Burn")
+        self.assertFalse(self.controller.status()["human_first"])
+        self.assertEqual(self.room.round, 3)
+
+    def test_draw_keeps_the_chooser_even_when_they_played_second(self):
+        game = self.finish_round("bot")
+        self.controller.rematch(game, "Burn", play_first=False)
+        self.assertFalse(self.controller.status()["human_first"])
+        game = self.finish_round(None)
+        self.assertEqual(self.controller.status()["match"]["chooser"], "human")
+        self.controller.rematch(game, "Burn", play_first=True)
+        self.assertTrue(self.controller.status()["human_first"])
+        self.finish_round("human")
+        self.assertFalse(self.controller.status()["can_rematch"])
+
+    def test_bot_keeps_the_choice_after_a_draw(self):
+        game = self.finish_round("human")
+        self.controller.rematch(game, "Burn")
+        game = self.finish_round(None)
+        self.assertEqual(self.controller.status()["match"]["chooser"], "bot")
+        self.controller.rematch(game, "Burn")
+        self.assertFalse(self.controller.status()["human_first"])
+
+    def test_human_can_take_the_draw_in_game_three_after_winning_then_losing(self):
+        game = self.finish_round("human")
+        self.controller.rematch(game, "Burn")
+        game = self.finish_round("bot")
+        self.assertEqual(self.controller.status()["match"]["chooser"], "human")
+        self.controller.rematch(game, "Burn", play_first=False)
+        self.assertFalse(self.controller.status()["human_first"])
 
     def test_locked_decks_rematch_save_race_and_early_clinch(self):
         for number in (1, 2):
@@ -96,7 +159,7 @@ class PlayerSeries(unittest.TestCase):
                         self.controller.rematch(game, "Burn")
                 with self.assertRaises(ValueError):
                     self.controller.rematch(game, "Affinity")
-                self.controller.rematch(game, "Burn")
+                self.controller.rematch(game, "Burn", play_first=False)
                 self.deal("Affinity")
                 self.assertIsNone(self.room.game)
             with self.assertRaises(ValueError):
@@ -107,16 +170,18 @@ class PlayerSeries(unittest.TestCase):
         self.assertEqual(overview["summary"]["evaluation"]["completed"], 0)
         self.assertEqual(overview["receipt"]["match"], receipt)
 
-    def test_only_seated_player_can_report_autopass_on_the_timed_table(self):
+    def test_only_seated_player_can_report_autopass_in_singles_and_matches(self):
         self.deal()
         msg = {"type": "BasiliskAutopass", "enabled": True, "username": "Other", "extra": "ignored"}
         with patch.object(self.room, "_send") as sent:
             self.room._message(HOST_NAME, msg)
             self.room._message(self.room.bot, msg)
             self.room._message("Other", msg)
+            sent.assert_not_called()
             with patch.object(self.room, "match_snapshot", None):
                 self.room._message("Guest", msg)
-            sent.assert_not_called()
+            sent.assert_called_once_with(HOST_NAME, "BasiliskAutopass", username="Guest", enabled=True)
+            sent.reset_mock()
             self.room._message("Guest", msg)
             sent.assert_called_once_with(HOST_NAME, "BasiliskAutopass", username="Guest", enabled=True)
             self.room._message("Guest", msg | {"enabled": "true"})
@@ -251,6 +316,7 @@ class PlayerSeries(unittest.TestCase):
         old_path = self.writer.games / f"{old_id}.json"
         old = json.loads(old_path.read_bytes())
         old["settings"].update(bundle_version="play-v1.2.0", bank_minutes=25)
+        old["settings"].pop("payment_policy")
         old["match"].update(human_ms=1_495_000, bot_ms=1_500_000)
         old_path.write_text(json.dumps(old), encoding="utf-8")
         current = self.writer.start(**self.options.profile(self.data), human_deck="Burn", opponent_deck="Spy",
@@ -267,6 +333,9 @@ class PlayerSeries(unittest.TestCase):
         self.assertEqual({key[-1] for key in totals}, {"Bo3 25m", "Bo3 45m"})
         with ZipFile(archive) as z:
             saved = json.loads(z.read(f"games/{old_id}.jsonl"))
+            self.assertNotIn("payment_policy", saved["settings"])
+            new_settings = json.loads(z.read(f"games/{current}.jsonl"))["settings"]
+            self.assertEqual(new_settings["payment_policy"], "preserve_duals_v1")
         for side in ("human_ms", "bot_ms"):
             saved["match"] = old["match"] | {side: 1_500_001}
             with self.assertRaisesRegex(ValueError, "Invalid match receipt"):

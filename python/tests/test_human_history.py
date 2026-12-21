@@ -68,6 +68,11 @@ def lines(archive, path):
     return [json.loads(line) for line in archive.read(path).splitlines()]
 
 
+def test_unrecognized_payment_policy_is_rejected(tmp_path):
+    with pytest.raises(ValueError, match="Invalid payment_policy"):
+        start(History(tmp_path), settings={"payment_policy": "unknown"})
+
+
 def test_exports_eval_outcomes_and_closed_attempts_without_live_or_practice_games(tmp_path):
     history = History(tmp_path)
     won = start(history)
@@ -115,6 +120,7 @@ def test_exports_eval_outcomes_and_closed_attempts_without_live_or_practice_game
         assert games[timeout]["reason"] == "forfeit:timeout"
         assert games[dropped]["reason"] == "launcher_closed"
         game, frame = lines(archive, f"games/{won}.jsonl")
+        assert "payment_policy" not in game["settings"]  # Historical games retain their original settings.
         assert game["analysis"]["answered_decisions"]["human"] == 1
         assert game["analysis"]["snapshot_status"] == "complete"
         assert game["settings"]["advisor"] is False

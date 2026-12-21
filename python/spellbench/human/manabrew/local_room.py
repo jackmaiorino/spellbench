@@ -13,7 +13,7 @@ import secrets
 import threading
 from typing import Any, Callable
 
-from . import decks
+from . import decks, view
 from .host import HOST_NAME, PROTOCOL_VERSION, pool_deck
 
 
@@ -30,6 +30,7 @@ class LocalRoom:
         self.human_deck = human_deck
         self.finished_id: str | None = None
         self.round = 1
+        self.human_first = True
         self.match_snapshot = match_snapshot
         self.max_games = 3 if match_snapshot is not None else max_games
         self._match_bot_deck = None
@@ -162,9 +163,10 @@ class LocalRoom:
             return False
         return self.match_snapshot is None or (
             match is not None and match["game"] == self.round and not match["over"] and match["active"] is None
+            and match.get("chooser") in ("human", "bot")
         )
 
-    def rematch(self, game_id: str, human_deck: str) -> None:
+    def rematch(self, game_id: str, human_deck: str, *, play_first: bool | None = None) -> None:
         with self.lock:
             if human_deck not in self.choices:
                 raise ValueError("Pick a supported deck for the next game.")
@@ -173,8 +175,18 @@ class LocalRoom:
                 raise ValueError("Wait for this game to finish saving before playing again.")
             if self.match_snapshot and self.human_deck != human_deck:
                 raise ValueError("Keep the same deck throughout a best-of-three match.")
-            if not self.can_rematch(self.match_snapshot() if self.match_snapshot else None):
+            match = self.match_snapshot() if self.match_snapshot else None
+            if not self.can_rematch(match):
                 raise ValueError("This table is complete or unavailable. Choose Change setup to play more games.")
+            if match and match["chooser"] == "human":
+                if type(play_first) is not bool:
+                    raise ValueError("Choose whether to play first or draw first.")
+                self.human_first = play_first
+            else:
+                if play_first is not None:
+                    raise ValueError("You cannot choose the starting player for this game.")
+                # Basilisk always takes the play when it chooses. Single games still alternate.
+                self.human_first = False if match else not self.human_first
             self.human_deck = human_deck
             self.finished_id = None
             self.round += 1
@@ -208,8 +220,11 @@ class LocalRoom:
         self.game = {"room_id": self.room["room_id"], "game_id": secrets.token_hex(12),
                      "player_order": [name, self.bot], "player_decks": deck_info, "starting_life": 20}
         self._update()
-        for who in (name, HOST_NAME):
-            self._send(who, "GameStarted", **self.game)
+        self._send(name, "GameStarted", **self.game)
+        # The stock client's player order is a stable identity mapping. Only the local host
+        # needs to know which engine seat the human will occupy in this match game.
+        order = {"human_first": self.human_first} if self.match_snapshot else {}
+        self._send(HOST_NAME, "GameStarted", **self.game, **order)
 
     def concede(self, game_id: str) -> None:
         """Forward the player's directive. Never apply a stale click to a rematch."""
@@ -232,8 +247,9 @@ class LocalRoom:
                 for c in zone["cards"] if c.get("visibility") == "visible"}
         for action in choice["actions"]:
             name = hand.get(action.get("cardId"))
-            if name and action.get("type") == "cast" and action.get("label") in (f"Play {name}", f"Cast {name}"):
-                action["label"] = action["label"].split(" ", 1)[0]
+            label = view.printed_action(action.get("label") or "")
+            if name and action.get("type") == "cast" and label in (f"Play {name}", f"Cast {name}"):
+                action["label"] = label.split(" ", 1)[0]
 
     def _game_message(self, name: str, msg: dict[str, Any]) -> None:
         kind = msg["type"]
@@ -265,11 +281,16 @@ class LocalRoom:
                     self._submitted = None
                 elif (state.get("kind") == "error" and self._submitted
                       and state.get("error", {}).get("promptId") == self._submitted["prompt"]["promptId"]):
-                    # A rejected selection leaves the same decision open, even on reload.
-                    self.replay["prompt"], self._submitted = self._submitted, None
+                    # Restore a correctable selection on reload, never one that already closed.
+                    if state["error"].get("code") != "stalePrompt":
+                        self.replay["prompt"] = self._submitted
+                    self._submitted = None
                 self._send(self.player, "StateUpdate", from_player=HOST_NAME, state=state)
             elif name == self.player and name in self.seats and state.get("kind") in ("response", "directive"):
                 prompt = self.replay.get("prompt", {}).get("prompt", {})
+                if (state.get("kind") == "response" and self._submitted
+                        and state.get("promptId") == self._submitted["prompt"]["promptId"]):
+                    return  # double-click while waiting for the host
                 if state.get("kind") == "response" and state.get("promptId") == prompt.get("promptId"):
                     self._submitted = self.replay.pop("prompt", None)
                     self.advice = None
@@ -280,7 +301,7 @@ class LocalRoom:
         if kind == "Ping":
             self._send(name, "Pong")
         elif kind == "BasiliskAutopass":
-            if self.match_snapshot and name == self.player and name in self.seats:
+            if name == self.player and name in self.seats:
                 self._send(HOST_NAME, kind, username=name, enabled=msg.get("enabled") is True)
         elif kind == "ListRooms":
             self._send(name, "RoomList", rooms=[self._info(name)] if self.room and self.bot in self.seats else [])

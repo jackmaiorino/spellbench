@@ -1,8 +1,9 @@
-"""Install the portable player's hand-knowledge rules and, on London, Fast search."""
+"""Install player hand knowledge, automatic payment preferences and London Fast search."""
 
 import argparse
 import hashlib
 import subprocess
+import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -186,6 +187,34 @@ fn apply_prior_with_pins(
     return {src / name: text for name, text in files.items()}
 
 
+PAYMENT = "preserve_duals_v1"
+PAYMENT_MODULE = "mana/player_payment.rs"
+
+
+def apply_payment(root: Path, base: str, files: dict[Path, str]) -> None:
+    """Apply the same payment rule to both pinned player builds in scratch."""
+    src = root / "mtg-kernel/src"
+    mana = subprocess.check_output(["git", "-C", str(root), "show", f"{base}:mtg-kernel/src/mana.rs"],
+                                   encoding="utf-8")
+    if (hashlib.sha256(mana.encode()).hexdigest() != "8fe6e488b06d81b4a2243527583060aa8bc8ce6be9dd77ad19d868ed42d3c373"
+            or src / "mana.rs" in files or src / PAYMENT_MODULE in files):
+        raise ValueError("Unexpected player payment source")
+    # The hand-knowledge overlay already pins the full contents of both
+    # cost callers. Pass selected objects separately from reserved taps.
+    names = ("mana.rs", "engine.rs", "spell_costs_v1.rs")
+    with tempfile.TemporaryDirectory() as temp:
+        scratch = Path(temp)
+        for name in names:
+            text = mana if name == "mana.rs" else files[src / name]
+            (scratch / name).write_bytes(text.encode())
+        patch = (HERE / "payment.patch").read_text(encoding="utf-8")
+        subprocess.run(["git", "apply", "--no-index", "--whitespace=error", "-"], cwd=scratch,
+                       input=patch.encode(), check=True)
+        for name in names:
+            files[src / name] = (scratch / name).read_text(encoding="utf-8")
+    files[src / PAYMENT_MODULE] = (HERE / "payment.rs").read_text(encoding="utf-8")
+
+
 def player_plan(root: Path) -> dict[Path, str]:
     base = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
     files = knowledge.plan(root, base)
@@ -220,6 +249,7 @@ def player_plan(root: Path) -> dict[Path, str]:
     }
 
 """ + before)
+    apply_payment(root, base, files)
     return files
 
 
@@ -239,7 +269,7 @@ def install(root: Path) -> None:
     if git("status", "--porcelain", "--untracked-files=normal"):
         raise ValueError("Use a clean checkout of a pinned player engine")
     expected = player_plan(root)
-    for name in NEW:
+    for name in (*NEW, PAYMENT_MODULE):
         path = root / "mtg-kernel/src" / name
         if path in expected and path.exists():
             raise ValueError(f"Refusing to replace {path}")

@@ -13,6 +13,12 @@ its bridge and its bots are not touched.
   `order_pick` group with `purpose: mulligan_bottom` (`count` = the seat's mulligans taken, one item per hand card).
   The engine bottoms a mulligan's cards right after the new seven are drawn, before the next keep or mulligan answer,
   so the group precedes that decision.
+- The human client shows **Keep** and **Mulligan** on each fresh seven. **Keep** opens the real bottom group.
+  On another mulligan the client answers each required bottom step with the first offered card because the engine
+  shuffles the entire hand away. It sends the stored choice at the next matching announcement. At seven mulligans
+  there is no further announcement and the person orders all seven cards. The advisor only scores engine decisions.
+  Game history preserves engine order. Automatic picks for discarded hands use `auto_order` and the stored answer
+  uses `plan`. Neither is marked as a separately presented engine prompt.
 - The bots run `kernel_flat_bot_london_human_v1.py`: the same bot with the FlatV7 identity. Their mulligan and
   bottom choices are their model's own. There is no mulligan rule and no keep lean anywhere in the path.
 

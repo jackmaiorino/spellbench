@@ -12,7 +12,12 @@ Pick a model, mode and both decks, then click **Start game**. Try Burn with
 **Same as mine**. **View deck lists** shows the cards. The first use downloads
 the stock web client from GitHub (60 MiB) and opens your hand directly.
 
-Click a card to play it, or use **Hand list** for the names and actions.
+The numbered names above the board follow your hand from left to right.
+Click a name to read its cost and rules even if the artwork fails to load.
+To play a card, click it on the board or use **Hand list**.
+New boards show printed images in card choices, including library searches.
+To switch to generated cards, open **Board settings** and choose **Cards and
+previews**, then **Prompt and dialog default view** and **Manabrew**.
 The orange button passes priority or advances the turn. **Controls** explains
 targets, combat and mulligans. The browser and engines run on this computer.
 Use one browser tab. If you lose it, reopen the address from the launcher
@@ -37,6 +42,10 @@ within 90 seconds to return to your game.
   Nyxborn Hydra in Elves and Wildfire. **Basilisk 1 and 2** use all eight lists
   with seven-card starts, no mulligans and fewer priority stops.
 
+On each new seven, choose **Keep** or **Mulligan**. Once you keep, put one
+card on the bottom of your library per mulligan. For example, after two
+mulligans, keep your seven and select two cards to start with five.
+
 Games are unrated. Choose **Your next deck** and click **Play again** to alternate
 who plays first. Each table allows up to 16 games. Choose **Change setup** between
 games to open another table and play first. Press Ctrl+C in the launcher to quit.
@@ -48,14 +57,39 @@ With Basilisk 4 and either search option, check **Best of three** and click
 no increment. The arrow marks the active clock. At zero you lose the match
 regardless of score. You can concede just the current game.
 
-Click **Play next game** between games. You alternate who starts, keep both
-decks and play without sideboarding. A random opponent deck is drawn once.
+You start game one. If you lose, select **Play first** or **Draw first** to
+begin the next game. Drawing first means you play second. After you win,
+click **Play next game** and Basilisk will play first. After a draw, the same
+player chooses again. Both decks stay fixed without sideboarding. A random
+opponent deck is drawn once.
 Two wins end the match. After three games the higher score wins, with equal
 scores a draw. Closing the launcher ends the session.
 
-Your clock runs from the displayed prompt until an accepted answer. When
-your only choices are mana abilities and passing, the Autopass countdown
-is free. You can still activate a mana ability during the countdown.
+Open **Library** next to **Hand list** in Eval or Practice to see how many
+copies remain. It subtracts visible cards you own from your starting list,
+including spells on the stack. The list is alphabetical. If some cards are
+unaccounted for, it labels the counts as upper bounds or shows just the
+total. Checking the list does not pause play.
+
+Your clock runs from the displayed prompt until an accepted answer.
+Autopass stops for creatures and other nonland mana sources. Some spells
+only appear after you make the mana. For Saruli Caretaker, click the card,
+pick a color and click the other creature to tap. If only one is eligible,
+confirm it by name. The crossed circle at bottom right or Cancel on the
+confirmation returns to the same decision with the same clock.
+
+To choose your own lands, tap them before casting. The game uses floating
+mana first when it fits. With Island and an untapped Azorius Guildgate,
+Brainstorm taps Island and leaves the Gate available for white. The same
+automatic payment rule applies to Basilisk. The bot can also choose to tap
+individual sources before casting.
+
+When you can only activate ordinary land mana abilities or pass, the
+Autopass countdown is free. You can still tap lands during the countdown.
+The countdown and the ordinary pass button during it pass just once, so
+you can respond at the next decision. End turn, passing through the stack
+and explicit fast-forward controls still apply.
+With Basilisk 3 or 4, click the board and press Tab to toggle Full control.
 Switching to Full control or disconnecting starts the clock again. A
 stalled countdown can pause the clock for up to 90 seconds total per
 prompt, even across reloads. Basilisk’s clock covers
@@ -134,8 +168,11 @@ fails or reaches the per-game size limit. The game result remains available.
 Each decision records the board visible to the player, their hand, public events,
 legal candidates, answer, elapsed milliseconds and whether it was presented.
 Use `how` to separate direct answers (`human`) from parts of a submitted choice
-(`plan`), forced choices (`single`), automatic passes (`auto_pass`) and graveyard
-ordering (`auto_order`). The stock client can send the same pass for a click
+(`plan`), forced choices (`single`), automatic passes (`auto_pass`) and
+automatic ordering (`auto_order`). The latter includes the intermediate
+bottom picks the engine needs for a hand the player chose to redraw.
+Saruli Caretaker’s choices resolve to a single recorded activation with
+the chosen color and cost. The stock client can send the same pass for a click
 and a countdown. Such frames can carry `client_autopass_possible`. Timing
 includes client and display delays. Use the match receipt for clock balances.
 This is a player-perspective record with
@@ -155,6 +192,17 @@ no wall-clock timestamps, secret seeds, raw engine states or hidden bot hand.
   [#570](https://github.com/mtg-kernel/mtg-kernel/pull/570) as needed. If a
   previously revealed Island might have been the one played, the opponent
   cannot tell which copy left the hand. Both live and lockstep states opt in.
+- The [player payment rule](fast/payment.rs) applies in the live game,
+  the synchronized engine and Fast simulations. After finding a legal
+  payment, the player may substitute an unused single-color land for an
+  ordinary dual that can produce that color. Only generic costs can change
+  the color paid. The rule checks the whole payment so two single-color
+  lands can replace two overlapping duals. A land selected for sacrifice
+  can supply mana before it leaves. The rule preserves required colors,
+  reserved sources and floating mana spent. It leaves Convoke alone.
+  New game exports record `payment_policy` as `preserve_duals_v1`. Earlier
+  games keep their original settings. Use the matching version of the ZIP
+  for replay. The benchmark engines are unchanged.
 - The [London overlay](fast/fast.rs) applies Fast only to the bot seat. The
   bridge uses fresh randomness and a fixed nine-deck prior, then pairs each
   comparison in the same sampled world. Response windows in a simulation
@@ -162,7 +210,7 @@ no wall-clock timestamps, secret seeds, raw engine states or hidden bot hand.
   ninjutsu could distinguish interchangeable cards during sampling, the
   bot uses its policy for either copy. The player build differs from a
   benchmark or research run. `runtime/bundle.json` records the base commits,
-  hand rule, Spellbench revision, model identities and hashes of the shipped files.
+  hand and payment rules, Spellbench revision, model identities and hashes of the shipped files.
 - [Manabrew 3.80.0](https://github.com/witchesofthehill/manabrew/tree/2c5829c8da3c857b083347584c14bc92d78241cf)
   runs as a separate application. The launcher verifies the image layer and
   web files on the player's machine, serves the client on loopback, and supplies
@@ -219,19 +267,23 @@ revision alone cannot establish which binaries were supplied.
 1. Run the human-session, inference, London adapter and site tests. Build the
    full site with `uv run spellbench site benchmarks site`.
 2. In each engine tree, with its own target directory, run
-   `cargo test --locked -p mtg-kernel --lib -- issue567 a_named_same_name_departure stage4a::fast::tests fast_skips_either_hidden_copy`.
+   `cargo test --locked -p mtg-kernel --lib -- mana::tests mana::player_payment issue567 a_named_same_name_departure stage4a::fast::tests fast_skips_either_hidden_copy`.
    The Fast-specific tests are London only.
 3. Verify `Basilisk-Windows-x64.zip.sha256`. Extract a fresh copy in a disposable
    folder. Run `python tools/basilisk/smoke.py "path\to\Basilisk-Windows-x64"`
    against that copy. It creates test records using a scripted human seat.
 4. Try the actual launcher in a clean folder at 1100 × 620 and on a larger
-   desktop. Start directly from setup, play a card using **Hand list** and
-   confirm an attack. Check Practice hints against visible choices and play
+   desktop. Start directly from setup. With card images unavailable, check
+   the numbered names against **Hand list** and read a card without playing it.
+   Play a card using **Hand list** and confirm an attack. Check Practice hints against visible choices and play
    an Eval game without hints. Reload mid-decision, then close and reopen the
    tab within 90 seconds. Verify the same game resumes and accepts a move.
    Rematch with a different deck and check who plays first. Confirm that the
    result and history exports match, Practice stays out and a launcher restart
-   preserves the record. Check the ZIP for machine paths, unrelated files and
+   preserves the record. Mulligan twice and confirm that you see seven cards
+   each time and choose two to bottom only after keeping. In timed matches,
+   check both play/draw choices after losing and verify who starts on the
+   board and in the receipt. Check the ZIP for machine paths, unrelated files and
    session data. Ship only the untouched player ZIP and checksum.
 5. Use the tag and asset names from [the guide](../../python/spellbench/site/play.py).
    Verify the deployed guide and release assets without signing in. Download

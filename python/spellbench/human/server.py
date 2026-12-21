@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Mapping
 from urllib.parse import parse_qs, urlparse
 
-from . import narrate, text
+from . import london, narrate, text
 from .advisor import FLAT_EXTENSIONS, Advisor, AdvisorError
 
 if TYPE_CHECKING:
@@ -176,9 +176,7 @@ def _ms() -> int:
 
 
 def real_actions(candidates: Any) -> list[Mapping[str, Any]]:
-    """The candidates of a priority decision that are a real choice: everything but passing and mana abilities
-    (floating mana alone does nothing, and the engine's autopay pays for spells). Read from the engine's own list of
-    what is legal, so it names no card and no ability."""
+    """Non-mana actions at this priority. Mana-only stops are handled separately in Hub._automatic."""
     return [c for c in candidates or [] if (c.get("semantic") or {}).get("kind") not in ("pass", "activate_mana_ability")]
 
 
@@ -326,9 +324,6 @@ class Conceded(RuntimeError):
 # Said first in every game of a session with an advisor (its identity is in each game's record header).
 ADVISED_NOTE = ("Advisor on: {label} shows how it weighs your choices. This is advised play, not a measure of your "
                 "unassisted play.")
-# Said at the put-back prompt (in the log, and in the description of the plain selection used when the Manabrew prompt
-# cannot be built): the engine puts the cards back right after the new seven are drawn, before the next Keep or
-# Mulligan choice (a real table asks Keep or Mulligan first). It is the order the bots trained on.
 FULL_PRIORITY_NOTE = ("Full priority: you get priority in every step, and while your own spell is on the stack. The bot "
                       "plays as it trained: it does NOT respond to anything you do in upkeep, draw, beginning of "
                       "combat, combat damage, end of combat or the end step (so a spell you cast there cannot be "
@@ -348,8 +343,7 @@ ORDER_FIRST = {"library": "first = closest to the top of the library", "graveyar
 # Purposes of an ``order_pick`` the person orders in one step (``reorder``) with ``auto_graveyard_order``: card orders.
 # Trigger orders and the mulligan put-back have screens of their own.
 REORDER_PURPOSES = frozenset({"other", "library_top", "library_bottom", "arrangement"})
-PUT_BACK_NOTE = ("Put cards back now: this engine bottoms them right after the new seven are drawn, then asks Keep or "
-                 "Mulligan on the smaller hand (real tables ask Keep or Mulligan first, then bottom).")
+PUT_BACK_NOTE = "Put one card on the bottom of your library for each mulligan you took."
 # The person's pass-to-end mode (``Hub.pass_to_opponent_end``): its log lines, and why it ended (the client shows the key).
 PASS_MODE_ON = ("Passing for you until the opponent's end step. It stops for any spell, ability or attack of theirs "
                 "and for any choice you have to make.")
@@ -383,11 +377,14 @@ class Hub:
                  opponent: str = "the bot", record_root: Path | None = None, real_action_stops: bool = False,
                  banner: str | None = None, advisor: Advisor | None = None, full_priority: bool = False,
                  bot_windows: bool = False,
-                 client_autopass: bool = False, auto_graveyard_order: bool = False,
+                 client_autopass: bool = False, stop_nonland_mana: bool = False, auto_graveyard_order: bool = False,
                  evaluation_history: bool = False) -> None:
         if evaluation_history and advisor is not None:
             raise ValueError("Evaluation history requires play without the advisor")
         self.cond = threading.Condition()
+        # Relay.post may retry a lost HTTP response while the original handler is still waiting.
+        self._choose_lock = threading.Lock()
+        self._last_choice: tuple[tuple[str, str], int] | None = None
         self.evaluation_history = evaluation_history
         self._history_game: tuple[History, str] | None = None
         self._history_game_id: str | None = None
@@ -408,11 +405,10 @@ class Hub:
         # The bot's seat plays on its training window rule (``--bot-windows``): said in every game and its log.
         self.bot_windows = bot_windows
         self.priority_steps = FULL_PRIORITY_STEPS if full_priority else ENGINE_PRIORITY_STEPS
-        # True (with ``real_action_stops``): a window at which the person has mana abilities and nothing else is sent
-        # to the client instead of being passed here, under the same hold, stack and combat rules as a window with a
-        # real action; the client passes it after its AUTOPASS countdown unless its Full control is on. A window with
-        # nothing but passing is always passed here.
+        # The stock client can count down land-only windows. Creature and other nonland mana
+        # activations can unlock new spells, even on boards where they are the only actions.
         self.client_autopass = client_autopass and real_action_stops
+        self.stop_nonland_mana = real_action_stops and (client_autopass or stop_nonland_mana)
         # A second scorer that reads the person's own decisions (``advisor.py``). ``advice`` is its read of the
         # decision in front of the person, then of the one they answered last (with ``chosen``), until the next.
         self.advisor = advisor
@@ -447,6 +443,7 @@ class Hub:
         self.pending: dict[str, Any] | None = None
         self.answer: int | None = None
         self.seq = 0
+        self._opening_choice: london.OpeningChoice | None = None
         self.plan: dict[str, Any] | None = None
         self.skip: dict[str, Any] | None = None  # {"turn", "active", "hard"}
         self.exhaust_stack = False  # pass every priority until the stack is empty (the client's "end turn" on a stack)
@@ -578,6 +575,7 @@ class Hub:
                 self._note("game", GRAVEYARD_ORDER_ASKED_NOTE.format(cards=", ".join(self.graveyard_readers))
                            if self.graveyard_readers else GRAVEYARD_ORDER_NOTE)
             self.plan = self.skip = self.game_over = None
+            self._opening_choice = self._last_choice = None
             self._arranged_group, self._arranged = None, {}
             self.exhaust_stack, self.exhaust_ids = False, frozenset()
             self.hold = self.auto_attack_group = self.forced_attack_group = self.passed_at = self.pending_key = None
@@ -633,6 +631,7 @@ class Hub:
                                f" ({how})")
             self._write({"kind": "game_over", "terminal": terminal, "result": result})
             self._history_game = self._history_game_id = None
+            self._opening_choice = None
             self._drop_reads()
             if self._log_file is not None:
                 self._log_file.close()
@@ -663,24 +662,28 @@ class Hub:
                 "winner": "p1" if seat == "p0" else "p0", "classification": reason, "reason": reason}})
             return True
 
+    def _countdown_menu(self, pending: Mapping[str, Any]) -> bool:
+        """Only a land-mana prompt can count down in the stock client."""
+        return (self.client_autopass and (pending.get("context") or {}).get("kind") == "priority"
+                and {c["kind"] for c in pending["candidates"]} == {"pass", "activate_mana_ability"}
+                and not any(c.get("manual_mana") for c in pending["candidates"]))
+
     def presented(self, seq: int, *, choose_action: bool = False) -> None:
         """The prompt was sent after pacing. Reconnects and retries keep the original deadline."""
         with self.cond:
             if (self.match_clock and self.pending and self.pending["seq"] == seq and self.answer is None
                     and self._prompt_deadline is None):
-                mana_only = (choose_action and self.client_autopass
-                             and (self.pending.get("context") or {}).get("kind") == "priority"
-                             and {c["kind"] for c in self.pending["candidates"]} == {"pass", "activate_mana_ability"})
+                mana_only = choose_action and self._countdown_menu(self.pending)
                 self._prompt_deadline = self.match_clock.present(
                     self.game["game_id"], mana_only=mana_only, autopass=self._autopass_enabled)
                 self.cond.notify_all()
 
     def set_autopass(self, enabled: bool) -> None:
-        """Only the local timed table reports this preference. It never answers a decision."""
+        """The local table reports its preference in both single games and timed matches."""
         with self.cond:
-            if self.match_clock and self._autopass_enabled != enabled:
+            if self._autopass_enabled != enabled:
                 self._autopass_enabled = enabled
-                if self._prompt_deadline is not None:
+                if self.match_clock and self._prompt_deadline is not None:
                     self._prompt_deadline = self.match_clock.set_autopass(self.game["game_id"], enabled)
                     self.cond.notify_all()
 
@@ -696,6 +699,17 @@ class Hub:
         return None
 
     def choose(self, request: Mapping[str, Any]) -> int:
+        # The relay sends one request at a time. Its IDs are unique within this game (protocol v2).
+        # Keep only the last ID and answer, never a copy of the board or advisor input.
+        with self._choose_lock:
+            key = (request.get("game_id"), request.get("request_id"))
+            if self._last_choice is not None and self._last_choice[0] == key:
+                return self._last_choice[1]
+            answer = self._choose(request)
+            self._last_choice = (key, answer) if all(key) else None
+            return answer
+
+    def _choose(self, request: Mapping[str, Any]) -> int:
         decision = request.get("decision") or {}
         # The model input (kept by the relay only for a session with an advisor) is for the advisor alone: it is
         # taken out here, so the person's view, the log and the narrator never hold it.
@@ -710,21 +724,22 @@ class Hub:
             started = time.monotonic()
             how, candidate_id = self._begin(decision, request.get("clock") or {}, model_input=model_input,
                                             game_id=request.get("game_id"), line=line)
+            if how == "redraw":
+                # This first answer is for the display only. Never submit its id to the engine or the history.
+                keep = bool(self._wait_for_answer()[0])
+                group = decision["group"]
+                self._opening_choice = london.OpeningChoice(decision["acting_seat"], group["group_id"],
+                                                            group["substep_count"], keep)
+                if keep:
+                    self._ask(decision, model_input, request.get("game_id"), line)
+                else:
+                    # The entire hand will be shuffled back. Do not ask, hint at or display these bottom picks.
+                    how, candidate_id = "auto_order", decision["candidates"][0]["candidate_id"]
             chosen_text = None
             advice = None
             if candidate_id is None:
                 seq = self.pending["seq"]
-                while self.answer is None or self.pending is None:
-                    left = None if self._prompt_deadline is None else (self._prompt_deadline - time.monotonic_ns()) / 1e9
-                    if left is not None and left <= 0:
-                        self.concede("forfeit:timeout")
-                    else:
-                        self.cond.wait(left)
-                    if self.pending is None:  # the game ended underneath (host adjudication, or the person's concession)
-                        if self.conceded is not None and self.game is not None and self.game.get("game_id") == self.conceded:
-                            raise Conceded("conceded")
-                        raise RuntimeError("decision withdrawn")
-                candidate_id, how, chosen_text = self._take_answer()
+                candidate_id, how, chosen_text = self._wait_for_answer()
                 # the read of this decision as it stands now (its scores may still be on their way: then the record
                 # says so, and the panel's list fills in when they come)
                 advice = self.advice if self.advice is not None and self.advice.get("seq") == seq else None
@@ -735,6 +750,19 @@ class Hub:
             return self._conclude(decision, how, candidate_id, chosen_text, started, advice,
                                   game_id=request.get("game_id"))
 
+    def _wait_for_answer(self) -> tuple[int, str, str | None]:
+        while self.answer is None or self.pending is None:
+            left = None if self._prompt_deadline is None else (self._prompt_deadline - time.monotonic_ns()) / 1e9
+            if left is not None and left <= 0:
+                self.concede("forfeit:timeout")
+            else:
+                self.cond.wait(left)
+            if self.pending is None:  # the game ended underneath (host adjudication, or the person's concession)
+                if self.conceded is not None and self.game is not None and self.game.get("game_id") == self.conceded:
+                    raise Conceded("conceded")
+                raise RuntimeError("decision withdrawn")
+        return self._take_answer()
+
     def _begin(self, decision: Mapping[str, Any], clock: Mapping[str, Any], *, model_input: Any = None,
                game_id: Any = None, line: Any = None) -> tuple[str, int | None]:
         """Take in a decision. Returns how it is answered without the person and the candidate, or ``(how, None)``
@@ -742,6 +770,16 @@ class Hub:
         ``pass_with`` or ``plan_with``)."""
         if self.conceded is not None and self.game is not None and self.game.get("game_id") == self.conceded:
             raise Conceded(self.game_over.get("reason") if self.game_over else "conceded")
+        choice = self._opening_choice
+        if choice is not None:
+            if choice.next_bottom(decision):
+                if not choice.keep:
+                    return "auto_order", decision["candidates"][0]["candidate_id"]
+            else:
+                self._opening_choice = self.plan = None
+                announcement = choice.announcement(decision)
+                if announcement is not None:
+                    return "plan", announcement
         self._absorb(decision, clock)
         observation = decision.get("observation") or {}
         stack = stack_ids(observation)
@@ -790,15 +828,26 @@ class Hub:
             self._expire_declaration(observation)
             self._pass_mode_asked(decision)
             self._priority_note(decision)
-            self.seq += 1
-            self.pending = self._view(decision)
-            if self.pending.get("screen") == "bottom":
-                self._note("game", PUT_BACK_NOTE)
-            self.pending_key = position_key(decision)
-            self.answer = None
-            self.advice = self._advise(decision, model_input, game_id, line)
-            self._bump()
+            if (decision.get("context") or {}).get("purpose") == "mulligan_bottom":
+                redraw = london.redraw(decision, (self.game or {}).get("seat"))
+                if redraw is not None:
+                    self._ask(redraw, None, game_id, None, local=True)
+                    return "redraw", None
+            self._ask(decision, model_input, game_id, line)
         return how, candidate_id
+
+    def _ask(self, decision: Mapping[str, Any], model_input: Any, game_id: Any, line: Any, *, local: bool = False) -> None:
+        self.seq += 1
+        self.pending = self._view(decision)
+        if local:
+            count = decision["candidates"][0]["semantic"]["mulligans_taken"]
+            self.pending["hint"] = f"Keep {7 - count} and choose which cards to put back, or draw a new seven."
+        elif self.pending.get("screen") == "bottom":
+            self._note("game", PUT_BACK_NOTE)
+        self.pending_key = position_key(decision)
+        self.answer = None
+        self.advice = None if local else self._advise(decision, model_input, game_id, line)
+        self._bump()
 
     def _advise(self, decision: Mapping[str, Any], model_input: Any, game_id: Any,
                 line: Any = None) -> dict[str, Any] | None:
@@ -1220,8 +1269,7 @@ class Hub:
                 size = 7 - taken
                 more = taken - opening[key]
                 what = "a mulligan" if more == 1 else f"{more} more mulligans"
-                self._note(who, f"{name} {what} (now {taken} taken: draws seven, puts {taken} on the bottom, "
-                                f"{size} cards if kept)", header=False)
+                self._note(who, f"{name} {what} (now {taken} taken, {size} cards if kept)", header=False)
                 opening[key] = taken
         if (observation.get("turn") or 0) >= 1:
             opening["done"] = True
@@ -1326,9 +1374,10 @@ class Hub:
         if passing is None:
             return "human", None
         if kinds <= {"pass", "activate_mana_ability"}:
-            if self.client_autopass and "activate_mana_ability" in kinds and self._stops_here(decision, True):
-                return "human", None  # the client's own countdown, or its Full control, answers this one
-            return "auto_pass", passing  # mana is paid automatically; floating it alone does nothing
+            show_mana = self.client_autopass or (self.stop_nonland_mana and bool(text.manual_mana_ids(decision)))
+            if show_mana and "activate_mana_ability" in kinds and self._stops_here(decision, True):
+                return "human", None
+            return "auto_pass", passing
         real = self.real_action_stops and bool(real_actions(candidates))
         return ("human", None) if self._stops_here(decision, real) else ("auto_pass", passing)
 
@@ -1576,10 +1625,12 @@ class Hub:
         lands = frozenset(o.get("object_id") for player in observation.get("players") or []
                           for o in player.get("battlefield") or []
                           if "land" in ((o.get("characteristics") or {}).get("types") or []))
+        manual = text.manual_mana_ids(decision) if self.stop_nonland_mana else set()
         candidates = []
         for c in decision.get("candidates") or []:
             semantic = c.get("semantic") or {}
             candidates.append({"id": c["candidate_id"], "kind": semantic.get("kind"),
+                               **({"manual_mana": True} if c["candidate_id"] in manual else {}),
                                "text": text.candidate(semantic, me, lands), "engine_text": c.get("display_text"),
                                "refs": sorted(set(text.refs(semantic))), "semantic": semantic})
         options = text.effect_options(decision, me)
@@ -1626,12 +1677,22 @@ class Hub:
     def _open_prompt(self) -> dict[str, Any] | None:
         # While choose() wakes, a duplicate packet can still have the same
         # sequence. The accepted answer has already stopped the match clock.
-        if self.match_clock and self.answer is not None:
+        if self.answer is not None:
             return None
         return self.pending
 
+    def _repeat_held_pass(self, seq: int) -> bool:
+        # With pass-to-end on, the untimed client can send its own pass
+        # followed by the countdown for the same window. Acknowledge only
+        # a repeat of that pass, without touching the hold or the answer.
+        return (not self.match_clock and self.answer is not None and self.pending is not None
+                and self.pending["seq"] == seq and self._pass_mode_holds()
+                and any(c["id"] == self.answer and c["kind"] == "pass" for c in self.pending["candidates"]))
+
     def answer_with(self, seq: int, candidate_id: int) -> str | None:
         with self.cond:
+            if self.answer == candidate_id and self._repeat_held_pass(seq):
+                return None
             pending = self._open_prompt()
             if pending is None or pending["seq"] != seq:
                 return "stale decision"
@@ -1717,6 +1778,8 @@ class Hub:
         ``_stops_here``). ``exhaust_stack``: pass every priority until the stack is empty or holds an object that was
         not there now."""
         with self.cond:
+            if self._repeat_held_pass(seq):
+                return None
             pending = self._open_prompt()
             if pending is None or pending["seq"] != seq:
                 return "stale decision"
@@ -1732,6 +1795,12 @@ class Hub:
             observation = self.observation or {}
             if exhaust_stack:
                 self.exhaust_stack, self.exhaust_ids = True, frozenset(stack_ids(observation))
+            # The stock countdown calls the ordinary pass button. Its next-stop target can skip an
+            # attack, a spell or a nonland mana source several steps later. Pass this position only.
+            # End Turn (through combat), stack exhaustion and P / Shift+P are explicit controls.
+            if (self._autopass_enabled and isinstance(until, Mapping) and not until.get("through_combat")
+                    and not exhaust_stack and self._countdown_menu(pending)):
+                until = None
             if isinstance(until, Mapping) and until.get("step") in STEP_ORDER and until.get("seat") in ("p0", "p1"):
                 phase = observation.get("phase_step")
                 origin = (observation.get("turn"), observation.get("active_seat"))

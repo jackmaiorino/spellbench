@@ -93,9 +93,11 @@ dialog{color:var(--ink);width:min(660px,95vw);max-height:90dvh}
 dialog h3{font-size:15px;margin:18px 0 4px}
 dialog p{font-size:14px}
 kbd{color:var(--ink);font:inherit;border:1px solid #567287;border-radius:4px;padding:0 4px;white-space:nowrap}
-#cards{list-style:none;padding:0;columns:2;column-gap:20px}
-#cards li{break-inside:avoid;font-size:14px;line-height:1.8}
-#cards b{display:inline-block;color:var(--mint);width:2em}
+.card-list{list-style:none;padding:0;columns:2;column-gap:20px}
+.card-list li{break-inside:avoid;font-size:14px;line-height:1.8}
+.card-list b{display:inline-block;color:var(--mint);width:2em;font-variant-numeric:tabular-nums}
+#libraryCount{color:var(--mint);font-variant-numeric:tabular-nums}
+#libraryStatus{margin:12px 0 4px;color:var(--muted)}
 dialog::backdrop{background:#030910bd}
 #offline::backdrop{background:var(--bg)}
 #offline p{margin-top:12px}
@@ -105,6 +107,15 @@ dialog::backdrop{background:#030910bd}
 #bar .group{flex-wrap:wrap;gap:8px}
 #bar button{padding:6px 10px}
 #tag{color:var(--mint)}
+#handNames{display:flex;flex:none;gap:4px;align-items:center;overflow-x:auto;scrollbar-width:thin;
+ padding:3px 10px;background:#0b1826;border-bottom:1px solid var(--line)}
+#handNames button{flex:none;font-size:13px;white-space:nowrap;padding:3px 8px;border-radius:5px;font-weight:500}
+#handNames button:focus-visible{outline-offset:-2px}
+#handNames span{color:var(--mint);font-size:12px;font-variant-numeric:tabular-nums;margin-right:7px}
+#cardReader{width:min(480px,95vw)}
+#readRules strong{display:block;margin:8px 0;color:var(--mint);font-size:14px}
+#readRules p{white-space:pre-line;line-height:1.5}
+#readRules h3{font-size:18px;padding-top:14px;border-top:1px solid var(--line)}
 #matchup{font-size:13px;color:var(--muted)}
 #clocks{display:flex;align-items:center;gap:7px;font-size:13px;font-variant-numeric:tabular-nums}
 .clock{display:flex;align-items:center;gap:5px;color:var(--muted);border:1px solid var(--line);border-radius:7px;padding:2px 7px;background:var(--bg)}
@@ -125,7 +136,7 @@ dialog::backdrop{background:#030910bd}
 #next{display:flex;align-items:center;gap:16px;margin-top:18px;padding-top:18px;border-top:1px solid var(--line);text-align:left}
 #next label{flex:1}
 #next .primary{width:auto;align-self:end;margin:0;font-size:15px;padding:10px 25px}
-#next label[hidden]+.primary{width:100%}
+#next label[hidden]~.primary{flex:1}
 #change{margin-top:10px}
 #saved .export{margin-top:14px}
 #result{flex:1;overflow:auto;display:flex;padding:20px;background:radial-gradient(ellipse at 50% 0,#173341,transparent 68%),var(--bg)}
@@ -150,7 +161,7 @@ dialog::backdrop{background:#030910bd}
 }
 @media(max-width:950px){#bar{font-size:13px}#bar .group{gap:5px}#bar button{padding:5px 7px}}
 @media(max-width:810px){.grid{grid-template-columns:1fr}.wrap{padding-inline:18px}.brand{font-size:16px}.group{gap:7px}.intro{font-size:15px}header small{display:none}}
-@media(max-width:500px){.options,.pickers{grid-template-columns:1fr}.pickers{gap:12px}.options span{padding:11px}.options small{margin-top:0}.brand svg{display:none}.wrap{padding-inline:12px}.panel{padding:17px}#cards{columns:1}#next .primary{padding:10px}#result{padding:10px}}
+@media(max-width:500px){.options,.pickers{grid-template-columns:1fr}.pickers{gap:12px}.options span{padding:11px}.options small{margin-top:0}.brand svg{display:none}.wrap{padding-inline:12px}.panel{padding:17px}.card-list{columns:1}#next .primary{padding:10px}#result{padding:10px}}
 </style>
 </head>
 <body>
@@ -227,12 +238,14 @@ dialog::backdrop{background:#030910bd}
     </div>
     <div class="group">
       <button class="small" id="hand" hidden>Hand list</button>
+      <button class="small" id="library" aria-haspopup="dialog" hidden>Library <span id="libraryCount"></span></button>
       <button class="small help">Controls</button>
       <button class="small history">Game history</button>
       <button class="small" id="concede" hidden>Concede</button>
       <button class="small" id="back" hidden>Change setup</button>
     </div>
   </div>
+  <div id="handNames" role="group" aria-label="Your hand from left to right. Select a name to read the card." hidden></div>
   <div id="advice" aria-live="polite" hidden></div>
   <div id="instructions" role="status" hidden></div>
   <div id="result" hidden>
@@ -247,6 +260,7 @@ dialog::backdrop{background:#030910bd}
       <div id="next">
         <label><span class="field">Your next deck</span><select id="againDeck"></select></label>
         <button class="primary" id="again">Play again</button>
+        <button class="primary" id="drawFirst" hidden>Draw first</button>
       </div>
       <p class="sub" id="seat"></p>
       <button class="link" id="change">Change setup</button>
@@ -257,15 +271,25 @@ dialog::backdrop{background:#030910bd}
 <dialog id="controls" aria-labelledby="how">
   <div class="between"><h2 id="how">How to play</h2><button class="small dismiss">Close</button></div>
   <h3>Opening hand</h3>
-  <p>With Basilisk 3 or 4, choose <strong>Keep</strong> or <strong>Mulligan</strong>. After each redraw, select the cards to put on the bottom and confirm. Then you can keep the smaller hand or mulligan again. Basilisk 1 and 2 start with seven cards.</p>
+  <p>With Basilisk 3 or 4, choose <strong>Keep</strong> or <strong>Mulligan</strong>. Each mulligan gives you a fresh seven. Once you keep, put one card on the bottom for each mulligan you took. Basilisk 1 and 2 start with seven cards.</p>
   <h3>Cards and targets</h3>
-  <p>Cards can extend below the screen. Hover to enlarge one, check its name and click to play it. You can also open <strong>Hand list</strong> to inspect or play cards by name. Click outside the list to close it. The game can pay mana automatically. To target a player, click their portrait. Check the lower-right panel for any confirmation.</p>
+  <p>The numbered names above the board follow your hand from left to right. Click a name to read the card even when its image is missing. To play it, click the card on the board or use <strong>Hand list</strong>. Click outside the list to close it. To target a player, click their portrait. Check the lower-right panel for any confirmation.</p>
+  <h3>Choosing cards</h3>
+  <p>Use the search box to filter a long list by name. New boards use printed images in choice windows.
+  To switch styles, open <strong>Board settings</strong> and look under <strong>Cards and previews</strong>
+  for <strong>Prompt and dialog default view</strong>.</p>
+  <h3>Your library</h3>
+  <p>Open <strong>Library</strong> to see the remaining copies of each card in alphabetical order. Counts use your starting deck and the cards you can see. Cards you put on the bottom still count. Opening the list doesn’t pause play or your clock.</p>
   <h3>Pass priority</h3>
   <p>Use the orange button at the lower right. It can say <strong>Pass</strong>, <strong>Go to attackers</strong> or <strong>End turn</strong>. With the board focused, <kbd>Space</kbd> confirms the current action. Check the prompt before pressing it.</p>
+  <p><strong>Autopass</strong> stops when you can use a creature or another nonland for mana. With Basilisk 3 or 4, click the board and press <kbd>Tab</kbd> for <strong>Full control</strong> to stop for lands too. Press <kbd>Tab</kbd> again to switch back. During a land countdown, the regular pass button passes once. End turn and explicit fast-forward controls still apply.</p>
+  <h3>Using creatures for mana</h3>
+  <p>To pick the lands yourself, tap them before casting. Automatic payment uses floating mana first when it fits the cost. With an Island and an untapped white-blue dual, it taps the Island for Brainstorm so you can still make white. Basilisk uses the same rule.</p>
+  <p>Some spells become available only after you make the mana. To use <strong>Saruli Caretaker</strong>, click it, pick a color, then click the other creature to tap. If only one is eligible, confirm it by name. To go back, use the crossed circle at bottom right or <strong>Cancel</strong> on the confirmation.</p>
   <h3>Combat</h3>
   <p>Click each attacker, then its target. Use the single sword marked <strong>Attack</strong> when you hover, or press <kbd>Space</kbd> to confirm. To block, select a blocker and the attacker it will block, then confirm.</p>
   <h3>Best of three</h3>
-  <p>Choose Basilisk 4 with Fast or Deep search. Win twice or lead after three games to win the match. You play first, then alternate. Decks stay fixed, including a random pick. There’s no sideboarding.</p>
+  <p>Choose Basilisk 4 with Fast or Deep search. Win twice or lead after three games to win the match. You start game one. After a loss, choose <strong>Play first</strong> or <strong>Draw first</strong> for the next game. Basilisk chooses to play first after a loss. After a draw, the same player chooses again. Decks stay fixed, including a random pick. There’s no sideboarding.</p>
   <p>Each player gets __BANK_MINUTES__ minutes for the entire match. The arrow marks the running clock. There’s no increment. Running out of time loses the match, even if you’re ahead.</p>
   <p>Your clock pauses during Autopass countdowns. Full control puts you back on the clock. If you disconnect during a decision, your clock runs until you return or the game ends.</p>
   <h3>Return to a game</h3>
@@ -274,8 +298,19 @@ dialog::backdrop{background:#030910bd}
 <dialog id="deckLists" aria-labelledby="deckTitle">
   <div class="between"><h2 id="deckTitle">Starter decks</h2><button class="small dismiss">Close</button></div>
   <label><span class="field" style="margin-top:16px">Preview a deck</span><select id="preview"></select></label>
-  <ul id="cards"></ul>
+  <ul id="cards" class="card-list"></ul>
   <p class="sub">Preview only. Choose your deck on the setup screen.</p>
+</dialog>
+<dialog id="cardReader" aria-labelledby="readName">
+  <div class="between"><h2 id="readName"></h2><button class="small dismiss">Close</button></div>
+  <div id="readRules"></div>
+  <p class="note">Reading only. To play a card, use Hand list or click it on the board. Your clock keeps running.</p>
+</dialog>
+<dialog id="libraryDialog" aria-labelledby="libraryTitle">
+  <div class="between"><h2 id="libraryTitle">Your library</h2><button class="small dismiss">Close</button></div>
+  <p id="libraryStatus" role="status"></p>
+  <ul class="card-list" id="remaining"></ul>
+  <p class="sub">Based on your starting deck and visible cards. Listed alphabetically. Play continues while this is open.</p>
 </dialog>
 <dialog id="history" aria-labelledby="title">
   <div class="between"><h2 id="title">Game history</h2><button id="dismiss" class="small">Close</button></div>
@@ -307,9 +342,57 @@ let wanted={human_deck:"Burn",deck:"mirror",policy:"fast",best_of_three:false};
 let lastHint=null, showHintAt=0, toastTimer;
 const hand=byId("hand");
 let boardReady=false, handActions=[];
+const handNames=byId("handNames"), cardReader=byId("cardReader"), printedCards=__CARDS__;
+let visibleNames=[];
+function readCard(name) {
+  // The player's local card catalog works without the art server. Reading never plays the card.
+  const names=name==="Sagu Wildling" ? [name,"Roost Seek"] :
+              name==="The Modern Age" ? [name,"Vector Glider"] : name.split(" // ");
+  byId("readName").textContent=names[0];
+  const body=byId("readRules");
+  body.replaceChildren();
+  for(const face of names) {
+    const info=printedCards[face];
+    if(!info) continue;
+    if(face!==names[0]) {
+      const title=document.createElement("h3");
+      title.textContent=face;
+      body.append(title);
+    }
+    const line=document.createElement("strong"), rules=document.createElement("p");
+    const stats=info.power!=null && info.toughness!=null ? info.power+"/"+info.toughness : "";
+    line.textContent=[info.mana_cost,info.type_line,stats].filter(Boolean).join(" · ");
+    rules.textContent=info.text;
+    body.append(line,rules);
+  }
+  cardReader.showModal();
+}
+function showHandNames(cards) {
+  if(visibleNames.length===cards.length && cards.every((name,i)=>name===visibleNames[i])) return;
+  if(cardReader.open) cardReader.close();
+  visibleNames=cards;
+  handNames.replaceChildren(...cards.map((name,i)=>{
+    const button=document.createElement("button"), index=document.createElement("span");
+    index.textContent=i+1;
+    button.append(index,name);
+    button.title="Read "+name;
+    button.onclick=()=>readCard(name);
+    return button;
+  }));
+  handNames.scrollLeft=0;
+  handNames.hidden=!cards.length;
+}
+function resetBoard() {
+  boardReady=false;
+  handActions=[];
+  showHandNames([]);
+}
 window.addEventListener("message",event=>{
   if(!table.hasAttribute("src") || event.source!==table.contentWindow || event.origin!==new URL(table.src).origin) return;
   if(event.data==="board-ready") boardReady=true;
+  if(event.data==="board-closed") resetBoard();
+  if(boardReady && event.data?.type==="hand-names" && Array.isArray(event.data.cards)
+      && event.data.cards.every(name=>typeof name==="string")) showHandNames(event.data.cards);
   if(event.data?.type==="hand-actions" && Array.isArray(event.data.labels)) handActions=event.data.labels;
   if(event.data==="hand-unavailable") toast("Wait for the board to open, then try Hand list again.");
 });
@@ -376,19 +459,41 @@ for(const [select,key] of [[human,"human_deck"],[deck,"deck"],[policy,"policy"]]
   select.onchange=()=>{wanted[key]=select.value;updateForm()};
 }
 const preview=byId("preview");
-preview.onchange=()=>{
-  byId("cards").replaceChildren(...lists[preview.value].map(([count,name])=>{
+function listCards(id,rows) {
+  byId(id).replaceChildren(...rows.map(([count,name])=>{
     const li=document.createElement("li"), b=document.createElement("b");
     b.textContent=count;
     li.append(b," "+name);
     return li;
   }));
-};
+}
+preview.onchange=()=>listCards("cards",lists[preview.value]);
 byId("lists").onclick=()=>{
   choose(preview,decks[model.value],human.value);
   preview.onchange();
   byId("deckLists").showModal();
 };
+const libraryDialog=byId("libraryDialog"), libraryButton=byId("library");
+libraryButton.onclick=()=>libraryDialog.showModal();
+libraryDialog.onclose=()=>{if(!libraryButton.hidden) table.focus()};
+let lastLibrary="";
+function showLibrary(s) {
+  const data=s.game_id && !s.saving && s.library;
+  libraryButton.hidden=!data;
+  if(!data && libraryDialog.open) libraryDialog.close();
+  const key=data?JSON.stringify([s.game_id,data]):"";
+  if(lastLibrary===key) return;
+  lastLibrary=key;
+  byId("libraryCount").textContent=data?data.count:"";
+  listCards("remaining",data?.cards||[]);
+  let status="";
+  if(data) {
+    status=s.options.human_deck+" · "+data.count+(data.count===1?" card":" cards")+" remaining";
+    if(!data.cards) status+=". Only the total is available right now.";
+    else if(!data.exact) status+=". Some cards outside your library are unknown. Each count is the most you could have left.";
+  }
+  byId("libraryStatus").textContent=status;
+}
 function clockText(ms) {
   const seconds=Math.max(0,Math.ceil(ms/1000));
   return [Math.floor(seconds/60),seconds%60].map(n=>String(n).padStart(2,"0")).join(":");
@@ -509,6 +614,7 @@ async function exportGames() {
   document.querySelectorAll(".export").forEach(b=>b.disabled=false);
   if(!historyDialog.open) toast(d.textContent);
 }
+const drawFirst=byId("drawFirst");
 let lockedDeck=null, unfinishedMatch=false;
 function showResult(s,r,match) {
   const practice=s.options.mode==="practice", timed=s.options.best_of_three;
@@ -528,16 +634,19 @@ function showResult(s,r,match) {
   lockedDeck=timed?s.options.human_deck:null;
   againDeck.parentElement.hidden=!!timed;
   if(!timed) choose(againDeck,decks[s.options.model],s.options.human_deck);
-  again.textContent=timed?"Play next game":"Play again";
+  const chooseOrder=timed && s.can_rematch && match?.chooser==="human";
+  again.textContent=chooseOrder?"Play first":timed?"Play next game":"Play again";
+  drawFirst.hidden=!chooseOrder;
   byId("next").hidden=!s.can_rematch;
-  const first=s.round%2?"Basilisk plays first next game.":"You play first next game.";
-  byId("seat").textContent=s.can_rematch?first+(timed?" Decks and clocks carry over.":""):
+  const first=timed||s.human_first?"Basilisk plays first next game.":"You play first next game.";
+  const order=chooseOrder?"Choose who starts. Draw first means you play second.":first;
+  byId("seat").textContent=s.can_rematch?order+(timed?" Decks and clocks carry over.":""):
     (timed && s.running && !match?.over?"Waiting for match status…":"Choose Change setup to start a new matchup.");
   byId("change").textContent=unfinishedMatch?"Leave match":"Change setup";
-  again.disabled=false;
+  again.disabled=drawFirst.disabled=false;
 }
 const instructions={
-  mulliganPutBack:"Select the cards to put on the bottom and confirm. You can still mulligan again.",
+  mulliganPutBack:"Select one card per mulligan to put on the bottom, then confirm.",
   chooseAttackers:"Select each attacker and its target. Confirm with the single sword or Space.",
   chooseBlockers:"Select blockers and the attackers they block, then confirm.",
   chooseBoardTargets:"Select a card or player portrait, then check the lower-right panel to confirm."
@@ -546,6 +655,7 @@ function updatePrompt(s) {
   const advice=byId("advice"), tip=byId("instructions");
   const active=s.in_game&&!s.saving, practice=s.options.mode==="practice";
   hand.hidden=!active||!boardReady;
+  handNames.hidden=hand.hidden||!visibleNames.length;
   const hint=practice && active && boardReady && s.suggestion ? s.game_id+"-"+s.prompt_id+"-"+s.suggestion : null;
   // Manabrew animates a draw or a resolution after the engine moves on.
   // Drop obsolete hints immediately and wait for the new decision to settle.
@@ -558,7 +668,7 @@ function updatePrompt(s) {
     (s.suggestion==="Pass"?" · Use the orange next-step button.":"");
   if(!practice || !active) text="";
   if(advice.textContent!==text) advice.textContent=text;
-  const help=active && instructions[s.prompt_type] || "";
+  const help=active && (s.payment?s.payment+". Use the crossed circle at bottom right to cancel.":instructions[s.prompt_type]) || "";
   tip.hidden=!help;
   if(tip.textContent!==help) tip.textContent=help;
 }
@@ -577,7 +687,7 @@ async function syncStatus() {
     if(lastPage==="" && (s.running||s.finished_id)) useOptions(opts);
     const result=!!s.finished_id, changed=s.page!==lastPage || s.in_game!==lastGame || s.finished_id!==finishedId;
     if(changed) {
-      if(s.page!==lastPage || result){boardReady=false;handActions=[]}
+      if(s.page!==lastPage || result) resetBoard();
       if(!s.page||result) {
         table.removeAttribute("src");
       } else if(s.page!==lastPage){
@@ -599,15 +709,17 @@ async function syncStatus() {
     lastCanRematch=s.can_rematch;
     busy(s.running);
     showClocks(match,received);
+    showLibrary(s);
     byId("concede").hidden=!s.game_id;byId("concede").dataset.gameId=s.game_id||"";
     byId("back").hidden=s.in_game || result;
     byId("vs").textContent="Basilisk "+opts.model+" · "+names[opts.policy];
     byId("tag").textContent=s.saving?"Saving game…":(opts.mode==="practice"?"Practice":"Eval · No suggestions");
-    byId("matchup").textContent=s.matchup?s.matchup.join(" vs ")+" · "+(s.round%2?"You play first":"Basilisk plays first"):
+    byId("matchup").textContent=s.matchup?s.matchup.join(" vs ")+" · "+(s.human_first?"You play first":"Basilisk plays first"):
       (s.page&&!s.finished_id&&!s.saving?"Opening table…":"");
     updatePrompt(s);
   } catch(e) {
     showClocks(null);
+    showLibrary({});
     if(!offline.open) offline.showModal();
     disconnected=true;
     busy(true);
@@ -639,14 +751,16 @@ byId("concede").onclick=async()=>{
   if(!game_id||!confirm("Concede this game? Your history will list it separately from finished games."))return;
   try{await api("/concede",{game_id});await syncStatus()}catch(e){toast(e.message)}
 };
-again.onclick=async()=>{
+async function nextGame(playFirst) {
   if(!finishedId||again.disabled) return;
-  again.disabled=true;
+  again.disabled=drawFirst.disabled=true;
   try {
-    await api("/rematch",{game_id:finishedId,human_deck:lockedDeck || againDeck.value});
+    await api("/rematch",{game_id:finishedId,human_deck:lockedDeck || againDeck.value,play_first:playFirst});
     await syncStatus();
-  }catch(e){again.disabled=false;toast(e.message)}
-};
+  }catch(e){again.disabled=drawFirst.disabled=false;toast(e.message)}
+}
+again.onclick=()=>nextGame(drawFirst.hidden?undefined:true);
+drawFirst.onclick=()=>nextGame(false);
 byId("change").onclick=byId("back").onclick=async()=>{
   if(unfinishedMatch && !confirm("Leave this match and return to setup? Saved games stay in history. You can’t resume the match.")) return;
   try {await api("/stop",{});await syncStatus()}catch(e){toast(e.message)}

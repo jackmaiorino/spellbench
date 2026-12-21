@@ -25,6 +25,19 @@ COLORS = {"white": "W", "blue": "U", "black": "B", "red": "R", "green": "G"}
 COUNTERS = {"p1p1": "P1P1", "m1m1": "M1M1"}
 SUPERTYPES = {"Basic", "Legendary", "Snow", "World", "Ongoing"}
 
+# Scryfall collection results are matched by name, including accents, in Manabrew.
+# Keep the engine's ASCII spellings for rules lookups and saved decisions.
+_PRINTED_NAMES = {"Lorien Revealed": "Lórien Revealed", "Troll of Khazad-dum": "Troll of Khazad-dûm"}
+
+
+def printed_name(name: str) -> str:
+    return _PRINTED_NAMES.get(name, name)
+
+
+def printed_action(label: str) -> str:
+    verb, space, name = label.partition(" ")
+    return verb + space + printed_name(name) if verb in ("Cast", "Play") else label
+
 
 def title(word: str) -> str:
     return " ".join(part[:1].upper() + part[1:] for part in str(word).replace("_", " ").split(" "))
@@ -61,7 +74,7 @@ def card_dto(card: Mapping[str, Any], seats: Seats, zone: str) -> dict[str, Any]
     attack = permanent.get("attack_target")
     dto: dict[str, Any] = {
         "id": card.get("object_id"),
-        "identity": {"name": name, "setCode": "", "cardNumber": "", "isToken": bool(card.get("token"))},
+        "identity": {"name": printed_name(name), "setCode": "", "cardNumber": "", "isToken": bool(card.get("token"))},
         "color": colors, "manaCost": info.get("mana_cost", ""), "cmc": chars.get("mana_value") or 0,
         "types": [title(t) for t in chars.get("types") or []],
         "subtypes": [title(t) for t in chars.get("subtypes") or []],
@@ -205,7 +218,9 @@ def stack_dto(entry: Mapping[str, Any], seats: Seats, observation: Mapping[str, 
     dto = {
         "id": entry.get("object_id"), "sourceId": (source or {}).get("object_id") or entry.get("object_id"),
         "controllerId": seats.pid(entry.get("controller_seat")), "ownerId": seats.pid(entry.get("owner_seat")),
-        "identity": {"name": name, "setCode": "", "cardNumber": "", "isToken": False}, "text": text,
+        "identity": {"name": printed_name(name), "setCode": "", "cardNumber": "", "isToken": False}, "text": text,
+        # A source card pictured for an ability is not another card outside the library.
+        "isSpell": kind == "spell",
         "isPermanentSpell": kind == "spell" and bool({"creature", "artifact", "enchantment", "land",
                                                       "planeswalker"} & set(chars.get("types") or [])),
         "isCasting": False,
