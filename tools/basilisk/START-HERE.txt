@@ -10,7 +10,7 @@ Spellbench for Windows x64
    Cancel. The guide below explains how to check the original ZIP.
 2. Use one browser tab. Pick Eval for no suggestions or Practice for
    hints. Start with Basilisk 4 and Fast search. You can also try
-   Deep search, which doubles the lookahead and can take longer.
+   Deep search for a longer lookahead or Branching for a timed match.
 3. Pick both decks or leave them on Burn and Same as mine. Use View
    deck lists to see the cards. Click Start game. First use downloads
    Manabrew from GitHub (60 MiB), then your opening hand appears.
@@ -43,9 +43,13 @@ switch modes or bots and play first again.
 
 TIMED MATCH
 
-Choose Basilisk 4 with Fast or Deep search, check Best of three and
-click Start match. You each get 45 minutes across all games. The arrow
-marks whose clock is running. If your clock hits zero you lose the
+Choose Basilisk 4 in Eval or Practice. Fast and Deep give you 45 minutes
+each if you check Best of three. Branching automatically selects Best
+of three with 25 minutes each. It explores several moves and replies.
+Some decisions take about a minute. Your clock pauses while it thinks.
+
+Click Start match. Time carries over across all games. The arrow marks
+whose clock is running. If your clock hits zero you lose the
 match, even if you are ahead. Your clock keeps running if you leave
 during your decision. Display pauses, Autopass countdowns and breaks
 between games are free. Full control puts you back on the clock.

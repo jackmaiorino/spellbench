@@ -27,10 +27,13 @@ def check_match(row):
     settings = row["settings"]
     timed = settings.get("best_of_three", False)
     require(type(timed) is bool, "invalid match format")
+    if row["search_mode"] == "branching":
+        require(timed and settings.get("bank_minutes") == history.BRANCH_MINUTES,
+                "Branching requires a 25-minute match")
     if not timed:
         require("match" not in row, "unexpected single-game match receipt")
         return
-    require(row["model"] == "Basilisk 4" and row["search_mode"] in ("fast", "deep"),
+    require(row["model"] == "Basilisk 4" and row["search_mode"] in ("fast", "deep", "branching"),
             "invalid timed match settings")
     classification, reason, winner = row["classification"], row["reason"], row["winner"]
     if classification == "interrupted":
@@ -65,9 +68,9 @@ def read_game(row, *, closed):
     require(history.ID.fullmatch(row["id"]) and row["model"] in history.MODELS
             and history.DIGEST.fullmatch(row["model_sha256"])
             and history.DIGEST.fullmatch(row["settings"]["bundle_sha256"])
-            and row["play_policy"] in ("sampled", "argmax") and row["search_mode"] in ("none", "fast", "deep")
+            and row["play_policy"] in ("sampled", "argmax") and row["search_mode"] in ("none", "fast", "deep", "branching")
             and (row["search_mode"] == "none" or row["play_policy"] == "sampled" and row["model"] in history.MODELS[2:])
-            and (row["search_mode"] != "deep" or row["model"] == "Basilisk 4")
+            and (row["search_mode"] not in ("deep", "branching") or row["model"] == "Basilisk 4")
             and row["human_deck"] in history.ALL_DECKS and row["opponent_deck"] in history.ALL_DECKS
             and row["human_seat"] in history.SEATS and row["starting_seat"] in history.SEATS,
             "invalid game identity or settings")

@@ -28,7 +28,7 @@ def runtime(tmp_path):
     root.mkdir()
     bundle = {"london": "a" * 40, "kernel": "b" * 40, "hand_knowledge": "hand_knowledge_by_name_v2",
               "payment_policy": "preserve_duals_v1",
-              "version": "play-v1.3.0", "files": {"bin/london_bridge.exe": "c" * 64,
+              "version": "play-v1.4.0", "files": {"bin/london_bridge.exe": "c" * 64,
                                                   "bin/agent_bridge_v1.exe": "d" * 64}}
     (root / "bundle.json").write_text(json.dumps(bundle))
     return root
@@ -261,6 +261,7 @@ def test_history_download_is_local_excludes_active_and_practice_and_survives_res
         assert status == 200 and b"Export game history" in page and b"Eval" in page
         assert b"Start game" in page and b"Hand list" in page and b"Play again" in page
         assert b"45 minutes each" in page and b"Autopass" in page and b"__BANK_MINUTES__" not in page
+        assert b'value="branching"' in page and b"25 min" in page and b"__BRANCH_MINUTES__" not in page
         assert b"__LISTS__" not in page and b"Lightning Bolt" in page and b"Join table" not in page
         assert b"__CARDS__" not in page and b"handNames" in page and b"cardReader" in page
         assert b"Roost Seek" in page and b"Swampcycling" in page

@@ -42,23 +42,25 @@ class PlayerSeries(unittest.TestCase):
         self.assertFalse(basilisk.Options().best_of_three)
         for changes in ({"model": "3", "policy": "deep"}, {"model": "3", "best_of_three": True},
                         {"policy": "argmax", "best_of_three": True}, {"policy": "sampled", "best_of_three": True},
+                        {"policy": "branching"}, {"policy": "branching", "model": "3", "best_of_three": True},
                         {"best_of_three": 1}, {"best_of_three": "false"}):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 basilisk.Options(**changes)
         for timed in (True, False):
-            for policy in ("fast", "deep"):
+            for policy in (("fast", "deep", "branching") if timed else ("fast", "deep")):
                 options = basilisk.Options(policy=policy, best_of_three=timed, mode="practice", deck="random")
                 with patch.object(basilisk, "configure", return_value={}):
                     args, _ = basilisk.command(self.data, self.data, self.data, self.room, "ws://local", options, 16)
                 self.assertTrue({"--advisor", "--bot-native", "--basilisk-fast"} <= set(args))
                 self.assertEqual("--basilisk-deep" in args, policy == "deep")
+                self.assertEqual("--basilisk-branching" in args, policy == "branching")
                 self.assertEqual("--best-of-three" in args, timed)
                 self.assertEqual(args[args.index("--games") + 1], "3" if timed else "16")
                 self.assertEqual(args[args.index("--opponent-deck") + 1], "random")
                 profile = json.loads((self.data / "player.json").read_bytes())
                 self.assertEqual(profile["search_mode"], policy)
                 self.assertIs(profile["settings"]["best_of_three"], timed)
-                self.assertEqual(profile["settings"]["bank_minutes"], 45 if timed else 30)
+                self.assertEqual(profile["settings"]["bank_minutes"], 25 if policy == "branching" else 45 if timed else 30)
 
     def deal(self, bot="Spy"):
         self.room.room = {"room_id": "room"}
@@ -306,6 +308,32 @@ class PlayerSeries(unittest.TestCase):
         self.assertIn("Human timeout\tBot timeout", out.getvalue())
         self.assertIn("Bo3 45m, play\t0\t0\t0\t1\t1\t1\t1", out.getvalue())
         self.assertNotIn(flag["match_id"], out.getvalue())
+
+    def test_branching_export_and_reader_require_a_25_minute_basilisk_4_match(self):
+        profile = basilisk.Options(policy="branching", best_of_three=True).profile(self.data)
+        profile.update(human_deck="Burn", opponent_deck="Spy", human_seat="p1")
+        settings = profile["settings"]
+        for bad in ({"model": "Basilisk 3"}, {"settings": settings | {"bank_minutes": 45}},
+                    {"settings": settings | {"best_of_three": False}}, {"play_policy": "argmax"}):
+            with self.assertRaises(ValueError):
+                self.writer.start(**(profile | bad))
+        attempt = self.writer.start(**profile)
+        branch = match_clock.MatchClock.create(self.data / "branch.sqlite", 1_500_000)
+        self.addCleanup(branch.close)
+        branch.start_game("b")
+        branch.end_game("b")
+        self.writer.finish(attempt, classification="natural", reason="game_over", winner="p1",
+                           match=branch.finish("b", "human"))
+        archive = self.writer.export(self.data / "branch.zip")
+        summary = runpy.run_path(str(SUMMARY))
+        totals, _ = summary["summarize"]([archive])
+        self.assertEqual([(k[1], k[-1]) for k in totals], [("branching", "Bo3 25m")])
+        with ZipFile(archive) as z:
+            row = json.loads(z.read(f"games/{attempt}.jsonl"))
+        self.assertEqual(summary["read_game"](row, closed=False), "win")
+        for bad in ({"bank_minutes": 45}, {"best_of_three": False}):
+            with self.assertRaisesRegex(ValueError, "Branching requires a 25-minute match"):
+                summary["read_game"](row | {"settings": row["settings"] | bad}, closed=False)
 
     def test_upgrade_keeps_25_minute_receipts_separate_and_enforces_each_limit(self):
         game, old_id = self.begin()

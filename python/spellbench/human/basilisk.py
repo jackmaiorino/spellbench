@@ -22,7 +22,7 @@ from urllib.parse import quote, urlsplit
 from .history import History
 from .manabrew import client_download, decks, serve_client
 from .manabrew.local_room import LocalRoom
-from .match_clock import BANK_MINUTES, snapshot
+from .match_clock import match_minutes, snapshot
 
 ROOT = Path(__file__).resolve().parents[3]
 LOOPBACK = "127.0.0.1"
@@ -198,11 +198,12 @@ class Options:
     def __post_init__(self) -> None:
         if (not isinstance(self.model, str) or self.model not in MODELS
                 or self.mode not in ("evaluation", "practice")
-                or self.policy not in ("sampled", "argmax", "fast", "deep")
+                or self.policy not in ("sampled", "argmax", "fast", "deep", "branching")
                 or self.policy == "fast" and not self.london
                 or self.policy == "deep" and self.model != "4"
                 or type(self.best_of_three) is not bool
-                or self.best_of_three and (self.model != "4" or self.policy not in ("fast", "deep"))
+                or self.policy == "branching" and not self.best_of_three
+                or self.best_of_three and (self.model != "4" or self.policy not in ("fast", "deep", "branching"))
                 or self.deck not in ("mirror", "random", *self.choices)
                 or self.human_deck not in self.choices
                 or type(self.pace) not in (int, float) or self.pace not in (0, 0.5, 1, 1.5)):
@@ -214,7 +215,7 @@ class Options:
         return {
             "mode": self.mode, "model": f"Basilisk {self.model}", "model_sha256": MODELS[self.model][2],
             "play_policy": "argmax" if self.policy == "argmax" else "sampled",
-            "search_mode": self.policy if self.policy in ("fast", "deep") else "none",
+            "search_mode": self.policy if self.policy in ("fast", "deep", "branching") else "none",
             "settings": {"board_id": "pauper-london-human-v1" if self.london else "pauper-ladder-v3",
                          "engine_revision": bundle["london" if self.london else "kernel"],
                          "hand_knowledge": bundle["hand_knowledge"], "payment_policy": bundle["payment_policy"],
@@ -223,11 +224,11 @@ class Options:
                          "bundle_version": bundle["version"], "bundle_sha256": digest(manifest),
                          "priority": "full" if self.london else "benchmark", "auto_graveyard_order": self.london,
                          "mulligan": "london" if self.london else "none", "bot_windows": self.london,
-                         "bot_native": self.policy in ("fast", "deep"), "real_action_stops": True,
+                         "bot_native": self.policy in ("fast", "deep", "branching"), "real_action_stops": True,
                          "client_autopass": self.london, "engine_autopay": True, "advisor": self.mode == "practice",
                          "planned_line": False, "opponent_deck_rule": self.deck,
                          "best_of_three": self.best_of_three,
-                         "bank_minutes": BANK_MINUTES if self.best_of_three else 30,
+                         "bank_minutes": match_minutes(self.policy) if self.best_of_three else 30,
                          "display_pace": self.pace},
         }
 
@@ -435,10 +436,12 @@ def command(root: Path, data: Path, folder: Path, room: LocalRoom, url: str, opt
     if opts.london:
         cmd.extend(["--full-priority", "--auto-graveyard-order", "--bot-windows", "--exclude-decks",
                     ",".join(EXCLUDED)])
-    if opts.policy in ("fast", "deep"):
+    if opts.policy in ("fast", "deep", "branching"):
         cmd.extend(["--bot-native", "--basilisk-fast"])
     if opts.policy == "deep":
         cmd.append("--basilisk-deep")
+    if opts.policy == "branching":
+        cmd.append("--basilisk-branching")
     if opts.best_of_three:
         cmd.append("--best-of-three")
     if opts.mode == "practice":

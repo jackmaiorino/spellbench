@@ -11,6 +11,8 @@ import tempfile
 
 import install
 
+BASILISK_4 = "6895ab424606628c16783f0971ffdac890f6f45cb33c75ef9adca8b6b159a465"
+
 
 def check(condition, message):
     if not condition:
@@ -82,10 +84,12 @@ def bridge_process(executable, config):
         check(child.returncode == 0, "bridge failed")
 
 
-def check_bridge(executable, scorer, digest, bot, *, deep=False, expired_at=None):
+def check_bridge(executable, scorer, digest, bot, *, deep=False, branching=False, expired_at=None):
     config = dict(seat=bot, scorer_config=str(scorer.resolve()), model_state_sha256=digest, seed=997)
     if deep:
         config["deep"] = True
+    if branching:
+        config["branching"] = True
     other = "p1" if bot == "p0" else "p0"
     seats = ["p0", "p1"]
     game = "fast-check"
@@ -110,7 +114,14 @@ def check_bridge(executable, scorer, digest, bot, *, deep=False, expired_at=None
             if view["acting_seat"] == bot:
                 for override in ({"game_id": "different"}, {"expected_step": step + 1}, {"seat": bot}):
                     check(request("private_fast", **(args | override))["response_type"] == "error", "invalid pick allowed")
-                budget = {"search_budget_ms": 0} if step == expired_at else {}
+                budget = {}
+                if branching:
+                    for invalid in ({}, {"search_budget_ms": 1_490_001}):
+                        check(request("private_fast", **args, **invalid)["response_type"] == "error",
+                              "accepted an invalid Branching allowance")
+                    budget["search_budget_ms"] = 8_000
+                if step == expired_at:
+                    budget["search_budget_ms"] = 0
                 candidate = request("private_fast", **args, **budget)
                 check(candidate["response_type"] == "private_fast", "pick failed")
                 retry = request("private_fast", **args)
@@ -120,14 +131,16 @@ def check_bridge(executable, scorer, digest, bot, *, deep=False, expired_at=None
                 questions += 1
                 stats = candidate["counters"]
                 cap = 32000 if deep else 16000
-                check(stats["questions"] == questions and stats["transitions"] <= cap, "incorrect accounting")
+                check(stats["questions"] == questions and (branching or stats["transitions"] <= cap),
+                      "incorrect accounting")
                 selected = view["candidates"][candidate["candidate_id"]]
                 if step == expired_at:
                     check(stats["transitions"] == stats["worlds"] == stats["switches"] == 0,
                           "an expired search consumed work or changed the live move")
                     return step
                 if rejected and stats["worlds"] > 0 and stats["transitions"] > 0:
-                    print(f"{'Deep' if deep else 'Fast'} bridge {bot} passed", stats)
+                    mode = "Branching" if branching else "Deep" if deep else "Fast"
+                    print(f"{mode} bridge {bot} passed", stats)
                     return step
             else:
                 check(request("private_fast", **args)["response_type"] == "error", "queried the human seat")
@@ -155,3 +168,6 @@ if __name__ == "__main__":
             check_bridge(*native, seat)
             first = check_bridge(*native, seat, deep=True)
             check_bridge(*native, seat, deep=True, expired_at=first)
+            if options.model_state_sha256 == BASILISK_4:
+                first = check_bridge(*native, seat, branching=True)
+                check_bridge(*native, seat, branching=True, expired_at=first)

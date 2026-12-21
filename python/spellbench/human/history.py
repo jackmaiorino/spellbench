@@ -21,7 +21,7 @@ from ..arena.ledger import ENGINE_FAULTS, FORFEIT_CAUSES
 from . import text
 from .manabrew.decks import ALL_DECKS
 from .manabrew.view import CARDS
-from .match_clock import BANK_MINUTES
+from .match_clock import BANK_MINUTES, BRANCH_MINUTES, match_minutes
 
 SCHEMA = "spellbench-human-evaluation/v1"
 MODES = ("evaluation", "practice")
@@ -69,7 +69,7 @@ def _matches(value: Any, pattern: re.Pattern[str]) -> bool:
 def match_bank_ms(settings: Mapping[str, Any]) -> int:
     """Read the original clock, including games saved by the 25-minute player."""
     minutes = settings.get("bank_minutes")
-    if type(minutes) is not int or minutes not in (25, BANK_MINUTES):
+    if type(minutes) is not int or minutes not in (BRANCH_MINUTES, BANK_MINUTES):
         raise ValueError("Invalid match bank")
     return minutes * 60_000
 
@@ -216,17 +216,20 @@ class History:
               settings: Mapping[str, Any] | None = None) -> str:
         for value, options in (
             (mode, MODES), (model, MODELS), (play_policy, ("sampled", "argmax")),
-            (search_mode, ("none", "fast", "deep")), (human_deck, ALL_DECKS), (opponent_deck, ALL_DECKS),
+            (search_mode, ("none", "fast", "deep", "branching")), (human_deck, ALL_DECKS), (opponent_deck, ALL_DECKS),
             (human_seat, SEATS), (starting_seat, SEATS),
         ):
             if _choice(value, options) is None:
                 raise ValueError("Invalid game history metadata")
         if (not _matches(model_sha256, DIGEST) or (search_mode != "none" and play_policy != "sampled")
-                or search_mode == "deep" and model != "Basilisk 4"):
+                or search_mode in ("deep", "branching") and model != "Basilisk 4"):
             raise ValueError("Invalid game history model metadata")
         settings = _settings(settings or {}, mode)
-        if settings.get("best_of_three") and (model != "Basilisk 4" or search_mode not in ("fast", "deep")
-                                              or settings.get("bank_minutes") != BANK_MINUTES):
+        if search_mode == "branching" and not settings.get("best_of_three"):
+            raise ValueError("Branching requires a timed match")
+        if settings.get("best_of_three") and (
+                model != "Basilisk 4" or search_mode not in ("fast", "deep", "branching")
+                or settings.get("bank_minutes") != match_minutes(search_mode)):
             raise ValueError("Invalid best-of-three history settings")
         self._player_id()
         self.games.mkdir(exist_ok=True)

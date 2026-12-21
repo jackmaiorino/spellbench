@@ -17,10 +17,15 @@ from uuid import uuid4
 
 MS = 1_000_000
 BANK_MINUTES = 45
+BRANCH_MINUTES = 25
 BANK_MS = BANK_MINUTES * 60_000
 # Countdowns normally last about one second, but browser frames can stall.
 # Limit the exemption once per prompt, even across mode changes and reconnects.
 AUTOPASS_LIMIT_MS = 90_000
+
+
+def match_minutes(search: str) -> int:
+    return BRANCH_MINUTES if search == "branching" else BANK_MINUTES
 
 
 def _public(state: dict) -> dict:
@@ -85,7 +90,7 @@ class MatchClock:
     def create(cls, path: Path, bank_ms: int = BANK_MS) -> MatchClock:
         state = dict(human=bank_ms * MS, bot=bank_ms * MS, active=None, human_wins=0, bot_wins=0,
                      game=1, game_id=None, over=False, winner=None, reason=None, match_id=uuid4().hex,
-                     chooser="human")
+                     chooser="human", bank_ms=bank_ms)
         with closing(sqlite3.connect(path)) as db, db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("CREATE TABLE match_clock (state TEXT NOT NULL)")
@@ -110,7 +115,8 @@ class MatchClock:
                 state["game"] += 1
             state.update(game_id=game_id, ended=False, finished=False)
 
-    def _start(self, game_id: str, side: str, *, mana_only: bool = False, autopass: bool = False) -> tuple[int, int]:
+    def _start(self, game_id: str, side: str, *, mana_only: bool = False, autopass: bool = False,
+               branching: bool = False) -> tuple[int, int]:
         with self._edit(game_id) as state:
             if state["ended"] or state["over"]:
                 raise GameStopped()
@@ -122,6 +128,15 @@ class MatchClock:
             deadline = now + state[side]
             state["latest_deadline"] = deadline + (AUTOPASS_LIMIT_MS * MS if mana_only else 0)
             state.update(active=side, deadline=state["latest_deadline"] if autopass else deadline)
+            if branching:
+                if side != "bot" or state["bank_ms"] != BRANCH_MINUTES * 60_000:
+                    raise ValueError("Branching requires the bot's 25-minute match clock")
+                # The native player apportions this allowance between decisions.
+                # Cumulative ceilings carry unused time forward and leave ten
+                # seconds at the end of game three. The hard deadline is unchanged.
+                ceiling = (640_000, 1_330_000, 1_490_000)[state["game"] - 1]
+                spent = state["bank_ms"] - state[side] // MS
+                return state["deadline"], max(0, ceiling - spent)
             return state["deadline"], max(1, state[side] // MS // (40 * max(1, 4 - state["game"])))
 
     def present(self, game_id: str, *, mana_only: bool = False, autopass: bool = False) -> int:
@@ -147,9 +162,9 @@ class MatchClock:
             return not state["over"]
 
     @contextmanager
-    def search(self, game_id: str, kill):
+    def search(self, game_id: str, kill, *, branching: bool = False):
         """The soft search budget is advisory. A hung native call cannot outlast the bank."""
-        deadline, budget = self._start(game_id, "bot")
+        deadline, budget = self._start(game_id, "bot", branching=branching)
         done = threading.Event()
 
         def watch():

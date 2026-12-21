@@ -29,11 +29,14 @@ within 90 seconds to return to your game.
 - **Practice** shows the model's suggestion when it can score the current human choice.
   It uses the policy itself even when the opponent uses search. Practice results appear
   in local history only.
-- **Basilisk 4** is the newest model included. **Fast search** tries a second move in
+- **Basilisk 4** is the newest model included. **Fast search** is the default.
+  It tries a second move in
   matching simulations of possible hidden cards and future plays. Some positions
   use the model directly. **Deep search** is an experimental Basilisk 4 option
-  that doubles the lookahead. Neither the launcher nor its scripted release
-  checks establish a ranking.
+  that doubles the lookahead. **Branching** compares several moves and explores
+  further choices in simulated games. It requires a timed Basilisk 4 match.
+  Some decisions can take about a minute. The release checks verify operation
+  without establishing a ranking.
 - **Sample moves** samples from the model and **Top choice** plays its best-scored
   move. Both run without search. The display speed setting changes pauses between
   plays. It does not change search effort.
@@ -52,9 +55,10 @@ games to open another table and play first. Press Ctrl+C in the launcher to quit
 
 ## Timed matches
 
-With Basilisk 4 and either search option, check **Best of three** and click
-**Start match**. Each player has 45 minutes across the whole match. There is
-no increment. The arrow marks the active clock. At zero you lose the match
+Choose **Basilisk 4** in Eval or Practice. With **Fast search** or **Deep search**,
+check **Best of three** for 45 minutes each. **Branching** automatically selects
+best of three with 25 minutes each. Click **Start match**. Each clock covers the
+whole match with no increment. The arrow marks the active clock. At zero you lose the match
 regardless of score. You can concede just the current game.
 
 You start game one. If you lose, select **Play first** or **Draw first** to
@@ -100,11 +104,28 @@ Fast compares two moves to a minimum of 8 simulated steps and, if the
 alternative looks promising, checks it in up to four more pairs to a minimum
 of 16 steps. Deep uses 16 and 32. A simulation can end sooner if the game
 ends, or run longer to reach the bot’s next real choice. Fast allows 16,000
-simulated steps per game and Deep allows 32,000. In a timed match the bot
+simulated steps per game and Deep allows 32,000. In a timed match with either option the bot
 divides its remaining time by the number of games it might still play,
 including the current game. It allows up to one fortieth of that share per
 decision. It keeps the original move if a comparison runs out of time.
 The bot plays as soon as its choice is ready.
+
+[Branching](fast/branching.rs) starts with the model's sampled move and up to
+three alternatives. It compares them in eight sampled worlds. It then tests
+the most promising alternative against the original move on fresh paired
+worlds while continuing to explore the bot's later choices. An incomplete
+comparison cannot change the decision. The model handles forced choices,
+mulligans and simple mana-only windows without this search.
+
+The bot budgets its own time across the match. It can spend up to 10 minutes
+40 seconds through game one, 22 minutes 10 seconds through game two and
+24 minutes 50 seconds through game three on its clock before switching to
+direct model decisions. Unused time carries forward. Search can stop early
+and allows up to 65 seconds for a tactical decision or 6.5 seconds for a
+lower-priority one. A turn can include several decisions. Time actually used
+includes the bridge call and depends on your computer. Your clock pauses
+while Basilisk thinks. History and Eval exports identify this option with
+`search_mode` set to `branching` and `bank_minutes` set to 25.
 
 Each extracted folder keeps its own local history. Use a fresh folder for a
 separate player. To upgrade, close the launcher and extract the new ZIP in a
@@ -193,7 +214,7 @@ no wall-clock timestamps, secret seeds, raw engine states or hidden bot hand.
   previously revealed Island might have been the one played, the opponent
   cannot tell which copy left the hand. Both live and lockstep states opt in.
 - The [player payment rule](fast/payment.rs) applies in the live game,
-  the synchronized engine and Fast simulations. After finding a legal
+  the synchronized engine and all search simulations. After finding a legal
   payment, the player may substitute an unused single-color land for an
   ordinary dual that can produce that color. Only generic costs can change
   the color paid. The rule checks the whole payment so two single-color
@@ -203,7 +224,7 @@ no wall-clock timestamps, secret seeds, raw engine states or hidden bot hand.
   New game exports record `payment_policy` as `preserve_duals_v1`. Earlier
   games keep their original settings. Use the matching version of the ZIP
   for replay. The benchmark engines are unchanged.
-- The [London overlay](fast/fast.rs) applies Fast only to the bot seat. The
+- The [London overlay](fast/fast.rs) applies search only to the bot seat. The
   bridge uses fresh randomness and a fixed nine-deck prior, then pairs each
   comparison in the same sampled world. Response windows in a simulation
   are independent of the human's live stops. If a hand ability such as
@@ -267,11 +288,14 @@ revision alone cannot establish which binaries were supplied.
 1. Run the human-session, inference, London adapter and site tests. Build the
    full site with `uv run spellbench site benchmarks site`.
 2. In each engine tree, with its own target directory, run
-   `cargo test --locked -p mtg-kernel --lib -- mana::tests mana::player_payment issue567 a_named_same_name_departure stage4a::fast::tests fast_skips_either_hidden_copy`.
-   The Fast-specific tests are London only.
+   `cargo test --locked -p mtg-kernel --lib -- mana::tests mana::player_payment issue567 a_named_same_name_departure stage4a::fast:: fast_skips_either_hidden_copy`.
+   The Fast and Branching tests are London only.
 3. Verify `Basilisk-Windows-x64.zip.sha256`. Extract a fresh copy in a disposable
    folder. Run `python tools/basilisk/smoke.py "path\to\Basilisk-Windows-x64"`
    against that copy. It creates test records using a scripted human seat.
+   Check both native seats with the Basilisk 4 bridge, including expired budgets.
+   Try Branching during a match. Check both clocks, a concession during a
+   search, the next game and the 25-minute receipt in an Eval export.
 4. Try the actual launcher in a clean folder at 1100 × 620 and on a larger
    desktop. Start directly from setup. With card images unavailable, check
    the numbered names against **Hand list** and read a card without playing it.
