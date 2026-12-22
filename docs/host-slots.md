@@ -15,6 +15,8 @@ python host_slots_v1.py submit --log FILE --lane LANE --work-id WORK --cores N -
 
 With `--wait`, the claim queues and starts in arrival order once cores are free. Without `--wait`, it exits with code 3 when there is no room. `submit` starts a detached waiting `run` that logs to `FILE`, and returns the claim id immediately.
 
+On Windows, after the command exits, `run` ends leftover linker telemetry helpers only when every remaining job member is `vctip.exe` under the Microsoft Visual Studio directory in Program Files (including Build Tools). It checks membership and the full image path on the same handles it uses to end them. Any other or unidentified member keeps the tree draining normally. The runner still waits for an empty tree and preserves the command's exit code. When it ends helpers, the `end` event includes their names in `ended_helpers` and their count in `ended_helper_count`.
+
 The command sees `HOST_SLOTS_CLAIM` and `HOST_SLOTS_CORES`. On Windows, `spellbench.arena.machine.usable_cpus()` counts only the pinned cores, so throughput planning sizes workers to the claim.
 
 ## Backfill: small jobs ahead of a waiting head

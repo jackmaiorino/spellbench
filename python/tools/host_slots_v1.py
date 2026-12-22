@@ -366,6 +366,8 @@ if os.name == "nt":
     _NtSuspendProcess = _fn(_ntdll, "NtSuspendProcess", ctypes.c_long, HANDLE)
     _TerminateProcess = _fn(_k32, "TerminateProcess", wintypes.BOOL, HANDLE, wintypes.UINT)
     _IsProcessInJob = _fn(_k32, "IsProcessInJob", wintypes.BOOL, HANDLE, HANDLE, ctypes.POINTER(wintypes.BOOL))
+    _QueryFullProcessImageNameW = _fn(_k32, "QueryFullProcessImageNameW", wintypes.BOOL, HANDLE, wintypes.DWORD,
+                                      wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD))
     _NtResumeProcess = _fn(_ntdll, "NtResumeProcess", ctypes.c_long, HANDLE)
     _TerminateJobObject = _fn(_k32, "TerminateJobObject", wintypes.BOOL, HANDLE, wintypes.UINT)
     _GetProcessAffinityMask = _fn(_k32, "GetProcessAffinityMask", wintypes.BOOL, HANDLE,
@@ -441,6 +443,18 @@ if os.name == "nt":
             raise OSError(ctypes.get_last_error(), "QueryInformationJobObject failed")
         _, listed = struct.unpack_from("<II", buf, 0)
         return list(struct.unpack_from(f"<{listed}Q", buf, 8))
+
+    def _is_vctip(handle) -> bool:
+        image = ctypes.create_unicode_buffer(32768)
+        size = wintypes.DWORD(len(image))
+        if not _QueryFullProcessImageNameW(handle, 0, image, ctypes.byref(size)):
+            return False
+        path = Path(image.value)
+        if path.name.lower() != "vctip.exe" or not path.is_absolute() or ".." in path.parts:
+            return False
+        # Includes standalone Build Tools installed under the Visual Studio root.
+        return any(path.is_relative_to(Path(root) / "Microsoft Visual Studio")
+                   for key in ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432") if (root := os.environ.get(key)))
 
     def _suspend_pid(pid: int, suspend: bool) -> bool:
         handle = _OpenProcess(PROCESS_SUSPEND_RESUME, False, pid)
@@ -1426,6 +1440,29 @@ class Tree:
             self.suspended = {self.child.pid} if suspend else set()
         return True
 
+    def end_idle_helpers(self, members: list[int]) -> list[str]:
+        """After command exit, verify the entire job before ending any helper. Keep the same handles throughout."""
+        handles = []
+        try:
+            for pid in members:
+                handle = _OpenProcess(0x0001 | PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+                if not handle:
+                    return []
+                handles.append(handle)
+                inside = wintypes.BOOL()
+                if not _IsProcessInJob(handle, self.job, ctypes.byref(inside)) or not inside.value:
+                    return []
+                if not _is_vctip(handle):
+                    return []
+            if set(self.members()) != set(members):
+                return []
+            return ["vctip.exe" for handle in handles if _TerminateProcess(handle, 0)]
+        except OSError:
+            return []  # A failed second snapshot leaves normal draining in control.
+        finally:
+            for handle in handles:
+                _CloseHandle(handle)
+
     def kill_members(self, timeout: float = 30.0) -> bool:
         """End every process of this claim's tree except this runner, so the runner survives to release the claim.
         Windows: each member listed by the job is opened by PID and ended only if that handle is still a process
@@ -1677,6 +1714,7 @@ def run(lane: str, work_id: str, cores_wanted: int, command: list[str], *, wait:
         share = {"guaranteed": record["guaranteed"], "max_cores": cores_wanted, "pool": core_pool}
         cores = record["cores"]
     code = None
+    ended_helpers = []
     try:
         if on_claim is not None:
             on_claim({"id": claim_id, "cores": cores, **({"backfill": True} if backfill else {}),
@@ -1686,7 +1724,7 @@ def run(lane: str, work_id: str, cores_wanted: int, command: list[str], *, wait:
         else:
             limit = None if max_seconds is None else {"deadline_mono": record["deadline_mono"], "action": on_overdue}
             code = _run_claimed(claim, cores, priority, command, cwd, claim_id, background=background, share=share,
-                                overdue=limit)
+                                overdue=limit, ended_helpers=ended_helpers)
         return code
     finally:
         with Mutex():
@@ -1696,7 +1734,8 @@ def run(lane: str, work_id: str, cores_wanted: int, command: list[str], *, wait:
                 pass
             if shared:
                 _set_lending_marker(claim_id, False)
-            _event("end", {"id": claim_id, "lane": lane, "work_id": work_id}, exit_code=code)
+            extra = {"ended_helpers": ended_helpers, "ended_helper_count": len(ended_helpers)} if ended_helpers else {}
+            _event("end", {"id": claim_id, "lane": lane, "work_id": work_id}, exit_code=code, **extra)
 
 
 def _check_placement(core_pool, pool_reason, shared: bool, min_cores, background: bool, adopting: bool,
@@ -1894,7 +1933,7 @@ def _overdue_step(tree: "Tree", claim: Path, claim_id: str, overdue: dict, share
 
 def _run_claimed(claim: Path, cores: list[int], priority: str, command: list[str], cwd: str | None,
                  claim_id: str, *, background: bool = False, share: dict | None = None,
-                 overdue: dict | None = None) -> int:
+                 overdue: dict | None = None, ended_helpers: list[str] | None = None) -> int:
     tree = Tree(cores, priority)
     # A shared claim's command sees only its guarantee in HOST_SLOTS_CORES: the rest can be taken back any time.
     env = dict(os.environ, **{CLAIM_ENV: claim_id, CORES_ENV: format_cores(share["guaranteed"] if share else cores)})
@@ -1951,8 +1990,14 @@ def _run_claimed(claim: Path, cores: list[int], priority: str, command: list[str
                 except subprocess.TimeoutExpired:
                     pass
             # A member seen in this snapshot could spawn another before exiting. Wait for an empty snapshot.
-            if code is not None and not tree.members():
-                break
+            if code is not None:
+                members = tree.members()
+                if not members:
+                    break
+                if os.name == "nt":
+                    ended = tree.end_idle_helpers(members)
+                    if ended_helpers is not None:
+                        ended_helpers.extend(ended)
             with Mutex():
                 if overdue is not None and code is None:
                     action = _overdue_step(tree, claim, claim_id, overdue, share)

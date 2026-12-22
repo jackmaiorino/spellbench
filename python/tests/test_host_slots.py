@@ -948,6 +948,7 @@ class HostSlotsTests(unittest.TestCase):
         lock_path = self.host / "TESTHOST.lock"
         tree = slots.Tree.__new__(slots.Tree)
         tree.cores, tree.suspended, tree.job = [core], set(), object()
+        tree.end_idle_helpers = MagicMock(return_value=[])
         tree.start, tree.kill = MagicMock(), MagicMock()
         group = {110, 120}
         write = slots.write_json
@@ -1272,6 +1273,7 @@ class HostSlotsTests(unittest.TestCase):
         child = MagicMock()
         tree = slots.Tree.__new__(slots.Tree)
         tree.cores, tree.suspended, tree.job = [core], set(), object()
+        tree.end_idle_helpers = MagicMock(return_value=[])
         tree.start = MagicMock(return_value=child)
         tree.kill = MagicMock()
         main_exited, helper_ticks = False, 0
@@ -1365,6 +1367,7 @@ class HostSlotsTests(unittest.TestCase):
         parent_pid, grandchild_pid = 110, 120
         tree = slots.Tree.__new__(slots.Tree)
         tree.cores, tree.suspended, tree.job = [max(CPUS)], set(), object()
+        tree.end_idle_helpers = MagicMock(return_value=[])
         tree.start = MagicMock()
         tree.start.return_value.wait.return_value = 23
         tree.kill = MagicMock()
@@ -1483,6 +1486,80 @@ class HostSlotsTests(unittest.TestCase):
                     process.terminate()
                     process.communicate(timeout=30)
 
+
+
+@unittest.skipUnless(os.name == "nt", "Windows job helpers")
+class IdleHelperTests(unittest.TestCase):
+    setUp = HostSlotsTests.setUp
+
+    def check_helper(self, *, outside=False, sibling=False, hold_command=False):
+        folder = "Microsoft Visual Studio copy" if outside else "Microsoft Visual Studio"
+        helper = self.tmp_path / folder / "2022/BuildTools/VC/Tools/MSVC/14.0/bin/Hostx64/x64/VCTIP.EXE"
+        helper.parent.mkdir(parents=True)
+        shutil.copyfile(Path(os.environ["SystemRoot"]) / "System32/ping.exe", helper)
+        ready, finish = self.tmp_path / "ready", self.tmp_path / "finish"
+        worker = script(self.tmp_path, "worker.py", "while not os.path.exists(sys.argv[1]): time.sleep(0.02)\n")
+        command = script(self.tmp_path, "command.py", (
+            "import subprocess\nfrom pathlib import Path\n"
+            "p = subprocess.Popen([sys.argv[1], '-n', sys.argv[2], '127.0.0.1'], stdout=subprocess.DEVNULL)\n"
+            "if sys.argv[3] == 'sibling':\n"
+            "    subprocess.Popen([sys.executable, sys.argv[6], sys.argv[5]])\n"
+            "h.write_json(Path(sys.argv[4]), {'helper': [p.pid, h.creation_time(p.pid)], 'command': h.self_identity()})\n"
+            "if sys.argv[3] == 'hold':\n"
+            "    while not Path(sys.argv[5]).exists(): time.sleep(0.02)\n"
+            "sys.exit(23)\n"))
+        mode = "hold" if hold_command else "sibling" if sibling else "alone"
+        runner = script(self.tmp_path, "runner.py", (
+            "os.environ['ProgramFiles'] = os.path.dirname(__file__)\n"
+            "sys.exit(h.main(['run', '--cores', '1', '--lane', 'build', '--work-id', 'link', '--', *sys.argv[1:]]))\n"))
+        proc = subprocess.Popen([sys.executable, runner, sys.executable, command, str(helper),
+                                 "3" if outside else "30", mode, str(ready), str(finish), worker],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            self.assertTrue(wait_for(lambda: ready.exists() or proc.poll() is not None))
+            ids = slots.read_json(ready)
+            self.assertIsNotNone(ids)
+            if not hold_command:
+                self.assertTrue(wait_for(lambda: slots.process_state(*ids["command"]) == "absent"))
+            if hold_command or sibling or outside:
+                time.sleep(0.4)  # Several private runner polls.
+                self.assertEqual(slots.process_state(*ids["helper"]), "alive")
+                self.assertIsNone(proc.poll())
+                self.assertTrue(list(slots.slots_dir().glob("claim-*.json")))
+            finish.touch()
+            _, err = proc.communicate(timeout=10)
+            self.assertEqual(proc.returncode, 23, err)
+            self.assertEqual(slots.process_state(*ids["helper"]), "absent")
+            self.assertFalse(list(slots.slots_dir().glob("claim-*.json")))
+            end, = [row for path in slots.util_dir().glob("events-*.jsonl")
+                    for row in map(json.loads, path.read_text().splitlines()) if row["event"] == "end"]
+            self.assertEqual(end.get("ended_helpers", []), [] if outside else ["vctip.exe"])
+            self.assertEqual(end.get("ended_helper_count", 0), 0 if outside else 1)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+            proc.communicate(timeout=10)
+
+    def test_helper_alone_releases_claim(self):
+        self.check_helper()
+
+    def test_helper_waits_for_other_member(self):
+        self.check_helper(sibling=True)
+
+    def test_same_name_outside_installation_drains_normally(self):
+        self.check_helper(outside=True)
+
+    def test_helper_waits_for_command(self):
+        self.check_helper(hold_command=True)
+
+    def test_stale_pid_outside_job_cannot_be_ended(self):
+        tree = slots.Tree([max(CPUS)], None, contain_self=False)
+        self.addCleanup(slots._CloseHandle, tree.job)
+        with patch.object(tree, "members", return_value=[os.getpid()]), \
+                patch.object(slots, "_is_vctip", return_value=True), \
+                patch.object(slots, "_TerminateProcess") as terminate:
+            self.assertEqual(tree.end_idle_helpers(tree.members()), [])
+            terminate.assert_not_called()
 
 
 class BackgroundPolicyTests(unittest.TestCase):
