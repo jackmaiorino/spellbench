@@ -475,24 +475,5 @@
     "cap_bytes": 25769803776
   },
   "evaluation_engine_identity": "afbc4836322ef52011594819a5de0b87a2a8a39350b8a9cd1762020c5ab424ad",
-  "evaluation_matchups": [
-    [
-      "c12",
-      "magezero-policy"
-    ],
-    [
-      "g115",
-      "magezero-policy"
-    ],
-    [
-      "gorge-ar8",
-      "magezero-policy"
-    ]
-  ],
-  "evaluation_targets": [
-    "c12",
-    "g115",
-    "gorge-ar8",
-    "magezero-policy"
-  ]
+  "evaluation_targets": []
 }

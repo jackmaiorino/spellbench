@@ -143,9 +143,7 @@ def test_the_search_entrants_blocks_are_export_blocks_and_the_published_blocks_k
     assert export.extensions == (*benchmark.extensions, "x_kernel_infoset_v1")
     assert export.evaluation_engine_identity and export.evaluation_engine_identity != benchmark.evaluation_engine_identity
     assert all("evaluation_identity" in bot for bot in raw["bots"])
-    # MageZero's three blocks are the only ones not played yet.
-    assert {frozenset(pair) for pair in raw["evaluation_matchups"]} == {frozenset((MAGEZERO, rung)) for rung in MAGEZERO_RUNGS}
-    assert set(raw["evaluation_targets"]) == {MAGEZERO, *MAGEZERO_RUNGS}
+    assert "evaluation_matchups" not in raw and raw["evaluation_targets"] == []
     run = TournamentConfig.from_json(store.read_json(BOARD / "runs" / "2026-11-17" / "config.json"))
     assert run.export_blocks is None and run.evaluation_version == "pauper-ladder-v3.1.0"
     assert run.extensions == export.extensions and run.evaluation_engine_identity == export.evaluation_engine_identity
@@ -166,23 +164,25 @@ def test_the_search_entrants_blocks_are_export_blocks_and_the_published_blocks_k
     assert sorted(map(sorted, both["export_blocks"]["matchups"])) == sorted(map(sorted, run.matchups))
 
 
-def test_the_policy_entrants_rated_run_supplies_three_base_blocks_to_the_snapshot() -> None:
+@pytest.mark.parametrize("date, entrant, met, blocks", [
+    ("2026-11-26", POLICY_ENTRANT, RUNGS[-3:], 24), ("2026-12-22", MAGEZERO, MAGEZERO_RUNGS, 27)])
+def test_an_entrants_rated_run_supplies_three_base_blocks_to_the_snapshot(date: str, entrant: str, met: list[str], blocks: int) -> None:
     board = panel.full_config(definition.load_benchmark(BOARD))
     contracts = snapshot.form_contracts(board)
-    run = TournamentConfig.from_json(store.read_json(BOARD / "runs" / "2026-11-26" / "config.json"))
+    run = TournamentConfig.from_json(store.read_json(BOARD / "runs" / date / "config.json"))
     assert run.export_blocks is None and run.evaluation_version == "pauper-ladder-v3.0.0"
     assert snapshot.contract(run) == contracts["base"]
     matchups = {frozenset(pair) for pair in run.matchups}
-    assert matchups == {frozenset((POLICY_ENTRANT, rung)) for rung in RUNGS[-3:]}
+    assert matchups == {frozenset((entrant, rung)) for rung in met}
     assert len(schedule(run, TEST_RUN_SECRET)) == 3 * 128
 
-    composed = store.read_json(BOARD / "snapshots" / "2026-11-26" / "manifest.json")
+    composed = store.read_json(BOARD / "snapshots" / date / "manifest.json")
     assert composed["schema"] == "spellbench-snapshot/v2" and composed["contract"] == contracts["base"]
     assert composed["export_blocks"]["contract"] == contracts["export"]
     assert composed["run"]["rated"] and "pending" not in composed
-    assert sum(len(source["matchups"]) for source in composed["sources"]) == 24
-    policy_source = next(source for source in composed["sources"] if source["run"] == "2026-11-26")
-    assert {frozenset(pair) for pair in policy_source["matchups"]} == matchups
+    assert sum(len(source["matchups"]) for source in composed["sources"]) == blocks
+    supplied = next(source for source in composed["sources"] if source["run"] == date)
+    assert {frozenset(pair) for pair in supplied["matchups"]} == matchups
 
 
 def test_the_board_text_follows_the_wording_rules() -> None:

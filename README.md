@@ -293,7 +293,17 @@ Snapshot 2026-11-26 fits all 24 blocks. Basilisk 3 earned 1619.5 Elo
 pairing of the eight decks. MW line, trained with London mulligans and action
 windows; this board plays without mulligans or action windows.
 
-[Latest rated snapshot, evaluations 3.0.0 and 3.1.0](benchmarks/pauper-ladder-v3/snapshots/2026-11-26/LEADERBOARD.md)
+Run 2026-12-22 rated [MageZero P1](integrations/magezero) (`magezero-policy`), Will
+Wroble's public Pauper network, under evaluation 3.0.0 in three blocks against
+c12, gorge-ar8 and g115. All 384 games ended naturally, and the run passed
+the board's validity unit. Snapshot 2026-12-22 fits all 27 blocks. MageZero P1
+earned 1299.4 Elo (95% interval [1248.2, 1350.6]) against the reference
+bots over every ordered pairing of the eight decks. The number is of the
+author's whole agent, without search: in 5% of its decisions in an unrated
+dry run it had no choice of its own and took a default.
+
+[Latest rated snapshot, evaluations 3.0.0 and 3.1.0](benchmarks/pauper-ladder-v3/snapshots/2026-12-22/LEADERBOARD.md)
+[Rated snapshot, evaluations 3.0.0 and 3.1.0](benchmarks/pauper-ladder-v3/snapshots/2026-11-26/LEADERBOARD.md)
 [Rated snapshot, evaluations 3.0.0 and 3.1.0](benchmarks/pauper-ladder-v3/snapshots/2026-11-18/LEADERBOARD.md)
 [Rated snapshot, evaluation 3.0.0, engine d11d986d9](benchmarks/pauper-ladder-v3/snapshots/2026-11-15/LEADERBOARD.md)
 
