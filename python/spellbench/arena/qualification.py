@@ -352,7 +352,7 @@ def _prior_allocation(
 
 def _reused(
     prior: Allocation, *, games_total: int, placement: Placement | None, machine: MachineFacts, pinned_bytes: int,
-    cap_bytes: int | None,
+    cap_bytes: int | None, reserve_bytes: int,
 ) -> Allocation:
     """``prior``'s measurement for this run (under the same rules): this schedule's projection, budget, machine
     and placement, and no spot check (a small run's spot check is its own)."""
@@ -361,7 +361,7 @@ def _reused(
     if prior.kind == "substantial" and placement is None:
         raise ThroughputError(_placement_needed(projected))
     budget = _budget(prior.probe, games_total, pinned_bytes, cap_bytes)
-    check_reserve(machine, budget.projected_bytes)
+    check_reserve(machine, budget.projected_bytes, reserve_bytes)
     return replace(prior, games_total=games_total, projected_serial_seconds=projected, placement=placement,
                    machine=machine, budget=budget, spot_check=None, reused=True)
 
@@ -385,6 +385,7 @@ def plan_allocation(
     rules: QualificationRules | None = None,
     clock: Callable[[], float] = time.monotonic,
     game_cores: Sequence[int] | None = None,
+    reserve_bytes: int = RESERVE_BYTES,
 ) -> Allocation:
     """Choose how many games run at once, and record why.
 
@@ -398,7 +399,7 @@ def plan_allocation(
     ``placement`` is a ``Placement`` or its text; a substantial run needs
     one. ``machine`` (``machine_facts``), or else ``volumes`` to measure,
     must cover the ``run_dir`` and ``pin_root`` volumes: each keeps
-    ``RESERVE_BYTES`` free after the projected bytes (the probe's rows
+    ``reserve_bytes`` free after the projected bytes (the probe's rows
     scaled to the schedule plus ``pinned_bytes``, under ``cap_bytes``,
     default twice the projection). With ``evidence`` (a local file, never
     published) and ``workload`` (:func:`workload_id`), a compatible earlier
@@ -444,12 +445,12 @@ def plan_allocation(
         rules = replace(rules, worker_selection="wall")
     if machine is None:
         if volumes is None:
-            raise ThroughputError(f"the {RESERVE_BYTES // 2**30} GiB reserve check needs the run_dir and pin_root "
+            raise ThroughputError(f"the {reserve_bytes // 2**30} GiB reserve check needs the run_dir and pin_root "
                                   "volumes, or their machine facts")
         machine = machine_facts(volumes)
     if not isinstance(machine, MachineFacts):
         raise ThroughputError("machine: must be MachineFacts (see machine_facts)")
-    check_reserve(machine, 0)
+    check_reserve(machine, 0, reserve_bytes)
     # More workers than games is never useful (COMPUTE-POLICY.md item 2); with games of different cores, more
     # workers than the cores of every game at once.
     bound = min(cap, resource_bound(cpu, per_game_cores), useful)
@@ -463,12 +464,12 @@ def plan_allocation(
                                   probe_indices=indices, rules=rules)
         if prior is not None:
             return _reused(prior, games_total=games_total, placement=note, machine=machine, pinned_bytes=pinned_bytes,
-                           cap_bytes=cap_bytes)
+                           cap_bytes=cap_bytes, reserve_bytes=reserve_bytes)
     started = clock()
     probe, probe_digests = _trial(play, 1, indices)
     projected = projected_seconds(probe, games_total)
     budget = _budget(probe, games_total, pinned_bytes, cap_bytes)
-    check_reserve(machine, budget.projected_bytes)
+    check_reserve(machine, budget.projected_bytes, reserve_bytes)
     common: dict[str, Any] = dict(
         host=machine_name, cpu_count=cpu, per_game_cores=per_game_cores, games_total=games_total, probe=probe,
         projected_serial_seconds=projected, rules=rules, placement=note, workload=workload,

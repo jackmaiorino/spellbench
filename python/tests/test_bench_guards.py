@@ -10,10 +10,11 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from spellbench.arena import cli, qualification, runner, throughput
+from spellbench.arena import cli, job_storage, qualification, runner, throughput
 from spellbench.arena.config import TournamentConfig
 from spellbench.arena.schedule import schedule
 from spellbench.bench.commit import check_definition, commit_run
@@ -199,6 +200,46 @@ def test_a_run_below_the_60_gib_reserve_is_refused(tmp_path: Path, monkeypatch) 
     with pytest.raises(throughput.ThroughputError, match="60 GiB"):
         run_benchmark(bench, unrated=True, date="2026-10-01", environ=ENVIRON)              # ARTIFACT-LAW clause 1 (R3-7)
     assert not (bench / "runs").exists()
+
+
+@pytest.mark.parametrize("extra", [{}, {"job_storage_budget": {"projected_bytes": 2**20, "cap_bytes": 2**30}}])
+def test_only_an_unrated_run_may_keep_a_smaller_reserve(repo: Path, tmp_path: Path, monkeypatch, extra: dict) -> None:
+    """Someone at home may have no 60 GiB to spare. The rating host's rule never bends, even with a home measurement."""
+    free = 40 * 2**30
+    roomy_machine(monkeypatch, free=lambda path: free)
+    monkeypatch.setattr(job_storage.shutil, "disk_usage", lambda path: SimpleNamespace(free=free))
+    small = {"SPELLBENCH_DISK_RESERVE_GIB": "5", "SPELLBENCH_JOB_ROOT": str(tmp_path)}
+    bench = _write_benchmark(tmp_path / "benchmarks", **extra)
+    result = run_benchmark(bench, unrated=True, date="2026-10-01", environ={**ENVIRON, **small})
+    assert result.failures == () and rerun_games(result.run_dir, environ={**ENVIRON, **small}) == []
+    rated = repo / "benchmarks" / "fake-pool"
+    if extra:
+        (rated / "benchmark.json").write_bytes((bench / "benchmark.json").read_bytes())
+        git(repo, "commit", "-qam", "declare the storage budget")
+        git(repo, "push", "-q", "origin", "HEAD:main")
+    free = 90 * 2**30
+    name = _committed(repo, {**env(tmp_path), **small})
+    free = 40 * 2**30
+    (rated / EVIDENCE_NAME).write_bytes((bench / EVIDENCE_NAME).read_bytes())
+    with pytest.raises(throughput.ThroughputError, match="60 GiB"):
+        run_benchmark(rated, run=name, proof=PROOF, environ={**env(tmp_path), **small})
+
+
+def test_spellbench_run_honours_the_smaller_reserve(tmp_path: Path, monkeypatch, capsys) -> None:
+    roomy_machine(monkeypatch, free=lambda path: 40 * 2**30)
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps(make_config(tmp_path / "out", [builtin("uniform"), builtin("heuristic")])), encoding="utf-8")
+    assert cli.main(["run", str(config)]) == 1
+    assert "SPELLBENCH_DISK_RESERVE_GIB" in capsys.readouterr().err
+    monkeypatch.setenv("SPELLBENCH_DISK_RESERVE_GIB", "5")
+    assert cli.main(["run", str(config)]) == 0
+
+
+@pytest.mark.parametrize("value", ["-1", "5.5", "five", "5 GiB"])
+def test_an_unreadable_reserve_is_refused(tmp_path: Path, value: str) -> None:
+    bench = _write_benchmark(tmp_path / "benchmarks")
+    with pytest.raises(throughput.ThroughputError, match="whole number of GiB"):
+        run_benchmark(bench, unrated=True, date="2026-10-01", environ={**ENVIRON, "SPELLBENCH_DISK_RESERVE_GIB": value})
 
 
 def test_the_reserve_is_checked_again_once_the_plan_is_done(tmp_path: Path, monkeypatch) -> None:

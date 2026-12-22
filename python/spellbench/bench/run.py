@@ -44,7 +44,9 @@ from .. import __version__
 from ..arena import machine, runner, store
 from ..arena.config import TournamentConfig
 from ..arena.ledger import LedgerRow
-from ..arena.machine import DEFAULT_HOST_ALIAS, HOST_ALIAS_ENV, usable_cpus
+from ..arena.machine import (
+    DEFAULT_HOST_ALIAS, HOST_ALIAS_ENV, RESERVE_BYTES, unrated_reserve_bytes, usable_cpus,
+)
 from ..arena.manifest import CommitmentProof, EngineFile, isolation_refusals, revealed_secret
 from ..arena.schedule import RunSetup, preflight, schedule
 from ..arena.throughput import (
@@ -270,7 +272,7 @@ def _completed_game_guard(config, job_storage, games_total, completed):
         job_storage.reconcile_game(max(0, games_total - completed))
 
 
-def _job_storage(config, benchmark, environ, paths):
+def _job_storage(config, benchmark, environ, paths, *, reserve_bytes=RESERVE_BYTES):
     if benchmark.job_storage_budget is None:
         return None
     paths = list(paths)
@@ -281,7 +283,7 @@ def _job_storage(config, benchmark, environ, paths):
                     paths.append(bot.command[index + 1])
                 elif part.startswith(flag + "="):
                     paths.append(part.split("=", 1)[1])
-    return JobStorageGuard(benchmark.job_storage_budget, environ=environ, paths=paths)
+    return JobStorageGuard(benchmark.job_storage_budget, environ=environ, paths=paths, reserve_bytes=reserve_bytes)
 
 
 def _distinct(files: Sequence[EngineFile]) -> tuple[EngineFile, ...]:
@@ -358,26 +360,29 @@ def plan_for(
     rules: QualificationRules | None = None,
     sample: Sequence[int] = (),
     job_storage: JobStorageGuard | None = None,
+    reserve_bytes: int = RESERVE_BYTES,
+    written: TournamentConfig | None = None,
 ) -> Allocation:
     """Plan a launch's allocation before its first game (Decision 10; COMPUTE-POLICY.md; ARTIFACT-LAW.md clause 1).
 
-    ``config`` is the executed config. Unvetted subprocess entries are refused first, as the runner refuses them,
-    before any process starts (spec 11.7, R3-9). ``throughput.plan_allocation`` then measures the schedule (or the
-    scheduled ``games`` a rerun replays) with :func:`qualification_play`, its sample taking one game of each
+    ``config`` is the executed config, ``written`` the one it was resolved from. Unvetted subprocess entries are
+    refused first, before any process starts (spec 11.7, R3-9). As in the runner, the config as written decides: only
+    there does a relay's or a sandbox's placeholder show. ``throughput.plan_allocation`` then measures the schedule (or
+    the scheduled ``games`` a rerun replays) with :func:`qualification_play`, its sample taking one game of each
     matchup in turn, each matchup rotating through the deck pairs (:func:`spread_order`), so a pool that opens with
-    builtins still measures the slow bots (R3-6) and every deck is timed. ``placement`` is the note a substantial
-    run needs. ``evidence`` is the local evidence file: a measurement of the same workload (the config minus
-    ``tournament_dir``, the ``files``' SHA-256 values, the rerun's games and the arena version) on the same host,
-    cores and hardware is reused, and a fresh one is recorded. The host is the alias ``SPELLBENCH_HOST_ALIAS`` in
-    ``environ`` (default ``os.environ``), else ``"local"``, never the machine's name (R3-28).
+    builtins still measures the slow bots (R3-6) and every deck is timed. ``placement`` is the note a substantial run
+    needs. ``evidence`` is the local evidence file: a measurement of the same workload (the config minus
+    ``tournament_dir``, the ``files``' SHA-256 values, the rerun's games and the arena version) on the same host, cores
+    and hardware is reused, and a fresh one is recorded. The host is the alias ``SPELLBENCH_HOST_ALIAS`` in ``environ``
+    (default ``os.environ``), else ``"local"``, never the machine's name (R3-28).
 
     ``volumes`` names the ``run_dir`` volume (where the run lands) and, when the launch pins ``files``, the
     ``pin_root`` volume: the pinned bytes then join the budget. A launch that pins nothing checks its run volume
-    in both roles. Every volume must keep ``RESERVE_BYTES`` (60 GiB) free after the projected bytes: before the
-    first qualification game, after the probe, and once more, read afresh, when the plan is done. A projection
-    past the cap or a breached reserve is a ``ThroughputError`` before the run's first game.
+    in both roles. Every volume must keep ``reserve_bytes`` (60 GiB, unless an unrated run chose less) free after
+    the projected bytes: before the first qualification game, after the probe, and once more, read afresh, when the
+    plan is done. A projection past the cap or a breached reserve is a ``ThroughputError`` before the run's first game.
     """
-    refusals = isolation_refusals(config)
+    refusals = isolation_refusals(config if written is None else written)
     if refusals:
         raise runner.TournamentError("; ".join(refusals))
     if "run_dir" not in volumes:
@@ -427,6 +432,7 @@ def plan_for(
             placement=placement, host=host, sample=ordered_sample, workload=workload,
             evidence=Path(evidence), machine=_machine_facts(roles), pinned_bytes=pinned_bytes,
             rules=rules, game_cores=cores if any(value != unit for value in cores) else None,
+            reserve_bytes=reserve_bytes,
         )
     except BaseException as failure:
         try:
@@ -439,7 +445,7 @@ def plan_for(
         measured.finish()
     assert allocation.budget is not None
     # The disk may have filled while the qualification played: the reserve holds now, just before the first game.
-    check_reserve(_free_space(roles), allocation.budget.projected_bytes)
+    check_reserve(_free_space(roles), allocation.budget.projected_bytes, reserve_bytes)
     _hosted_budget_guard(config)
     if job_storage is not None:
         job_storage.check()
@@ -601,12 +607,13 @@ def _unrated_run(
     run_dir = benchmark_dir / definition.RUNS_DIR / name
     executed = runner.executed_config(config, resolve)
     engine, files = _launch_files(executed)
-    job_storage = _job_storage(executed, benchmark, environ, (benchmark_dir,))
+    reserve_bytes = unrated_reserve_bytes(environ)
+    job_storage = _job_storage(executed, benchmark, environ, (benchmark_dir,), reserve_bytes=reserve_bytes)
     # Nothing is pinned: the run's volume keeps the reserve, and the files' hashes key the evidence (R1-6).
     allocation = plan_for(executed, placement=placement, evidence=benchmark_dir / EVIDENCE_NAME,
                           volumes={"run_dir": benchmark_dir}, files=files, environ=environ,
                           rules=benchmark.qualification_rules(), sample=benchmark.qualification_sample,
-                          job_storage=job_storage)
+                          job_storage=job_storage, reserve_bytes=reserve_bytes, written=config)
     summary = runner.run_tournament(
         config, run_secret=RunSecret.generate(), allocation=allocation, run_label=name, benchmark_id=benchmark.id,
         engine_files=engine, resolve=resolve, output_dir=run_dir,
@@ -679,7 +686,7 @@ def _committed_run(
             allocation = plan_for(executed, placement=placement, evidence=benchmark_dir / EVIDENCE_NAME,
                                   volumes={"run_dir": benchmark_dir, "pin_root": catalog.pin_root}, files=files,
                                   environ=environ, rules=checked.qualification_rules(), sample=checked.qualification_sample,
-                                  job_storage=job_storage)
+                                  job_storage=job_storage, written=config)
             pinning.verify_files(files)
             identity = _engine_identity(executed)
             cited_by = f"{checked.id} run {name}"
@@ -834,7 +841,7 @@ def rerun_games(
     allocation = plan_for(
         executed, placement=_recorded_placement(run_dir, manifest, environ) if placement is None else placement,
         evidence=run_dir.parent.parent / EVIDENCE_NAME, volumes={"run_dir": run_dir}, files=files,
-        games=chosen, environ=environ,
+        games=chosen, environ=environ, reserve_bytes=unrated_reserve_bytes(environ), written=config,
     )
     pinning.verify_files(files)
     setup = preflight(executed, secret)
