@@ -3,9 +3,10 @@
 [MageZero](https://github.com/WillWroble/MageZero) is Will Wroble's AlphaZero-style system for XMage. This folder seals its
 public Pauper network, [P1](https://huggingface.co/inkling616/MZ-Pauper-P1), into a container that plays as an ordinary
 protocol v2 agent. The agent itself is the author's [Mage.Spellbench](https://github.com/WillWroble/mage/tree/ff1dcd376725ddd15444d5fae6bce2afafe92d64/Mage.Spellbench).
-For each decision it rebuilds an XMage position from what its seat can see, with the opponent's hidden cards drawn at random,
-and plays the choice the network scores highest. There is no search. The network picks actions, attackers, blockers, targets
-and yes/no answers. Other choices, such as modes and amounts, come from XMage's own computer player.
+Where it has a choice, it rebuilds an XMage position from what its seat can see, with the opponent's hidden cards drawn at
+random, and plays what the network scores highest. There is no search. The network picks actions, attackers, blockers, targets
+and yes/no answers. Other choices, such as modes and amounts, come from XMage's own computer player. When only mana abilities
+are on offer, the agent passes.
 
 | Part | Pin |
 |---|---|
