@@ -4,10 +4,14 @@
 FROM maven:3.9.11-eclipse-temurin-21@sha256:6fdc855a6ed81d288ca7ca37ac6ff5e9308b612485c0801d70b25a858c83d237 AS agent
 ADD https://github.com/WillWroble/mage.git#ff1dcd376725ddd15444d5fae6bce2afafe92d64 /src
 WORKDIR /src
-# The agent seeds every object ID through RandomUtil.newId(), but its XMage draws them with UUID.randomUUID(). Which of two
-# equal choices it takes follows their order, so replays differed. Spellbench's XMage has the same change (patch 0003).
-RUN grep -rl --include='*.java' 'UUID\.randomUUID()' Mage Mage.Common Mage.Sets | grep -v /RandomUtil.java \
-    | xargs sed -i 's/UUID\.randomUUID()/mage.util.RandomUtil.newId()/g'
+# The agent seeds XMage's random source, RandomUtil, for every game, but parts of its XMage draw past it: object IDs, the
+# generator behind the IDs of tokens and abilities, and a few shuffles. Attack and block questions come in ID order and ID
+# order breaks ties, so replays differed. This sends those draws through RandomUtil, as Spellbench's XMage does.
+RUN sources=$(grep -rlE --include='*.java' 'UUID\.randomUUID\(\)|Collections\.shuffle\(\w+\);' Mage Mage.Common Mage.Sets | grep -v /RandomUtil.java) \
+    && sed -i -E -e 's/UUID\.randomUUID\(\)/mage.util.RandomUtil.newId()/g' \
+        -e 's/Collections\.shuffle\((\w+)\);/Collections.shuffle(\1, mage.util.RandomUtil.getRandom());/' $sources \
+    && sed -i 's/^    public GameState() {$/&\n        gameLocalRandom.setSeed(mage.util.RandomUtil.getRandom().nextLong());/' Mage/src/main/java/mage/game/GameState.java \
+    && grep -q 'gameLocalRandom.setSeed' Mage/src/main/java/mage/game/GameState.java
 ENV MAVEN_OPTS=-Xmx8g
 RUN mvn --batch-mode --quiet --threads 1C package -DskipTests -pl Mage.Spellbench -am
 RUN mkdir -p /agent/cards && cp -r Mage.Spellbench/target/mage-spellbench.jar Mage.Spellbench/target/lib /agent/

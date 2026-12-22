@@ -48,15 +48,16 @@ def watch_server(server: subprocess.Popen) -> None:
         line = raw.decode("utf-8", "replace").rstrip()
         if failed and line and not line.startswith(" "):
             stop(70, f"the model server failed: {line}")
-        failed = failed or line.startswith("Traceback")
-        request = REQUEST.match(line)
-        if request and request[2] == "nodes":
-            timer = threading.Timer(ANSWER_S, stop, (70, f"the model server took over {ANSWER_S} seconds: {line}"))
-            timer.daemon = True
-            timer.start()
-            late[request[1]] = timer
-        elif request and request[1] in late:
-            late.pop(request[1]).cancel()
+        # The server's threads print a message and its line end separately, so a line can hold several messages.
+        failed = failed or "Traceback" in line
+        for request, event in REQUEST.findall(line):
+            if event == "nodes":
+                timer = threading.Timer(ANSWER_S, stop, (70, f"the model server took over {ANSWER_S} seconds: {line}"))
+                timer.daemon = True
+                timer.start()
+                late[request] = timer
+            elif request in late:
+                late.pop(request).cancel()
         last = line or last
     stop(70, f"the model server ended with code {server.wait()}: {last}")
 

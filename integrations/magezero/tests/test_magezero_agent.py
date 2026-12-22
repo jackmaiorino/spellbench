@@ -46,6 +46,8 @@ def test_the_container_sees_nothing_of_the_host_unless_a_check_asks_for_logs(tmp
     (["[REQ 1] nodes=9", "[REQ 1] done: 3.0ms", "ERROR in app: Exception on /evaluate [POST]",
       "Traceback (most recent call last):", '  File "server.py"', "ValueError: bad graph"],
      "the model server failed: ValueError: bad graph"),
+    (["[REQ 1] nodes=9", "[BATCH] size=1Traceback (most recent call last):", "", '  File "server.py"', "ValueError: bad graph"],
+     "the model server failed: ValueError: bad graph"),
     (["[REQ 1] nodes=9", "[REQ 1] done: 3.0ms", ""], "the model server ended with code 3: [REQ 1] done: 3.0ms"),
 ])
 def test_a_failing_model_server_ends_the_game(log: list[str], reason: str, monkeypatch) -> None:
@@ -72,6 +74,21 @@ def test_a_late_model_server_ends_the_game(monkeypatch) -> None:
 
     start.watch_server(SimpleNamespace(stdout=log(), wait=lambda: 0))
     assert reasons[0] == "the model server took over 0.2 seconds: [REQ 2] nodes=9"
+
+
+def test_an_answer_counts_wherever_its_line_puts_it(monkeypatch) -> None:
+    """The server's threads can put their messages on one line. A missed answer would end a game that is going well."""
+    reasons = []
+    monkeypatch.setattr(start, "ANSWER_S", 0.2)
+    monkeypatch.setattr(start, "stop", lambda code, message="": reasons.append(message))
+
+    def log():
+        yield from (b"[REQ 1] nodes=9\n", b"[BATCH] size=1[REQ 1] done: 1.0ms\n", b"\n",
+                    b"[REQ 2] nodes=9\n", b"[REQ 2] done: 1.0ms[REQ 3] nodes=9\n", b"[REQ 3] done: 1.0ms[BATCH] size=1\n")
+        time.sleep(0.6)
+
+    start.watch_server(SimpleNamespace(stdout=log(), wait=lambda: 0))
+    assert reasons == ["the model server ended with code 0: [REQ 3] done: 1.0ms[BATCH] size=1"]
 
 
 def test_the_check_counts_answers_and_failed_calls(tmp_path: Path) -> None:

@@ -27,8 +27,9 @@ The image makes two changes, neither to the network nor to how the agent uses it
 
 - **Card database:** H2 opens it by the machine's own name, which nothing resolves without a network. The agent then knew only
   cards with simple names and passed whenever another was in play. `start.py` binds H2 to the loopback address.
-- **Object IDs:** the agent seeds them for each game, but its XMage drew its own at random. Which of two equal lands it played
-  differed in each replay. The build connects XMage to the seed, as Spellbench's own XMage does.
+- **Randomness:** the agent seeds XMage's random source for each game, but its XMage drew object, token and ability IDs and a
+  few shuffles elsewhere. The agent takes equal choices in ID order, so replays differed. The build sends these draws through
+  the seeded source, as Spellbench's own XMage does.
 
 What to expect of it:
 
