@@ -1,0 +1,152 @@
+#!/usr/bin/env bash
+# Sets up the fdn-draftzero-v1 board on your own x64 Linux or Windows machine, from public files only. Runs in bash on
+# Linux and in Git Bash on Windows. benchmarks/fdn-draftzero-v1/LOCAL.md says what to do next.
+#
+#   scripts/home.sh --out DIR [--gnn]
+#
+# --out  a directory outside this repository; finished steps are kept, so a rerun continues where it stopped
+# --gnn  also download DraftZero's graph network and build its container image (needs Docker)
+#
+# Needs git, curl, tar and uv. JDK 23.0.1 and Maven 3.9.8 are downloaded into DIR/tools: the engine's build manifest
+# records both versions, and the board accepts only the reviewed manifest.
+set -euo pipefail
+
+HERE=$(cd "$(dirname "$0")/.." && pwd)
+REPO=$(cd "$HERE/../.." && pwd)
+# The Spellbench commit the reviewed engine was built from, and the SHA-256 of the manifest that build writes.
+ENGINE_COMMIT=004913a4fd8e2455f8dfcbcd73a15c568a56bcc2
+ENGINE_MANIFEST=3b54f3f66cbb135b55dcc19cac5d310447ca78017d1309db05a4d530030c9d93
+ENGINE_SOURCE=https://github.com/jackmaiorino/spellbench.git
+JDK_BASE=https://download.java.net/java/GA/jdk23.0.1/c28985cbf10d4e648e4004050f8781aa/11/GPL
+MAVEN=apache-maven-3.9.8
+MAVEN_URL=https://archive.apache.org/dist/maven/maven-3/3.9.8/binaries/$MAVEN-bin.tar.gz
+MAVEN_SHA256=067672629075b740e3d0a928e21021dd615a53287af36d4ccca44e87e081d102
+case "$(uname -s)-$(uname -m)" in
+  Linux-x86_64)
+    JDK=openjdk-23.0.1_linux-x64_bin.tar.gz EXE=
+    JDK_SHA256=dc9b6adc1550afd95e30e131c1c38044925cb656923f92f6dbf0fbd8c1405629 ;;
+  MINGW*-x86_64 | MSYS*-x86_64)
+    JDK=openjdk-23.0.1_windows-x64_bin.zip EXE=.exe
+    JDK_SHA256=aef21ac9784cd3cdedae1126fba91c496633e47bd251f8550fa8e2fc79288732 ;;
+  *) echo "this script supports x64 Linux and x64 Windows (Git Bash)" >&2; exit 2 ;;
+esac
+
+OUT=""
+GNN=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --out) OUT="${2:-}"; shift 2 ;;
+    --gnn) GNN=1; shift ;;
+    *) echo "unknown argument $1" >&2; exit 2 ;;
+  esac
+done
+[ -n "$OUT" ] || { echo "--out is required" >&2; exit 2; }
+for needed in git curl tar uv; do
+  command -v "$needed" >/dev/null || { echo "$needed is not on the PATH" >&2; exit 2; }
+done
+if [ "$GNN" = 1 ]; then
+  docker info >/dev/null 2>&1 || { echo "--gnn needs a running Docker that this user can reach" >&2; exit 2; }
+fi
+mkdir -p "$OUT"
+OUT=$(cd "$OUT" && pwd)
+case "$OUT/" in "$REPO"/*) echo "--out must be outside the repository" >&2; exit 2 ;; esac
+
+# native paths for Java, Maven, Docker and Python on Windows
+native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
+py() { uv run --locked --project "$(native "$REPO")" python "$@"; }
+tool() { local name="$1"; shift; py "$(native "$REPO/python/tools/$name")" "$@"; }
+step() { echo "== $*"; }
+download() { # URL FILE SHA256
+  if [ ! -f "$2" ]; then
+    curl --fail --location --retry 3 --silent --show-error "$1" -o "$2.part"
+    mv "$2.part" "$2"
+  fi
+  printf '%s *%s\n' "$3" "$2" | sha256sum --check --quiet || { echo "$2 does not match its checksum: delete it and rerun" >&2; exit 1; }
+}
+
+step "Python environment, JDK 23.0.1 and Maven 3.9.8"
+py -c 'import spellbench'
+mkdir -p "$OUT/tools"
+if [ ! -x "$OUT/tools/jdk-23.0.1/bin/javac$EXE" ]; then
+  download "$JDK_BASE/$JDK" "$OUT/tools/$JDK" "$JDK_SHA256"
+  case "$JDK" in
+    *.zip) py -m zipfile -e "$(native "$OUT/tools/$JDK")" "$(native "$OUT/tools")" ;;
+    *) tar -xzf "$OUT/tools/$JDK" -C "$OUT/tools" ;;
+  esac
+  rm "$OUT/tools/$JDK"
+fi
+if [ ! -f "$OUT/tools/$MAVEN/bin/mvn" ]; then
+  download "$MAVEN_URL" "$OUT/tools/$MAVEN.tar.gz" "$MAVEN_SHA256"
+  tar -xzf "$OUT/tools/$MAVEN.tar.gz" -C "$OUT/tools"
+  rm "$OUT/tools/$MAVEN.tar.gz"
+fi
+export JAVA_HOME="$OUT/tools/jdk-23.0.1"
+# Java prints extra lines when these are set, and the build manifest records what it prints.
+unset JAVA_TOOL_OPTIONS _JAVA_OPTIONS JDK_JAVA_OPTIONS
+PYTHON_DIR=$(py -c 'import os, sys; print(os.path.dirname(sys.executable))')
+if command -v cygpath >/dev/null 2>&1; then PYTHON_DIR=$(cygpath -u "$PYTHON_DIR"); fi
+export PATH="$JAVA_HOME/bin:$OUT/tools/$MAVEN/bin:$PYTHON_DIR:$PATH"
+
+step "engine, from Spellbench $ENGINE_COMMIT"
+if [ ! -f "$OUT/engine/BUILD-MANIFEST.json" ]; then
+  [ -d "$OUT/engine-source/.git" ] || git clone --quiet --no-checkout "$(native "$REPO")" "$(native "$OUT/engine-source")"
+  git -C "$OUT/engine-source" cat-file -e "$ENGINE_COMMIT^{commit}" 2>/dev/null ||
+    git -C "$OUT/engine-source" fetch --quiet --depth 1 "$ENGINE_SOURCE" "$ENGINE_COMMIT"
+  git -C "$OUT/engine-source" checkout --quiet --detach "$ENGINE_COMMIT"
+  bash "$OUT/engine-source/engines/xmage/scripts/build.sh" --out "$OUT/engine" --xmage-repo "$OUT/xmage-src" \
+    --m2 "$OUT/m2" > "$OUT/engine-build.log" 2>&1 || { tail -40 "$OUT/engine-build.log" >&2; exit 1; }
+fi
+got=$(sha256sum < "$OUT/engine/BUILD-MANIFEST.json" | cut -c1-64)
+if [ "$got" != "$ENGINE_MANIFEST" ]; then
+  echo "this engine build differs from the reviewed one: $OUT/engine/BUILD-MANIFEST.json has SHA-256" >&2
+  echo "$got, not $ENGINE_MANIFEST" >&2
+  exit 1
+fi
+echo "matches the board's pinned manifest $got"
+rm -rf "$OUT/engine/src" "$OUT/engine-source" "$OUT/xmage-src" "$OUT/m2"
+
+step "card database"
+if [ ! -f "$OUT/db/cards.h2.mv.db" ]; then
+  rm -rf "$OUT/db-scan"
+  mkdir -p "$OUT/db-scan" "$OUT/db"
+  (cd "$OUT/db-scan" && java -Xmx2g -cp "$(native "$OUT/engine/lib")/*" mage.player.spellbench.x1.DeterminismCheck \
+    --scan-only > scan.log 2>&1) || { tail -40 "$OUT/db-scan/scan.log" >&2; exit 1; }
+  mv "$OUT/db-scan/db/cards.h2.mv.db" "$OUT/db/"
+  rm -rf "$OUT/db-scan"
+fi
+
+step "model build: the board's engine overlay, the bot kit and the network's search"
+INPUTS=$(native "$OUT/model-inputs")
+if [ ! -f "$OUT/model-inputs/CI-INPUTS.json" ]; then
+  tool xmage_model_ci_inputs.py --root "$INPUTS" || {
+    echo "GitHub allows 60 anonymous calls an hour: wait and rerun, or set SPELLBENCH_CI_GITHUB_TOKEN" >&2; exit 1; }
+fi
+if [ ! -f "$OUT/model-build/BUILD.json" ]; then
+  rm -rf "$OUT/model-build"
+  tool xmage_model_build.py --engine "$(native "$OUT/engine")" --out "$(native "$OUT/model-build")" \
+    --inputs "$INPUTS" --search-inputs "$INPUTS" --magezero-inputs "$INPUTS" --magezero-search-inputs "$INPUTS" \
+    --draftzero-gnn-inputs "$INPUTS" --current-overlay --portable-manifest
+fi
+
+BOARD=(tool fdn_home.py board --home "$(native "$OUT")")
+SUFFIX=
+if [ "$GNN" = 1 ]; then
+  step "graph network: weights, container image and the release's own test positions"
+  tool fdn_home.py weights --root "$(native "$OUT/gnn-inputs")"
+  docker build --quiet --target gnn --tag spellbench-xmage-models:gnn "$(native "$HERE/../../integrations/xmage-models")"
+  IMAGE=$(docker image inspect --format '{{.Id}}' spellbench-xmage-models:gnn)
+  rm -f "$OUT/gnn-check.json"
+  tool xmage_gnn_backend.py check --manifest "$(native "$HERE/releases.json")" --root "$(native "$OUT/gnn-inputs")" \
+    --image "$IMAGE" --report "$(native "$OUT/gnn-check.json")"
+  BOARD+=(--image "$IMAGE")
+  SUFFIX=-gnn
+fi
+
+step "boards"
+for name in "try$SUFFIX" "full$SUFFIX"; do
+  if [ ! -f "$OUT/boards/$name/benchmark.json" ]; then
+    case "$name" in try*) "${BOARD[@]}" --name "$name" --decks 1 --pairs 1 ;; *) "${BOARD[@]}" --name "$name" ;; esac
+  fi
+done
+echo "ready. From $REPO, try one deck first:"
+echo "  uv run --locked spellbench bench run \"$(native "$OUT/boards/try$SUFFIX")\" --unrated"

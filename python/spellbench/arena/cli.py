@@ -6,7 +6,8 @@
   (never: it has no commitment proof, Decision 3) and its allocation. The
   launch guard plans it first (Decision 10): a substantial run needs the
   placement note, the evidence file sits beside the run directory, and a
-  run that would breach the 60 GiB disk reserve is refused.
+  run that would breach the 60 GiB disk reserve is refused. Unrated runs may
+  keep less: ``SPELLBENCH_DISK_RESERVE_GIB`` is the reserve in whole GiB.
 - ``spellbench validate TOURNAMENT_DIR``: verify every manifest digest and
   re-derive the leaderboard (every rating) from the match ledger, comparing
   bytes.
@@ -59,6 +60,7 @@ included), 2 usage.
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 from typing import Any, Sequence
@@ -69,6 +71,7 @@ from ..errors import ValidationError
 from ..run_secret import RunSecret
 from ..wire import strict_json_loads
 from . import runner, store
+from .machine import unrated_reserve_bytes
 from .throughput import ThroughputError
 from .validate import REVEAL_REASONS, validate_tournament_dir
 
@@ -152,7 +155,7 @@ def _cmd_run(argv: Sequence[str]) -> int:
     # fresh secret per run (spec 11.6), and no commitment proof, so the run is unrated (Decision 3).
     allocation = plan_for(config, placement=argv[2] if len(argv) == 3 else None,
                           evidence=directory.parent / EVIDENCE_NAME, volumes={"run_dir": directory.parent},
-                          files=run_files(config))
+                          files=run_files(config), reserve_bytes=unrated_reserve_bytes(os.environ))
     summary = runner.run_tournament(config, run_secret=RunSecret.generate(), allocation=allocation)
     print(f"tournament published: {summary.tournament_dir}")
     _print_games(summary)

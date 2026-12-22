@@ -50,7 +50,7 @@ from ..run_secret import RunSecret
 from . import engine_records, runner, store
 from .config import MAX_WORKERS, BotSpec, RulesSpec, TournamentConfig, TournamentError
 from .ledger import LedgerDeck, LedgerRow, parse_ledger
-from .machine import usable_cpus
+from .machine import unrated_reserve_bytes, usable_cpus
 from .manifest import isolation_refusals, revealed_secret
 from .qualification import resource_bound
 from .registry import RegistryEntry
@@ -1120,6 +1120,7 @@ def run_deal_swap(
             files=launch_files,
             games=active_positions,
             environ=plan_env,
+            reserve_bytes=unrated_reserve_bytes(env),
         )
 
         verify_files(launch_files)

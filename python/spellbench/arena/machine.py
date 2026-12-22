@@ -3,7 +3,8 @@
 :func:`machine_facts` records what COMPUTE-POLICY.md item 1 asks a
 placement to consider, keyed by volume role (``run_dir``, ``pin_root``) and
 never by path; :func:`check_reserve` keeps every target volume
-``RESERVE_BYTES`` free (ARTIFACT-LAW.md clause 1); :class:`CpuSampler`
+``RESERVE_BYTES`` free (ARTIFACT-LAW.md clause 1), or what an unrated run
+chose (:func:`unrated_reserve_bytes`); :class:`CpuSampler`
 feeds the idle monitor (COMPUTE-POLICY.md item 6). An allocation names its
 machine by an alias (:func:`host_name`), never by the machine's own name.
 """
@@ -12,6 +13,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -22,6 +24,8 @@ from .allocation import VOLUME_ROLES, MachineFacts, ThroughputError
 
 # Free space every target volume keeps (ARTIFACT-LAW.md clause 1).
 RESERVE_BYTES = 60 * 2**30
+# Whole GiB an unrated run keeps free instead, for people whose disk has no 60 GiB to spare. Rated runs ignore it.
+RESERVE_ENV = "SPELLBENCH_DISK_RESERVE_GIB"
 
 # The alias an allocation publishes for its machine (R3-28): this variable's value, else DEFAULT_HOST_ALIAS.
 HOST_ALIAS_ENV = "SPELLBENCH_HOST_ALIAS"
@@ -41,6 +45,16 @@ def host_name(host: str | None = None) -> str:
     if host is not None:
         return host
     return os.environ.get(HOST_ALIAS_ENV, "").strip() or DEFAULT_HOST_ALIAS
+
+
+def unrated_reserve_bytes(environ: Mapping[str, str]) -> int:
+    """The free space an unrated run keeps: ``RESERVE_BYTES``, or the whole GiB in ``SPELLBENCH_DISK_RESERVE_GIB``."""
+    text = environ.get(RESERVE_ENV, "").strip()
+    if not text:
+        return RESERVE_BYTES
+    if not re.fullmatch(r"[0-9]{1,6}", text):
+        raise ThroughputError(f"{RESERVE_ENV} must be a whole number of GiB, got {text!r}")
+    return int(text) * 2**30
 
 
 def cgroup_cpus(text: str | None) -> int | None:
@@ -169,8 +183,8 @@ def machine_facts(
                         free_bytes=tuple(sorted((role, disk_free(Path(path))) for role, path in volumes.items())))
 
 
-def check_reserve(machine: MachineFacts, projected_bytes: int) -> None:
-    """Refuse unless the facts cover ``run_dir`` and ``pin_root`` and every volume keeps ``RESERVE_BYTES`` free
+def check_reserve(machine: MachineFacts, projected_bytes: int, reserve_bytes: int = RESERVE_BYTES) -> None:
+    """Refuse unless the facts cover ``run_dir`` and ``pin_root`` and every volume keeps ``reserve_bytes`` free
     after ``projected_bytes`` more.
 
     Each volume is charged the whole projection, which is conservative when
@@ -182,10 +196,11 @@ def check_reserve(machine: MachineFacts, projected_bytes: int) -> None:
             f"the machine facts lack {', '.join(machine.missing_roles)} (ARTIFACT-LAW.md clause 1)"
         )
     for role, free in machine.free_bytes:
-        if free - projected_bytes < RESERVE_BYTES:
+        if free - projected_bytes < reserve_bytes:
             raise ThroughputError(
                 f"{role} has {free / 2**30:.1f} GiB free; {projected_bytes} more bytes would leave less than the "
-                f"{RESERVE_BYTES // 2**30} GiB reserve (ARTIFACT-LAW.md clause 1)"
+                f"{reserve_bytes // 2**30} GiB reserve (ARTIFACT-LAW.md clause 1); an unrated run may keep less, "
+                f"set with {RESERVE_ENV}"
             )
 
 
