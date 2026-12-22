@@ -2,10 +2,10 @@
 
 [MageZero](https://github.com/WillWroble/MageZero) is Will Wroble's AlphaZero-style system for XMage. This folder seals its
 public Pauper network, [P1](https://huggingface.co/inkling616/MZ-Pauper-P1), into a container that plays as an ordinary
-protocol v2 agent. The agent itself is the author's [Mage.Spellbench](https://github.com/WillWroble/mage/tree/ff1dcd376725ddd15444d5fae6bce2afafe92d64/Mage.Spellbench),
-used unchanged. For each decision it rebuilds an XMage position from what its seat can see, with the opponent's hidden cards
-drawn at random, and plays the choice the network scores highest. There is no search. The network picks actions, attackers,
-blockers, targets and yes/no answers. Other choices, such as modes and amounts, come from XMage's own computer player.
+protocol v2 agent. The agent itself is the author's [Mage.Spellbench](https://github.com/WillWroble/mage/tree/ff1dcd376725ddd15444d5fae6bce2afafe92d64/Mage.Spellbench).
+For each decision it rebuilds an XMage position from what its seat can see, with the opponent's hidden cards drawn at random,
+and plays the choice the network scores highest. There is no search. The network picks actions, attackers, blockers, targets
+and yes/no answers. Other choices, such as modes and amounts, come from XMage's own computer player.
 
 | Part | Pin |
 |---|---|
@@ -22,6 +22,15 @@ image on a GitHub runner, lists its contents by SHA-256 and plays the check game
 docker build --tag spellbench-magezero integrations/magezero   # needs 12 GB of memory and 25 GB of disk
 python integrations/magezero/magezero_agent.py --image "$(docker image inspect --format '{{.Id}}' spellbench-magezero)"
 ```
+
+The image makes two changes, neither to the network nor to how the agent uses it:
+
+- **Card database:** H2 opens it by the machine's own name, which nothing resolves without a network. The agent then knew only
+  cards with simple names and passed whenever another was in play. `start.py` binds H2 to the loopback address.
+- **Object IDs:** the agent seeds them for each game, but its XMage drew its own at random. Which of two equal lands it played
+  differed in each replay. The build connects XMage to the seed, as Spellbench's own XMage does.
+
+What to expect of it:
 
 - **Isolation:** the container has no network, no files of the host and no lasting disk, and runs as an ordinary user.
 - **Failure:** the author's agent answers with a default choice when the model does not reply. `start.py` ends the container
