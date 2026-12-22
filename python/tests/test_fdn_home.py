@@ -70,6 +70,7 @@ def test_a_rerun_keeps_existing_boards_and_values_you_added(tmp_path):
 
     local = write("one").parent / definition.LOCAL_VALUES_FILE
     local.write_text(json.dumps(definition.load_local_values(local.parent) | {"MY_BOT": "/bots/mine"}), encoding="utf-8")
+    (local.parent / "two").mkdir()  # what an interrupted earlier try leaves
     write("two")
     assert definition.load_local_values(local.parent)["MY_BOT"] == "/bots/mine"
     with pytest.raises(FileExistsError):

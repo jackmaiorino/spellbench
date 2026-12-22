@@ -69,16 +69,22 @@ def home_board(published: dict, *, name: str, db_sha256: str, build_sha256: str,
 
 
 def write_board(home: Path, board: dict, values: dict[str, str]) -> Path:
+    """Write the board last: once its benchmark.json is there, a rerun of home.sh leaves the board alone."""
     boards = home / "boards"
     directory = boards / board["id"]
-    directory.mkdir(parents=True)  # an existing board may hold your runs or edits
-    (directory / definition.BENCHMARK_FILE).write_text(json.dumps(board, indent=1) + "\n", encoding="utf-8", newline="\n")
-    missing = set(definition.placeholder_names(definition.load_benchmark(directory))) - set(values)
+    path = directory / definition.BENCHMARK_FILE
+    if path.exists():
+        raise FileExistsError(f"{path} exists, and its folder may hold your runs or edits")
+    missing = set(definition.placeholder_names(definition.parse_benchmark(board))) - set(values)
     if missing:
         raise ValueError(f"no local value for {', '.join(sorted(missing))}")
+    directory.mkdir(parents=True, exist_ok=True)
     # Values you added for a bot of your own are kept.
     merged = {**definition.load_local_values(boards), **values}
-    (boards / definition.LOCAL_VALUES_FILE).write_text(json.dumps(merged, indent=1) + "\n", encoding="utf-8", newline="\n")
+    for target, document in ((boards / definition.LOCAL_VALUES_FILE, merged), (path, board)):
+        partial = target.with_name(target.name + ".partial")
+        partial.write_text(json.dumps(document, indent=1) + "\n", encoding="utf-8", newline="\n")
+        partial.replace(target)
     return directory
 
 

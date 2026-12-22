@@ -34,7 +34,7 @@ The module needs only the Python standard library. You can install spellbench, o
 
 ### Try it on one machine
 
-Play the builtins this way before you ask for a rated entry. The arena never starts a stranger's program itself, so your own bot needs a remote seat even here. Serve it on `127.0.0.1:7443` as above, then copy `examples/quickstart.json` to `my-config.json` and add it to the `bots` there:
+Play the builtins this way before you ask for a rated entry. The arena never starts a stranger's program itself, so your own bot needs a remote seat even here. Serve it on `127.0.0.1:7443` as above, then copy `examples/quickstart.json` to `my-config.json`, give it a `tournament_dir` of its own (a run never overwrites another) and add your bot to its `bots`:
 
 ```json
 {"name": "my-bot", "version": "0.1.0", "type": "subprocess",

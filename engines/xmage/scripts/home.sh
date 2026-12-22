@@ -4,7 +4,7 @@
 #
 #   scripts/home.sh --out DIR [--gnn]
 #
-# --out  a directory outside this repository; finished steps are kept, so a rerun continues where it stopped
+# --out  a new directory outside this repository; finished steps are kept, so a rerun continues where it stopped
 # --gnn  also download DraftZero's graph network and build its container image (needs Docker)
 #
 # Needs git, curl, tar and uv. JDK 23.0.1 and Maven 3.9.8 are downloaded into DIR/tools: the engine's build manifest
@@ -35,7 +35,7 @@ OUT=""
 GNN=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    --out) OUT="${2:-}"; shift 2 ;;
+    --out) [ $# -ge 2 ] || { echo "--out needs a directory" >&2; exit 2; }; OUT="$2"; shift 2 ;;
     --gnn) GNN=1; shift ;;
     *) echo "unknown argument $1" >&2; exit 2 ;;
   esac
@@ -48,9 +48,15 @@ if [ "$GNN" = 1 ]; then
   docker info >/dev/null 2>&1 || { echo "--gnn needs a running Docker that this user can reach" >&2; exit 2; }
 fi
 mkdir -p "$OUT"
-OUT=$(cd "$OUT" && pwd)
-case "$OUT/" in "$REPO"/*) echo "--out must be outside the repository" >&2; exit 2 ;; esac
-case "$OUT" in *[[:space:]]*) echo "--out must have no spaces in its full path: the engine build cannot use them" >&2; exit 2 ;; esac
+OUT=$(cd "$OUT" && pwd -P)
+refuse() { rmdir "$OUT" 2>/dev/null || true; echo "$1" >&2; exit 2; }
+case "$OUT/" in "$(cd "$REPO" && pwd -P)"/*) refuse "--out must be outside the repository" ;; esac
+case "$OUT" in *[[:space:]]*) refuse "--out must have no spaces in its full path: the engine build cannot use them" ;; esac
+# This script deletes unfinished steps in there, so it takes no directory that holds anything else.
+if [ ! -f "$OUT/.spellbench-fdn-home" ]; then
+  [ -z "$(ls -A "$OUT")" ] || refuse "--out must be new or empty: $OUT holds other files"
+  : > "$OUT/.spellbench-fdn-home"
+fi
 
 # native paths for Java, Maven, Docker and Python on Windows
 native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
@@ -68,19 +74,19 @@ download() { # URL FILE SHA256
 step "Python environment, JDK 23.0.1 and Maven 3.9.8"
 py -c 'import spellbench'
 mkdir -p "$OUT/tools"
-if [ ! -x "$OUT/tools/jdk-23.0.1/bin/javac$EXE" ]; then
-  download "$JDK_BASE/$JDK" "$OUT/tools/$JDK" "$JDK_SHA256"
-  case "$JDK" in
-    *.zip) py -m zipfile -e "$(native "$OUT/tools/$JDK")" "$(native "$OUT/tools")" ;;
-    *) tar -xzf "$OUT/tools/$JDK" -C "$OUT/tools" ;;
+tool_archive() { # DIRECTORY ARCHIVE URL SHA256: the .done file says that unpacking finished
+  if [ -f "$OUT/tools/$1.done" ]; then return; fi
+  rm -rf "$OUT/tools/$1"
+  download "$3" "$OUT/tools/$2" "$4"
+  case "$2" in
+    *.zip) py -m zipfile -e "$(native "$OUT/tools/$2")" "$(native "$OUT/tools")" ;;
+    *) tar -xzf "$OUT/tools/$2" -C "$OUT/tools" ;;
   esac
-  rm "$OUT/tools/$JDK"
-fi
-if [ ! -f "$OUT/tools/$MAVEN/bin/mvn" ]; then
-  download "$MAVEN_URL" "$OUT/tools/$MAVEN.tar.gz" "$MAVEN_SHA256"
-  tar -xzf "$OUT/tools/$MAVEN.tar.gz" -C "$OUT/tools"
-  rm "$OUT/tools/$MAVEN.tar.gz"
-fi
+  : > "$OUT/tools/$1.done"
+  rm "$OUT/tools/$2"
+}
+tool_archive jdk-23.0.1 "$JDK" "$JDK_BASE/$JDK" "$JDK_SHA256"
+tool_archive "$MAVEN" "$MAVEN.tar.gz" "$MAVEN_URL" "$MAVEN_SHA256"
 export JAVA_HOME="$OUT/tools/jdk-23.0.1"
 # Java prints extra lines when these are set, and the build manifest records what it prints.
 unset JAVA_TOOL_OPTIONS _JAVA_OPTIONS JDK_JAVA_OPTIONS
@@ -89,8 +95,10 @@ if command -v cygpath >/dev/null 2>&1; then PYTHON_DIR=$(cygpath -u "$PYTHON_DIR
 export PATH="$JAVA_HOME/bin:$OUT/tools/$MAVEN/bin:$PYTHON_DIR:$PATH"
 
 step "engine, from Spellbench $ENGINE_COMMIT"
-if [ ! -f "$OUT/engine/BUILD-MANIFEST.json" ]; then
-  [ -d "$OUT/engine-source/.git" ] || git clone --quiet --no-checkout "$(native "$REPO")" "$(native "$OUT/engine-source")"
+engine_manifest() { if [ -f "$OUT/engine/BUILD-MANIFEST.json" ]; then sha256sum < "$OUT/engine/BUILD-MANIFEST.json" | cut -c1-64; fi; }
+if [ "$(engine_manifest)" != "$ENGINE_MANIFEST" ]; then
+  rm -rf "$OUT/engine" "$OUT/engine-source"
+  git clone --quiet --no-checkout "$(native "$REPO")" "$(native "$OUT/engine-source")"
   git -C "$OUT/engine-source" cat-file -e "$ENGINE_COMMIT^{commit}" 2>/dev/null ||
     git -C "$OUT/engine-source" fetch --quiet --depth 1 "$ENGINE_SOURCE" "$ENGINE_COMMIT"
   git -C "$OUT/engine-source" checkout --quiet --detach "$ENGINE_COMMIT"
@@ -105,7 +113,7 @@ if [ ! -f "$OUT/engine/BUILD-MANIFEST.json" ]; then
   bash "$OUT/engine-source/engines/xmage/scripts/build.sh" --out "$OUT/engine" --xmage-repo "$OUT/xmage-src" \
     --m2 "$OUT/m2" > "$OUT/engine-build.log" 2>&1 || { tail -40 "$OUT/engine-build.log" >&2; exit 1; }
 fi
-got=$(sha256sum < "$OUT/engine/BUILD-MANIFEST.json" | cut -c1-64)
+got=$(engine_manifest)
 if [ "$got" != "$ENGINE_MANIFEST" ]; then
   echo "this engine build differs from the reviewed one: $OUT/engine/BUILD-MANIFEST.json has SHA-256" >&2
   echo "$got, not $ENGINE_MANIFEST" >&2
@@ -126,6 +134,8 @@ fi
 
 step "model build: the board's engine overlay, the bot kit and the network's search"
 INPUTS=$(native "$OUT/model-inputs")
+# An interrupted download leaves a .part file, which would count against the download limit.
+rm -f "$OUT/model-inputs"/*.part "$OUT/gnn-inputs"/*.part
 if [ ! -f "$OUT/model-inputs/CI-INPUTS.json" ]; then
   tool xmage_model_ci_inputs.py --root "$INPUTS" || {
     echo "GitHub allows 60 anonymous calls an hour: wait and rerun, or set SPELLBENCH_CI_GITHUB_TOKEN" >&2; exit 1; }

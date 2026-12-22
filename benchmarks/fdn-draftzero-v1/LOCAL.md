@@ -35,7 +35,8 @@ game, you can raise `workers` in that board's `benchmark.json`.
   `export SPELLBENCH_DISK_RESERVE_GIB=10` lowers that.
 - **Paths:** the boards read them from `boards/local.json`. Environment variables with the same names win, so use a new
   shell if you followed the replay steps below.
-- **Updates:** after updating Spellbench, delete `model-build` and `boards` in that folder and run `home.sh` again.
+- **Updates:** after updating Spellbench, delete `model-inputs`, `model-build` and `boards` in that folder and run `home.sh`
+  again. Your games are in `boards/*/runs`: move them out first if you want to keep them.
 - **Your own bot:** add it to a board's `bots` as a [remote seat](../../docs/remote-seats.md#try-it-on-one-machine).
 
 These results are unrated. The engine is the published one, but Java, the bots and the container are your own builds, so

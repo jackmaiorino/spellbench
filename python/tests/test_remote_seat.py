@@ -17,10 +17,13 @@ import pytest
 from spellbench import remote_seat, wire
 from spellbench.arena import cli
 from spellbench.arena.config import TournamentConfig, TournamentError
+from spellbench.arena.deal_swap import run_deal_swap
 from spellbench.arena.manifest import REMOTE_SEAT_COMMAND, isolation_record, isolation_refusals
+from spellbench.bench.commit import commit_run
 from spellbench.bench.run import rerun_games, run_benchmark
 
 from arena_helpers import BOT_HOSTILE, TESTS_DIR, builtin, ledger_rows, make_config, manifest, roomy_machine, run
+from test_bench_commit import PLACEMENT, PROOF, env, git, git_guard, repo  # noqa: F401  (fixtures this module reuses)
 from test_bench_run import ENVIRON, _bot, _write_benchmark
 
 BOT_ONE_LAND = TESTS_DIR / "bot_one_land.py"
@@ -173,22 +176,37 @@ def test_a_remote_seat_plays_a_tournament(tmp_path: Path, certificate: tuple[Pat
     assert '"${SPELLBENCH_REMOTE_SEAT}","-m","spellbench.remote_seat","relay"' in (directory / "config.json").read_text(encoding="utf-8")
 
 
-def _remote_board(tmp_path: Path, remote: dict[str, Any]) -> Path:
+def _remote_board(root: Path, remote: dict[str, Any]) -> Path:
     display = {"label": "one-land", "author": "a submitter", "description": "Played remotely.", "url": None}
-    return _write_benchmark(tmp_path / "benchmarks", deck_pool=["Burn"],
+    return _write_benchmark(root, deck_pool=["Burn"],
                             bots=[_bot("uniform", "random", "baseline", seed=11), {**remote, "display": display}])
 
 
-def test_a_benchmark_run_and_its_rerun_admit_a_relay(tmp_path: Path, certificate: tuple[Path, Path, str],
-                                                     one_land_server: remote_seat.SeatServer, monkeypatch) -> None:
+def test_a_benchmark_run_and_its_replays_admit_a_relay(tmp_path: Path, certificate: tuple[Path, Path, str],
+                                                       one_land_server: remote_seat.SeatServer, monkeypatch) -> None:
     """The isolation rule reads the bot as written: the placeholder marks a relay, the interpreter it names does not."""
     roomy_machine(monkeypatch)
     remote = _remote_bot("one-land", one_land_server.port, certificate[2], _token_file(tmp_path))
     environ = {**ENVIRON, "SPELLBENCH_REMOTE_SEAT": sys.executable}
-    result = run_benchmark(_remote_board(tmp_path, remote), unrated=True, date="2026-10-01", environ=environ)
+    result = run_benchmark(_remote_board(tmp_path / "benchmarks", remote), unrated=True, date="2026-10-01", environ=environ)
     assert result.failures == () and (result.summary.games_total, result.summary.games_forfeit) == (2, 0)
     assert manifest(result.run_dir)["isolation"]["self_reported"] is True
     assert rerun_games(result.run_dir, environ=environ) == []
+    assert run_deal_swap(result.run_dir, out_dir=tmp_path / "swap", environ=environ).failed_replays == 0
+
+
+def test_a_rated_run_admits_a_relay(repo: Path, tmp_path: Path, certificate: tuple[Path, Path, str],
+                                    one_land_server: remote_seat.SeatServer, monkeypatch) -> None:
+    roomy_machine(monkeypatch)
+    remote = _remote_bot("one-land", one_land_server.port, certificate[2], _token_file(tmp_path))
+    board = repo / "benchmarks/fake-pool"
+    (board / "benchmark.json").write_bytes((_remote_board(tmp_path / "new", remote) / "benchmark.json").read_bytes())
+    git(repo, "commit", "-qam", "a remote entrant")
+    git(repo, "push", "-q", "origin", "HEAD:main")
+    environ = {**env(tmp_path), "SPELLBENCH_REMOTE_SEAT": sys.executable}
+    name = commit_run(board, date="2026-10-01", placement=PLACEMENT, environ=environ).run_dir.name
+    result = run_benchmark(board, run=name, proof=PROOF, environ=environ)
+    assert result.failures == () and result.summary.games_forfeit == 0
 
 
 @pytest.mark.parametrize("command", [
@@ -197,7 +215,7 @@ def test_a_benchmark_run_and_its_rerun_admit_a_relay(tmp_path: Path, certificate
 ])
 def test_a_benchmark_run_still_refuses_a_strangers_code(tmp_path: Path, monkeypatch, command: list[str]) -> None:
     roomy_machine(monkeypatch)
-    board = _remote_board(tmp_path, {**_remote_bot("one-land", 1, "0" * 64, tmp_path), "command": command})
+    board = _remote_board(tmp_path / "benchmarks", {**_remote_bot("one-land", 1, "0" * 64, tmp_path), "command": command})
     with pytest.raises(TournamentError, match="sandbox"):
         run_benchmark(board, unrated=True, date="2026-10-01", environ={**ENVIRON, "SPELLBENCH_REMOTE_SEAT": sys.executable})
     assert not (board / "runs").exists()

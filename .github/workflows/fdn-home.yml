@@ -12,7 +12,7 @@ on:
       - 'engines/xmage/releases.json'
       - 'engines/xmage/scripts/home.sh'
       - 'integrations/xmage-models/**'
-      - 'python/tools/fdn_home.py'
+      - 'python/tools/fdn_*.py'
       - 'python/tools/xmage_*.py'
   workflow_dispatch:
 
@@ -56,6 +56,8 @@ jobs:
         run: |
           df -h .
           bash engines/xmage/scripts/home.sh --out "$RUNNER_TEMP/fdn-home" ${{ matrix.setup }}
+          # A second run keeps every finished step.
+          time bash engines/xmage/scripts/home.sh --out "$RUNNER_TEMP/fdn-home" ${{ matrix.setup }}
           sha256sum "$RUNNER_TEMP/fdn-home/engine/BUILD-MANIFEST.json" "$RUNNER_TEMP/fdn-home/model-build/BUILD.json"
           du -sh "$RUNNER_TEMP/fdn-home"
       - name: Play one deck
