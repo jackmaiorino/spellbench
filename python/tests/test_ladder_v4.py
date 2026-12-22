@@ -30,7 +30,8 @@ MILL_FILES = {
 def test_v4_updates_only_the_mill_files_in_both_engine_identities() -> None:
     old = definition.load_benchmark(OLD)
     new = definition.load_benchmark(NEW)
-    assert new.bots == old.bots and new.deck_pool == old.deck_pool and new.validity == old.validity
+    assert new.bots == tuple(bot for bot in old.bots if bot.name != "magezero-policy")  # it joined v3 after v4 was defined
+    assert new.deck_pool == old.deck_pool and new.validity == old.validity
     assert new.scoped_deck_notes and not new.deck_slices and "no per-deck bot ratings" in new.summary
     board = panel.full_config(new)
     for form, date, version, blocks in (("base", "2026-11-15", "4.0.0", 21), ("export", "2026-11-17", "4.1.0", 3)):

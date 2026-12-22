@@ -58,6 +58,11 @@
         "g115",
         "oh2-r2s1-b512",
         "oh2-r2s1-b512-argmax"
+      ],
+      "magezero-policy": [
+        "c12",
+        "gorge-ar8",
+        "g115"
       ]
     }
   },
@@ -434,6 +439,35 @@
         "description": "An mtg-kernel policy network: Basilisk 1's descendant through chain c3 of the run that produced Basilisk 2 (Basilisk 2 is chain c4; c3 is its sibling at the same 1,048,576 updates), then the q3 V7 London lineage, the promoted MW arm of a 120-game fork, at global update 165,248 (25,984 updates after the fork), sampled, no search. MW line, trained with London mulligans and action windows; this board plays without mulligans or action windows. The board's forced X = 0 for Nyxborn Hydra occurs in about 0.03% of decisions and was shown identical to the trainer's handling."
       },
       "evaluation_identity": "e31574e393d0464284bcf0870060d03c98bb72fe0af47edc38780de14231fafd"
+    },
+    {
+      "name": "magezero-policy",
+      "version": "0.3.0+4c72e7258582",
+      "type": "subprocess",
+      "owner": "spellbench",
+      "engine": "any",
+      "training_style_tags": [
+        "reinforcement-learning"
+      ],
+      "command": [
+        "${PYTHON}",
+        "${MAGEZERO_AGENT}",
+        "--image",
+        "sha256:4408c9bd285ca1f9a38da581f4321ddac800d9ecbbd8811b0b3450c501292133"
+      ],
+      "resources": {
+        "cpus": 2,
+        "memory_mb": 5120,
+        "gpu": false,
+        "engine_cpus": 1
+      },
+      "display": {
+        "label": "MageZero P1",
+        "author": "Will Wroble",
+        "url": "https://github.com/WillWroble/MageZero",
+        "description": "The public P1 network of MageZero, an AlphaZero-style system for XMage, trained on exactly these eight deck lists. The author's agent rebuilds each position in XMage from what its seat can see, draws the opponent's hidden cards at random and plays the choice the network scores highest: no search. The network trained with the opponent's hand visible and does not see it here. Choices it has no output for, such as modes and amounts, come from XMage's own computer player or take a default (5% of its decisions in an unrated dry run). The rating is of this whole agent, with whatever the translation between the two engines loses. It runs in a sealed container that seeds the agent's random draws, so that games replay. At this board's clocks a network call that fails or takes over 10 seconds forfeits the game (integrations/magezero)."
+      },
+      "evaluation_identity": "2033ad8005f4f35effa071149fd33f2280aeb7a39a5630111295da8b7888a2d8"
     }
   ],
   "job_storage_budget": {
@@ -441,5 +475,24 @@
     "cap_bytes": 25769803776
   },
   "evaluation_engine_identity": "afbc4836322ef52011594819a5de0b87a2a8a39350b8a9cd1762020c5ab424ad",
-  "evaluation_targets": []
+  "evaluation_matchups": [
+    [
+      "c12",
+      "magezero-policy"
+    ],
+    [
+      "g115",
+      "magezero-policy"
+    ],
+    [
+      "gorge-ar8",
+      "magezero-policy"
+    ]
+  ],
+  "evaluation_targets": [
+    "c12",
+    "g115",
+    "gorge-ar8",
+    "magezero-policy"
+  ]
 }
