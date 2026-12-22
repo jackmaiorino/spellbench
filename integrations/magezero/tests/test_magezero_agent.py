@@ -83,8 +83,9 @@ def test_it_ends_when_the_model_server_dies() -> None:
     [container] = running()
     kill = ("import os, pathlib, signal\n"
             "for p in pathlib.Path('/proc').glob('[0-9]*'):\n"
-            "    if b'server/server.py' in (p / 'cmdline').read_bytes(): os.kill(int(p.name), signal.SIGKILL)\n")
-    subprocess.run(["docker", "exec", container, "python", "-c", kill], check=True)
+            "    if b'/opt/magezero/server/server.py' in (p / 'cmdline').read_bytes().split(b'\\0'):\n"
+            "        os.kill(int(p.name), signal.SIGKILL)\n")
+    subprocess.run(["docker", "exec", container, "python", "-c", kill])  # ends with the container, so its own code says nothing
     assert client.wait(timeout=30) == 70
     assert b"the model server ended" in client.stderr.read()
 
