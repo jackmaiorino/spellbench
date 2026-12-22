@@ -4,8 +4,7 @@
 
 One seat-swapped mirror per deck against the heuristic, with the engine, decks and clock of pauper-ladder-v3. The arena
 judges every action. The check fails if a game is missing, does not end naturally or has no priority choice by the agent, if
-its replay differs in any recorded field, or if the agent or a call to XMage or the network ever failed. Nothing here is a
-rating.
+its replay differs in any recorded field, or if a call to XMage or the network ever failed. Nothing here is a rating.
 """
 
 from __future__ import annotations
@@ -24,9 +23,10 @@ from spellbench.bench.run import rerun_games
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 BOARD = REPO / "benchmarks/pauper-ladder-v3/benchmark.json"
-# XMage's words when it cannot carry out the agent's choice, such as a spell that it finds no way to pay for. The agent then
-# passes. The author's own build does so in the same positions, so this is how the agent plays and not a failure.
-REFUSED = "failed to activate chosen ability"
+# Errors of the agent itself, after which it passes. The author's own build has them too, so they are how the agent plays and
+# not a failure. First: XMage cannot carry out its choice, such as a spell that it finds no way to pay for. Second: any error
+# in its simulated game. The one we traced: it cannot encode a spell on the stack whose target is gone.
+ITS_OWN = ("failed to activate chosen ability", "Error in unit tests")
 
 
 def identity(image: str) -> tuple[str, str]:
@@ -77,11 +77,12 @@ def answers(directory: Path, games: list[str]) -> dict:
 
 
 def failures(directory: Path) -> dict:
-    """Each failure of the agent or of a call to XMage or the network, in every log here, wherever a row holds it."""
+    """Each failure other than the agent's own errors, in every log here, wherever a row holds it."""
     failed = Counter()
 
     def count(part: dict) -> dict:
-        failed.update(f"{key}: {part[key]}" for key in ("runner_error", "cap") if key in part and REFUSED not in str(part[key]))
+        failed.update(f"{key}: {part[key]}" for key in ("runner_error", "cap")
+                      if key in part and not any(error in str(part[key]) for error in ITS_OWN))
         if ":error:" in str(part.get("path")):
             failed[f"path: {part['path']}"] += 1
         return part

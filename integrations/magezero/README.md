@@ -38,6 +38,7 @@ What to expect of it:
   only its own log says so. `start.py` ends the container before such a choice is sent, so the game is a forfeit and not weak
   play. With under 12 seconds for a choice, the agent's own time limit comes first, and its default counts.
 - **Default choices:** the agent does not support a few kinds of decision yet, such as some orderings and optional costs. It
-  then declines or takes the first choice. It also passes when XMage fails, or cannot carry out its choice, such as a spell
-  that XMage finds no way to pay for. `magezero_check.py` plays complete games, replays them and counts these.
+  then declines or takes the first choice. It also passes when it cannot encode the position, such as one with a spell on the
+  stack whose target is gone, and when XMage cannot carry out its choice, such as a spell that XMage finds no way to pay for.
+  `magezero_check.py` plays complete games, replays them and counts these.
 - **Training:** the network saw the opponent's hand in training and does not here, so expect it to play below its training level.

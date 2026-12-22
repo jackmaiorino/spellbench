@@ -101,8 +101,9 @@ def test_the_check_counts_answers_and_failed_calls(tmp_path: Path) -> None:
     failed = {**decision, "tag": "wrapper", "path": "fallback_declining:priority_failed", "runner_error": "HTTP 500", "ms": 90}
     within = {**decision, "continuation_failed": {"cap": "runner_killed"}}
     refused = {**failed, "runner_error": "java.lang.IllegalStateException: failed to activate chosen ability - game failure"}
+    unread = {**failed, "runner_error": "java.lang.IllegalStateException: Error in unit tests"}
     broken = {**decision, "tag": "wrapper", "path": "fallback_declining:error:NullPointerException"}
-    for name, rows in (("g-1-p0", [decision, within, failed, {"event": "game_over"}]), ("g-12-p1", [failed, refused]),
+    for name, rows in (("g-1-p0", [decision, within, failed, {"event": "game_over"}]), ("g-12-p1", [failed, refused, unread]),
                        ("g-3-p1", [{"event": "game_start"}]), ("g-5-p0", [broken, {**failed, "runner_error": None}])):
         (tmp_path / f"{name}.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
     assert answers(tmp_path, ["g-1", "g-3", "g-4"]) == {
