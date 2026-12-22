@@ -201,6 +201,35 @@ def test_a_run_below_the_60_gib_reserve_is_refused(tmp_path: Path, monkeypatch) 
     assert not (bench / "runs").exists()
 
 
+def test_only_an_unrated_run_may_keep_a_smaller_reserve(repo: Path, tmp_path: Path, monkeypatch) -> None:
+    """Someone at home may have no 60 GiB to spare. The rating host's rule never bends."""
+    roomy_machine(monkeypatch, free=lambda path: 40 * 2**30)
+    small = {"SPELLBENCH_DISK_RESERVE_GIB": "5"}
+    bench = _write_benchmark(tmp_path / "benchmarks")
+    result = run_benchmark(bench, unrated=True, date="2026-10-01", environ={**ENVIRON, **small})
+    assert result.failures == ()
+    name = _committed(repo, env(tmp_path))
+    with pytest.raises(throughput.ThroughputError, match="60 GiB"):
+        run_benchmark(repo / "benchmarks" / "fake-pool", run=name, proof=PROOF, environ={**env(tmp_path), **small})
+
+
+def test_spellbench_run_honours_the_smaller_reserve(tmp_path: Path, monkeypatch, capsys) -> None:
+    roomy_machine(monkeypatch, free=lambda path: 40 * 2**30)
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps(make_config(tmp_path / "out", [builtin("uniform"), builtin("heuristic")])), encoding="utf-8")
+    assert cli.main(["run", str(config)]) == 1
+    assert "SPELLBENCH_DISK_RESERVE_GIB" in capsys.readouterr().err
+    monkeypatch.setenv("SPELLBENCH_DISK_RESERVE_GIB", "5")
+    assert cli.main(["run", str(config)]) == 0
+
+
+@pytest.mark.parametrize("value", ["-1", "5.5", "five", "5 GiB"])
+def test_an_unreadable_reserve_is_refused(tmp_path: Path, value: str) -> None:
+    bench = _write_benchmark(tmp_path / "benchmarks")
+    with pytest.raises(throughput.ThroughputError, match="whole number of GiB"):
+        run_benchmark(bench, unrated=True, date="2026-10-01", environ={**ENVIRON, "SPELLBENCH_DISK_RESERVE_GIB": value})
+
+
 def test_the_reserve_is_checked_again_once_the_plan_is_done(tmp_path: Path, monkeypatch) -> None:
     """The disk may fill while the qualification plays: the reserve is read afresh before the first game."""
     filled = []

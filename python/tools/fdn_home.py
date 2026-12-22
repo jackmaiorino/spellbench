@@ -37,7 +37,7 @@ SIMULATIONS = 100
 
 
 def local_values(home: Path) -> dict[str, str]:
-    """Every placeholder of the board, as home.sh lays the files out."""
+    """Every placeholder of the board and of a remote seat, as home.sh lays the files out."""
     java = home / "tools/jdk-23.0.1/bin" / ("java.exe" if os.name == "nt" else "java")
     paths = {
         "PYTHON": Path(sys.executable), "JAVA": java, "XMAGE_VERIFIED_ENTRY": TOOLS / "xmage_verified_entry.py",
@@ -46,6 +46,7 @@ def local_values(home: Path) -> dict[str, str]:
         "XMAGE_GNN_MODEL_BUILD": home / "model-build", "XMAGE_SEARCH_MATH": home / "model-inputs/commons-math3-3.6.1.jar",
         "XMAGE_GNN_RUNTIME": TOOLS / "xmage_gnn_runtime.py", "XMAGE_GNN_SOURCE": TOOLS, "XMAGE_GNN_MANIFEST": RELEASES,
         "XMAGE_GNN_ROOT": home / "gnn-inputs", "XMAGE_AGENT_WORK": home / "work/agent",
+        "SPELLBENCH_REMOTE_SEAT": Path(sys.executable),  # for a bot of your own (docs/remote-seats.md)
     }
     return {name: path.as_posix() for name, path in paths.items()}
 

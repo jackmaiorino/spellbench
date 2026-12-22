@@ -50,6 +50,7 @@ fi
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 case "$OUT/" in "$REPO"/*) echo "--out must be outside the repository" >&2; exit 2 ;; esac
+case "$OUT" in *[[:space:]]*) echo "--out must have no spaces in its full path: the engine build cannot use them" >&2; exit 2 ;; esac
 
 # native paths for Java, Maven, Docker and Python on Windows
 native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
@@ -93,6 +94,14 @@ if [ ! -f "$OUT/engine/BUILD-MANIFEST.json" ]; then
   git -C "$OUT/engine-source" cat-file -e "$ENGINE_COMMIT^{commit}" 2>/dev/null ||
     git -C "$OUT/engine-source" fetch --quiet --depth 1 "$ENGINE_SOURCE" "$ENGINE_COMMIT"
   git -C "$OUT/engine-source" checkout --quiet --detach "$ENGINE_COMMIT"
+  if [ -n "$EXE" ]; then
+    # The reviewed engine was built on Linux. On Windows, Maven and Python end the lines of the pom files inside the jars
+    # with CRLF. Make both write LF, and the build gives the reviewed manifest here too.
+    printf '"-Dline.separator=\\n"\n' > "$OUT/tools/lf.args"
+    export MAVEN_OPTS="${MAVEN_OPTS:--Xmx6g} @$(native "$OUT/tools/lf.args")"
+    sed -i 's/tree\.write(path, /tree.write(path.open("wb"), /' \
+      "$OUT/engine-source/engines/xmage/vendor/cabt/services/engine/prepare_reference.py"
+  fi
   bash "$OUT/engine-source/engines/xmage/scripts/build.sh" --out "$OUT/engine" --xmage-repo "$OUT/xmage-src" \
     --m2 "$OUT/m2" > "$OUT/engine-build.log" 2>&1 || { tail -40 "$OUT/engine-build.log" >&2; exit 1; }
 fi
