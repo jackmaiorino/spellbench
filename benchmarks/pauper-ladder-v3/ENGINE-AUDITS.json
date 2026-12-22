@@ -388,7 +388,7 @@
     "failed_calls": 0,
     "slowest_decision_ms": 788
    },
-   "results_seen_before_the_run": "By the operator's own account, two throwaway local games, both under random secrets and in no schedule of this board: one named only the winning seat, whose owner was not looked up; the other, a Wildfire mirror that the heuristic won, came up after the design was fixed. Then, with the design, the rungs and the image fixed, a comparison of replays showed whether the entrant had won 12 of the 384 dry-run games. No other result was read.",
+   "results_seen_before_the_run": "By the operator's own account, two throwaway local games, both under random secrets and in no schedule of this board: one named only the winning seat, whose owner was not looked up; the other, a Wildfire mirror that the heuristic won, came up after the design was fixed. Then, with the design, the rungs and the image fixed, a comparison of replays showed whether the entrant had won 12 of the 384 dry-run games. No other result was read. None of them changed the setup, and none had a bearing on the decision to publish.",
    "dry_run": {
     "what": "these three blocks under another secret, unrated, three games at once, before the commitment; read for endings, not for who won, with the exception under results_seen_before_the_run",
     "images": "Games 0 to 180 ran on the image before the start-up fix, sha256:70b70df5eff68821865c264504820fb5750152e7f8575020642e5e1c38773d53, built from the same sources except for the model server's port. Games 181 to 383 ran on the image above. Ten games of the earlier image, replayed on the image above, gave the same ledger rows apart from the bot's ID.",
@@ -412,6 +412,28 @@
     "slowest_decision_ms": 2339,
     "clock_margins": "The four longest games, replayed four at once as in the rated run: engine answers within 17.0 of 120 seconds, decisions within 2.2 of 180.",
     "start_up": "16 containers of the image above, four at once beside three dry-run games: hello within 3.4 of 120 seconds, game start within 12.7 of 60, first decision within 0.7 of 180."
+   },
+   "second_dry_run": {
+    "what": "the same three blocks under a third secret, unrated, on the image above and at the rated load (four games at once on 8 logical CPUs), after the start-up fix and before the commitment; read for endings only",
+    "endings": {
+     "scheduled": 384,
+     "total": 384,
+     "natural": 384,
+     "halted": 0,
+     "truncated": 0,
+     "forfeit": 0
+    },
+    "validity": "pass",
+    "decisions": 43624,
+    "default_choices": 2051,
+    "own_errors": {
+     "Error in unit tests": 1,
+     "failed to activate chosen ability - game failure": 56
+    },
+    "own_errors_note": "In 25 games. Given the recorded messages of these games, the author's unchanged build shows them at the same steps in 24. In the other game that build differs from run to run, because part of its randomness is not seeded: in nine runs it showed from none to all six of the errors, never at another step.",
+    "failed_calls": 0,
+    "slowest_decision_ms": 2127,
+    "clock_margins": "The four longest games, replayed four at once: engine answers within 37.6 of 120 seconds, decisions within 2.1 of 180."
    }
   }
  },
