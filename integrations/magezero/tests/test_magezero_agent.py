@@ -6,7 +6,6 @@ import json
 import os
 import subprocess
 import sys
-import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,12 +18,13 @@ HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
 import magezero_agent
 import start
-from magezero_check import answers, identity
+from magezero_check import answers, failures, identity
 
 IMAGE = os.environ.get("SPELLBENCH_MAGEZERO_IMAGE", "")
 needs_image = pytest.mark.skipif(not IMAGE, reason="needs a built image in SPELLBENCH_MAGEZERO_IMAGE")
 COMMAND = [sys.executable, str(HERE / "magezero_agent.py"), "--image", IMAGE]
-HELLO = b'{"protocol":"spellbench/v2","protocol_minor":0,"request_id":"r-0","request_type":"hello"}\n'
+# The first messages of a recorded game on mtg-kernel, without the engine's extensions.
+HELLO, GAME_START, *DECISIONS = (HERE / "tests/game.jsonl").read_bytes().splitlines(keepends=True)
 
 
 def test_only_an_image_id_is_accepted() -> None:
@@ -42,46 +42,76 @@ def test_the_container_sees_nothing_of_the_host_unless_a_check_asks_for_logs(tmp
     assert checked[-2:] == ["--log-dir", "/logs"]
 
 
-@pytest.mark.parametrize("log, reason", [
-    (["[REQ 1] nodes=9", "[REQ 1] done: 3.0ms", "ERROR in app: Exception on /evaluate [POST]",
-      "Traceback (most recent call last):", '  File "server.py"', "ValueError: bad graph"],
-     "the model server failed: ValueError: bad graph"),
-    (["[REQ 1] nodes=9", "[REQ 1] done: 3.0ms", ""], "the model server ended with code 3: [REQ 1] done: 3.0ms"),
-])
-def test_a_failing_model_server_ends_the_game(log: list[str], reason: str, monkeypatch) -> None:
-    stops = []
+@pytest.fixture
+def stops(monkeypatch) -> list[tuple[int, str]]:
+    """What the start script stopped for. A stop here ends only the function that asked for it."""
+    asked = []
 
     def stop(code: int, message: str = "") -> None:
-        stops.append((code, message))
+        asked.append((code, message))
         raise SystemExit
 
     monkeypatch.setattr(start, "stop", stop)
+    return asked
+
+
+def agent_that_logs(text: str, tmp_path: Path, monkeypatch) -> SimpleNamespace:
+    """An agent with two answers, whose XMage process writes this to its log before the second."""
+    log = tmp_path / "runner-stderr.log"
+    log.touch()
+    monkeypatch.setattr(start, "RUNNER_LOG", log)
+
+    def answers():
+        yield b"first\n"
+        log.write_text(text, encoding="utf-8")
+        yield b"second\n"
+
+    return SimpleNamespace(stdout=answers(), wait=lambda: 0)
+
+
+@pytest.mark.parametrize("log, reason", [
+    ("java.util.concurrent.CompletionException: java.lang.RuntimeException: HTTP 500 from model server\n\tat java.base/java\n",
+     "CompletionException: java.lang.RuntimeException: HTTP 500 from model server"),
+    ("kit-runner: request failed\njava.io.UncheckedIOException: model server unreachable\n\tat spellbench.kit.xmage\n",
+     "model server unreachable"),
+])
+def test_an_answer_without_the_model_ends_the_game_instead(log, reason, stops, tmp_path, monkeypatch, capsysbinary) -> None:
     with pytest.raises(SystemExit):
-        start.watch_server(SimpleNamespace(stdout=[line.encode() + b"\n" for line in log], wait=lambda: 3))
-    assert stops == [(70, reason)]
+        start.pass_on(agent_that_logs(log, tmp_path, monkeypatch))
+    assert stops == [(70, f"the agent went on without the model: {reason}")]
+    assert capsysbinary.readouterr().out == b"first\n"
 
 
-def test_a_late_model_server_ends_the_game(monkeypatch) -> None:
-    stopped, reasons = threading.Event(), []
-    monkeypatch.setattr(start, "ANSWER_S", 0.2)
-    monkeypatch.setattr(start, "stop", lambda code, message="": (reasons.append(message), stopped.set()))
+def test_other_lines_in_the_log_do_not_end_a_game(stops, tmp_path, monkeypatch, capsysbinary) -> None:
+    with pytest.raises(SystemExit):
+        start.pass_on(agent_that_logs("WARN  Card not implemented\n", tmp_path, monkeypatch))
+    assert stops == [(0, "")]  # with the agent, by its own code
+    assert capsysbinary.readouterr().out == b"first\nsecond\n"
 
-    def log():
-        yield from (b"[REQ 1] nodes=9\n", b"[REQ 1] done: 1.0ms\n", b"[REQ 2] nodes=9\n")
-        assert stopped.wait(30)
 
-    start.watch_server(SimpleNamespace(stdout=log(), wait=lambda: 0))
-    assert reasons[0] == "the model server took over 0.2 seconds: [REQ 2] nodes=9"
+@pytest.mark.parametrize("ending", ["sys.stderr.close(); start.stop(70, 'closed')", "start.stop(70, 'more than a pipe holds' * 9999)"])
+def test_it_stops_even_when_nobody_reads_its_reason(ending: str) -> None:
+    code = f"import sys; sys.path.insert(0, sys.argv[1]); import start; {ending}"
+    with subprocess.Popen([sys.executable, "-c", code, str(HERE)], stderr=subprocess.PIPE) as process:
+        assert process.wait(timeout=30) == 70
 
 
 def test_the_check_counts_answers_and_failed_calls(tmp_path: Path) -> None:
     decision = {"event": "decision", "kind": "cast_spell", "tag": "bot", "path": "priority_anchor", "ms": 40}
     failed = {**decision, "tag": "wrapper", "path": "fallback_declining:priority_failed", "runner_error": "HTTP 500", "ms": 90}
-    for name, rows in (("g-1-p0", [decision, decision, failed, {"event": "game_over"}]), ("g-2-p1", [decision])):
+    within = {**decision, "continuation_failed": {"cap": "runner_killed"}}
+    refused = {**failed, "runner_error": "java.lang.IllegalStateException: failed to activate chosen ability - game failure"}
+    unread = {**failed, "runner_error": "java.lang.IllegalStateException: Error in unit tests"}
+    broken = {**decision, "tag": "wrapper", "path": "fallback_declining:error:NullPointerException"}
+    for name, rows in (("g-1-p0", [decision, within, failed, {"event": "game_over"}]), ("g-12-p1", [failed, refused, unread]),
+                       ("g-3-p1", [{"event": "game_start"}]), ("g-5-p0", [broken, {**failed, "runner_error": None}])):
         (tmp_path / f"{name}.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
-    assert answers(tmp_path, ["g-1"]) == {
+    assert answers(tmp_path, ["g-1", "g-3", "g-4"]) == {
         "decisions": 3, "ways": {"bot: priority_anchor": 2, "wrapper: fallback_declining:priority_failed (cast_spell)": 1},
-        "failed_calls": {"runner_error: HTTP 500": 1}, "slowest_ms": 90}
+        "slowest_ms": 90, "games_without_a_priority_choice": ["g-3", "g-4"]}
+    assert answers(tmp_path, ["g-5"])["games_without_a_priority_choice"] == ["g-5"]
+    assert failures(tmp_path) == {"runner_error: HTTP 500": 2, "cap: runner_killed": 1, "runner_error: None": 1,
+                                  "path: fallback_declining:error:NullPointerException": 1}
 
 
 def running() -> list[str]:
@@ -107,49 +137,70 @@ def test_it_reports_the_recorded_identity_and_ends_with_its_input() -> None:
     wait_until_gone(30)
 
 
-def greeted() -> subprocess.Popen:
-    client = subprocess.Popen(magezero_agent.container(IMAGE), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE)
-    client.stdin.write(HELLO)
+def ask(client: subprocess.Popen, message: bytes) -> bytes:
+    client.stdin.write(message)
     client.stdin.flush()
-    assert json.loads(client.stdout.readline())["response_type"] == "hello_ok"
-    return client
+    return client.stdout.readline()
+
+
+@pytest.fixture
+def client():
+    """The client of a container that has answered the arena's hello. The container never outlives the test."""
+    with subprocess.Popen(magezero_agent.container(IMAGE), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE) as client:
+        assert json.loads(ask(client, HELLO))["response_type"] == "hello_ok"
+        yield client
+        client.kill()
+    wait_until_gone(30)
 
 
 @needs_image
-@pytest.mark.parametrize("starting", [False, True])
-def test_a_killed_client_leaves_no_container(starting: bool) -> None:
-    if starting:
-        client = subprocess.Popen(magezero_agent.container(IMAGE), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
-        while not running():
-            assert client.poll() is None
-            time.sleep(0.1)
-    else:
-        client = greeted()
-        assert running()
+def test_a_killed_client_leaves_no_container(client) -> None:
+    assert running()
+    client.kill()
+    wait_until_gone(30)
+
+
+@needs_image
+def test_a_client_killed_at_the_start_leaves_no_container() -> None:
+    client = subprocess.Popen(magezero_agent.container(IMAGE), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+    while not running():
+        assert client.poll() is None
+        time.sleep(0.1)
     client.kill()
     client.wait()
     wait_until_gone(30)
 
 
-KILL_SERVER = """
-import os, pathlib, signal
+def signal_server(name: str) -> None:
+    [container] = running()
+    subprocess.run(["docker", "exec", container, "python", "-c", """
+import os, pathlib, signal, sys
 for p in pathlib.Path("/proc").glob("[0-9]*"):
     if b"/opt/magezero/server/server.py" in (p / "cmdline").read_bytes().split(b"\\0"):
-        os.kill(int(p.name), signal.SIGKILL)
-"""
-BAD_REQUEST = "import urllib.request; urllib.request.urlopen('http://127.0.0.1:50052/evaluate', b'not msgpack')"
+        os.kill(int(p.name), signal.Signals[sys.argv[1]])
+""", name])  # ends with the container, so its own code says nothing
 
 
 @needs_image
-@pytest.mark.parametrize("action, reason", [(KILL_SERVER, b"the model server ended"), (BAD_REQUEST, b"the model server failed")])
-def test_it_ends_when_the_model_server_fails(action: str, reason: bytes) -> None:
-    """The agent alone would play on with default answers."""
-    client = greeted()
-    [container] = running()
-    subprocess.run(["docker", "exec", container, "python", "-c", action])  # ends with the container, so its own code says nothing
+def test_it_ends_with_the_model_server(client) -> None:
+    signal_server("SIGKILL")
     assert client.wait(timeout=30) == 70
-    assert reason in client.stderr.read()
+    assert b"the model server ended" in client.stderr.read()
+
+
+@needs_image
+@pytest.mark.parametrize("answered", [0, 1])
+def test_it_sends_no_answer_without_the_model(answered: int, client) -> None:
+    """The model stops before the first decision, or before the second. The agent alone would play on with a default."""
+    for message in (GAME_START, *DECISIONS[:answered]):
+        assert json.loads(ask(client, message))["response_type"] != "error"
+    signal_server("SIGSTOP")
+    assert ask(client, DECISIONS[answered]) == b""
+    assert client.wait(timeout=30) == 70
+    errors = client.stderr.read()
+    assert b"the agent went on without the model" in errors
+    assert b"[REQ" not in errors  # a line for each model call would fill a pipe that nobody reads
 
 
 @needs_image

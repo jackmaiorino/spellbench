@@ -27,14 +27,18 @@ The image makes two changes, neither to the network nor to how the agent uses it
 
 - **Card database:** H2 opens it by the machine's own name, which nothing resolves without a network. The agent then knew only
   cards with simple names and passed whenever another was in play. `start.py` binds H2 to the loopback address.
-- **Object IDs:** the agent seeds them for each game, but its XMage drew its own at random. Which of two equal lands it played
-  differed in each replay. The build connects XMage to the seed, as Spellbench's own XMage does.
+- **Randomness:** the agent seeds XMage's random source for each game, but its XMage drew object, token and ability IDs and a
+  few shuffles elsewhere. The agent takes equal choices in ID order, so replays differed. The build sends these draws through
+  the seeded source, as Spellbench's own XMage does.
 
 What to expect of it:
 
 - **Isolation:** the container has no network, no files of the host and no lasting disk, and runs as an ordinary user.
-- **Failure:** the author's agent answers with a default choice when the model does not reply. `start.py` ends the container
-  instead when the model server fails or is late, so the game is a forfeit and not weak play.
+- **Failure:** when the model answers with an error, or not within 10 seconds, the author's agent plays a default choice, and
+  only its own log says so. `start.py` ends the container before such a choice is sent, so the game is a forfeit and not weak
+  play. With under 12 seconds for a choice, the agent's own time limit comes first, and its default counts.
 - **Default choices:** the agent does not support a few kinds of decision yet, such as some orderings and optional costs. It
-  then declines or takes the first choice. `magezero_check.py` plays complete games, replays them and counts these.
+  then declines or takes the first choice. It also passes when it cannot encode the position, such as one with a spell on the
+  stack whose target is gone, and when XMage cannot carry out its choice, such as a spell that XMage finds no way to pay for.
+  `magezero_check.py` plays complete games, replays them and counts these.
 - **Training:** the network saw the opponent's hand in training and does not here, so expect it to play below its training level.
