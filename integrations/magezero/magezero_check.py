@@ -27,7 +27,8 @@ BOARD = REPO / "benchmarks/pauper-ladder-v3/benchmark.json"
 # not a failure; the check only says how many there were. First: XMage cannot carry out its choice, such as a spell that it
 # finds no way to pay for. Second: any error in its simulated game. The one we traced: it cannot encode a spell on the stack
 # whose target is gone.
-ITS_OWN = ("failed to activate chosen ability", "Error in unit tests")
+ITS_OWN = ("java.lang.IllegalStateException: failed to activate chosen ability - game failure",
+           "java.lang.IllegalStateException: Error in unit tests")
 
 
 def identity(image: str) -> tuple[str, str]:
@@ -83,9 +84,10 @@ def failures(directory: Path) -> dict:
 
     def count(part: dict) -> dict:
         for key in part.keys() & {"runner_error", "cap"}:
-            known = [error for error in ITS_OWN if error in str(part[key])]
-            own.update(known)
-            failed.update([] if known else [f"{key}: {part[key]}"])
+            if key == "runner_error" and part[key] in ITS_OWN:
+                own[part[key]] += 1
+            else:
+                failed[f"{key}: {part[key]}"] += 1
         if ":error:" in str(part.get("path")):
             failed[f"path: {part['path']}"] += 1
         return part
