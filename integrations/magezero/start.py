@@ -23,7 +23,10 @@ HOME = "/opt/magezero"
 JAVA = "/opt/java/bin/java"
 JAR = f"{HOME}/agent/mage-spellbench.jar"
 MODEL = "MZ-Pauper-P1"  # bound into the version the agent reports
-URL = "http://127.0.0.1:50052"
+# Linux takes the source ports of outgoing connections from 32768 up. On the server's usual port, 50052, a poll that comes
+# before the server listens can be given that same port. It then reaches itself and reads its own request as the answer.
+PORT = 5052
+URL = f"http://127.0.0.1:{PORT}"
 WORK = "/tmp/agent"
 RUNNER_LOG = Path(WORK, "runner-stderr.log")
 # What the agent's XMage process logs there when the model did not score a decision, before it goes on.
@@ -84,7 +87,7 @@ def play(messages: queue.SimpleQueue[bytes | None]) -> None:
 
 def main() -> None:
     threading.excepthook = lambda failure: stop(70, f"{failure.exc_type.__name__}: {failure.exc_value}")
-    server = subprocess.Popen([sys.executable, f"{HOME}/server/server.py", "--model", f"{HOME}/model"],
+    server = subprocess.Popen([sys.executable, f"{HOME}/server/server.py", "--model", f"{HOME}/model", "--port", str(PORT)],
                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)  # some lines per call; errors go to stderr
     threading.Thread(target=lambda: stop(70, f"the model server ended with code {server.wait()}"), daemon=True).start()
     messages: queue.SimpleQueue[bytes | None] = queue.SimpleQueue()

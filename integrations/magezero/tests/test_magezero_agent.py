@@ -229,6 +229,15 @@ runner.kill()
 
 
 @needs_image
+def test_a_poll_for_the_model_server_cannot_reach_itself() -> None:
+    argv = magezero_agent.container(IMAGE)
+    argv = [*argv[:-1], "--entrypoint", "cat", IMAGE, "/proc/sys/net/ipv4/ip_local_port_range"]
+    ports = subprocess.run(argv, check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout
+    low, high = map(int, ports.split())
+    assert not low <= start.PORT <= high  # Linux takes the source port of a connection from these
+
+
+@needs_image
 def test_it_is_confined() -> None:
     probe = """
 import json, os, socket
