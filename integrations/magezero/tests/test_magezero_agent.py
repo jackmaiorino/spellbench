@@ -103,13 +103,16 @@ def test_the_check_counts_answers_and_failed_calls(tmp_path: Path) -> None:
     refused, unread = ({**failed, "runner_error": error} for error in ITS_OWN)
     mixed = [{**failed, "runner_error": f"HTTP 500: {ITS_OWN[1]}"}, {**within, "continuation_failed": {"cap": ITS_OWN[0]}}]
     broken = {**decision, "tag": "wrapper", "path": "fallback_declining:error:NullPointerException"}
+    nothing_to_play = [{**decision, "kind": "select_object", "path": "dialog"},
+                       {**decision, "kind": "activate_mana_ability", "path": "mana_only_pass"}]
     for name, rows in (("g-1-p0", [decision, within, failed, {"event": "game_over"}]), ("g-12-p1", [failed, refused, unread, *mixed]),
-                       ("g-3-p1", [{"event": "game_start"}]), ("g-5-p0", [broken, {**failed, "runner_error": None}])):
+                       ("g-3-p1", [{"event": "game_start"}]), ("g-5-p0", [broken, {**failed, "runner_error": None}]),
+                       ("g-6-p1", nothing_to_play)):
         (tmp_path / f"{name}.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
     assert answers(tmp_path, ["g-1", "g-3", "g-4"]) == {
         "decisions": 3, "ways": {"bot: priority_anchor": 2, "wrapper: fallback_declining:priority_failed (cast_spell)": 1},
-        "slowest_ms": 90, "games_without_a_priority_choice": ["g-3", "g-4"]}
-    assert answers(tmp_path, ["g-5"])["games_without_a_priority_choice"] == ["g-5"]
+        "slowest_ms": 90, "games_without_its_own_play": ["g-3", "g-4"]}
+    assert answers(tmp_path, ["g-5", "g-6"])["games_without_its_own_play"] == ["g-5"]  # g-6 offered it none
     assert failures(tmp_path) == {
         "own_errors": {error: 1 for error in ITS_OWN},  # only as the whole text of a runner error
         "failed_calls": {"runner_error: HTTP 500": 2, "cap: runner_killed": 1, "runner_error: None": 1,
