@@ -1,0 +1,29 @@
+# MageZero P1
+
+[MageZero](https://github.com/WillWroble/MageZero) is Will Wroble's AlphaZero-style system for XMage. This folder seals its
+public Pauper network, [P1](https://huggingface.co/inkling616/MZ-Pauper-P1), into a container that plays as an ordinary
+protocol v2 agent. The agent itself is the author's [Mage.Spellbench](https://github.com/WillWroble/mage/tree/ff1dcd376725ddd15444d5fae6bce2afafe92d64/Mage.Spellbench),
+used unchanged: for each decision it rebuilds an XMage position from what its seat can see, asks the network once and
+plays the highest-scoring action offered. There is no search.
+
+| Part | Pin |
+|---|---|
+| Agent and XMage | `WillWroble/mage` at `ff1dcd376725ddd15444d5fae6bce2afafe92d64` (MIT) |
+| Model server and encoder vocabulary code | `WillWroble/MageZero` at `4559934d0f915a9f62bc5190afcefc73f0e347e0` (MIT) |
+| Weights and vocabularies | `inkling616/MZ-Pauper-P1` at `7782159894264205727fce6750bba00df0d90809`, `model.pt.gz` SHA-256 `cd1b27f56ba91843d6f76db721ac9e315064d3f714830b4999a01cd49f801e72` (MIT) |
+| Settings | entry `mz`: greedy policy, one world, no mulligans, CPU, one thread |
+
+`Dockerfile` pins the base images and Python packages too. The [workflow](../../.github/workflows/magezero-agent.yml) builds
+the image on a GitHub runner.
+
+```bash
+docker build --tag spellbench-magezero integrations/magezero   # needs 12 GB of memory and 25 GB of disk
+python integrations/magezero/magezero_agent.py --image "$(docker image inspect --format '{{.Id}}' spellbench-magezero)"
+```
+
+- **Isolation:** the container has no network, no files of the host and no lasting disk, and runs as an ordinary user.
+- **Failure:** the author's agent answers with a default choice when the model does not reply. `start.py` ends the container
+  instead when the model server fails, so the game is a forfeit and not weak play.
+- **Default choices:** a few kinds of decision have no model answer yet, such as some orderings and optional costs. The
+  agent then declines or takes the first choice. `magezero_check.py` plays complete games, replays them and counts these.
+- **Training:** the network saw the opponent's hand in training and does not here, so expect it to play below its training level.
