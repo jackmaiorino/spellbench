@@ -20,7 +20,7 @@ def container(image: str, log_dir: Path | None = None) -> list[str]:
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", image):
         raise ValueError("--image must be an image ID (sha256:...), not a tag")
     argv = ["docker", "run", "--rm", "--interactive", "--pull", "never", "--network", "none", "--read-only",
-            "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "256",
+            "--user", "65534:65534", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "256",
             "--cpus", "2", "--memory", "5g", "--memory-swap", "5g",
             "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=1g,mode=1777"]
     if log_dir is None:

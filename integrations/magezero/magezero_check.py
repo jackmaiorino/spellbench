@@ -3,8 +3,8 @@
     uv run python integrations/magezero/magezero_check.py --image sha256:ID --bridge agent_bridge_v1 --catalog CATALOG.json --out DIR
 
 One seat-swapped mirror per deck against the heuristic, with the engine, decks and clock of pauper-ladder-v3. The arena
-judges every action. The check fails if a game does not end naturally, or if its replay differs in any recorded field.
-It also counts how the agent answered. Nothing here is a rating.
+judges every action. The check fails if a game is missing or does not end naturally, if its replay differs in any
+recorded field, or if the agent ever failed to get an answer from the network. Nothing here is a rating.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+import magezero_agent
 from spellbench.arena import cli
 from spellbench.bench.run import rerun_games
 
@@ -26,8 +27,9 @@ BOARD = REPO / "benchmarks/pauper-ladder-v3/benchmark.json"
 
 def identity(image: str) -> tuple[str, str]:
     """The name and version the image recorded for its own configuration when it was built."""
-    text = subprocess.run(["docker", "run", "--rm", "--pull", "never", "--network", "none", "--entrypoint", "cat", image,
-                           "/opt/magezero/agent/IDENTITY"], check=True, capture_output=True, text=True).stdout
+    argv = magezero_agent.container(image)
+    text = subprocess.run([*argv[:-1], "--entrypoint", "cat", image, "/opt/magezero/agent/IDENTITY"], check=True,
+                          stdin=subprocess.DEVNULL, capture_output=True, text=True).stdout
     name, version = text.strip().split("\t")
     return name, version
 
@@ -56,18 +58,19 @@ def config(args: argparse.Namespace, name: str, version: str) -> dict:
     }
 
 
-def answers(directory: Path) -> dict:
-    """How the agent's logged decisions were answered: by the bot, by the kit's default, or after running out of time."""
-    tags, defaults, slowest = Counter(), Counter(), 0
-    for path in sorted(directory.glob("*.jsonl")):
+def answers(directory: Path, games: list[str]) -> dict:
+    """How the agent decided in these games, by its own logs: the ways, and each call to XMage or the network that failed."""
+    ways, failed, slowest = Counter(), Counter(), 0
+    for path in (path for game in games for path in directory.glob(f"{game}*.jsonl")):
         for line in path.open(encoding="utf-8"):
             row = json.loads(line)
-            if row["event"] == "decision":
-                tags[row["tag"]] += 1
-                slowest = max(slowest, row["ms"])
-                if row["tag"] != "bot":
-                    defaults[f"{row['kind']}: {row['path']}"] += 1
-    return {"answers": dict(tags), "defaults": dict(defaults.most_common()), "slowest_ms": slowest}
+            if row["event"] != "decision":
+                continue
+            ways[f"{row['tag']}: {row['path']}" + ("" if row["tag"] == "bot" else f" ({row['kind']})")] += 1
+            failed.update(f"{key}: {row[key]}" for key in ("runner_error", "cap") if key in row)
+            slowest = max(slowest, row["ms"])
+    return {"decisions": sum(ways.values()), "ways": dict(ways.most_common()), "failed_calls": dict(failed),
+            "slowest_ms": slowest}
 
 
 def main() -> int:
@@ -95,15 +98,17 @@ def main() -> int:
     run = Path(document["tournament_dir"])
     rows = [json.loads(line) for line in (run / "matches.jsonl").open(encoding="utf-8")]
     ends = Counter(f"{row['classification']}/{row['reason']}" for row in rows)
-    played = answers(args.out / "decisions")
-    # The replay writes its own decision logs beside the first ones, so the counts above come first.
+    played = answers(args.out / "decisions", [row["game_id"] for row in rows])
+    # The replay adds to the same decision logs, so the counts above come first.
     differences = rerun_games(run, placement=args.placement)
     report = {"image": args.image, "bot": {"name": name, "version": version}, "games": len(rows), "ends": dict(ends),
               **played, "replayed": len(rows), "replay_differences": differences}
     (args.out / "CHECK.json").write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8", newline="\n")
     print(json.dumps(report, indent=1))
-    natural = all(row["classification"] == "natural" for row in rows)
-    return 0 if rows and natural and not differences else 1
+    scheduled = 2 * document["pairs_per_matchup"] * len(document["matchups"])
+    good = (len(rows) == scheduled and all(row["classification"] == "natural" for row in rows) and not differences
+            and played["ways"].get("bot: priority_anchor", 0) > 0 and not played["failed_calls"])
+    return 0 if good else 1
 
 
 if __name__ == "__main__":

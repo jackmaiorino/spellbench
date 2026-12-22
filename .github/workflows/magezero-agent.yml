@@ -15,6 +15,10 @@ concurrency:
   group: magezero-agent-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
+defaults:
+  run:
+    shell: bash  # with pipefail
+
 jobs:
   image:
     runs-on: ubuntu-24.04
@@ -36,7 +40,7 @@ jobs:
           echo "SPELLBENCH_MAGEZERO_IMAGE=$image" >> "$GITHUB_ENV"
           mkdir out
           docker image inspect "$image" > out/image.json
-          docker run --rm --entrypoint sh "$image" -c 'cat /opt/magezero/agent/IDENTITY; cd /opt/magezero && sha256sum agent/mage-spellbench.jar agent/lib/*.jar agent/cards/db/* model/* server/*.py start.py' | tee out/contents.txt
+          docker run --rm --network none --entrypoint sh "$image" -c 'cat /opt/magezero/agent/IDENTITY; cd /opt/magezero && sha256sum agent/mage-spellbench.jar agent/lib/*.jar agent/cards/db/* model/* server/*.py start.py' | tee out/contents.txt
           echo "$image"
           docker image ls
       - name: Check its limits
