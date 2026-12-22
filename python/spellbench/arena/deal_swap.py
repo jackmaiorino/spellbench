@@ -1121,6 +1121,7 @@ def run_deal_swap(
             games=active_positions,
             environ=plan_env,
             reserve_bytes=unrated_reserve_bytes(env),
+            written=raw_active,
         )
 
         verify_files(launch_files)
