@@ -110,8 +110,10 @@ def test_the_check_counts_answers_and_failed_calls(tmp_path: Path) -> None:
         "decisions": 3, "ways": {"bot: priority_anchor": 2, "wrapper: fallback_declining:priority_failed (cast_spell)": 1},
         "slowest_ms": 90, "games_without_a_priority_choice": ["g-3", "g-4"]}
     assert answers(tmp_path, ["g-5"])["games_without_a_priority_choice"] == ["g-5"]
-    assert failures(tmp_path) == {"runner_error: HTTP 500": 2, "cap: runner_killed": 1, "runner_error: None": 1,
-                                  "path: fallback_declining:error:NullPointerException": 1}
+    assert failures(tmp_path) == {
+        "own_errors": {"failed to activate chosen ability": 1, "Error in unit tests": 1},
+        "failed_calls": {"runner_error: HTTP 500": 2, "cap: runner_killed": 1, "runner_error: None": 1,
+                         "path: fallback_declining:error:NullPointerException": 1}}
 
 
 def running() -> list[str]:

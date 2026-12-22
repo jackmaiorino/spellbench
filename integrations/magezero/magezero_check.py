@@ -24,8 +24,9 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 BOARD = REPO / "benchmarks/pauper-ladder-v3/benchmark.json"
 # Errors of the agent itself, after which it passes. The author's own build has them too, so they are how the agent plays and
-# not a failure. First: XMage cannot carry out its choice, such as a spell that it finds no way to pay for. Second: any error
-# in its simulated game. The one we traced: it cannot encode a spell on the stack whose target is gone.
+# not a failure; the check only says how many there were. First: XMage cannot carry out its choice, such as a spell that it
+# finds no way to pay for. Second: any error in its simulated game. The one we traced: it cannot encode a spell on the stack
+# whose target is gone.
 ITS_OWN = ("failed to activate chosen ability", "Error in unit tests")
 
 
@@ -77,12 +78,14 @@ def answers(directory: Path, games: list[str]) -> dict:
 
 
 def failures(directory: Path) -> dict:
-    """Each failure other than the agent's own errors, in every log here, wherever a row holds it."""
-    failed = Counter()
+    """The agent's own errors and every other failure, in every log here, wherever a row holds it."""
+    own, failed = Counter(), Counter()
 
     def count(part: dict) -> dict:
-        failed.update(f"{key}: {part[key]}" for key in ("runner_error", "cap")
-                      if key in part and not any(error in str(part[key]) for error in ITS_OWN))
+        for key in part.keys() & {"runner_error", "cap"}:
+            known = [error for error in ITS_OWN if error in str(part[key])]
+            own.update(known)
+            failed.update([] if known else [f"{key}: {part[key]}"])
         if ":error:" in str(part.get("path")):
             failed[f"path: {part['path']}"] += 1
         return part
@@ -90,7 +93,7 @@ def failures(directory: Path) -> dict:
     for path in directory.glob("*.jsonl"):
         for line in path.open(encoding="utf-8"):
             json.loads(line, object_hook=count)
-    return dict(failed)
+    return {"own_errors": dict(own), "failed_calls": dict(failed)}
 
 
 def main() -> int:
@@ -119,11 +122,11 @@ def main() -> int:
     rows = [json.loads(line) for line in (run / "matches.jsonl").open(encoding="utf-8")]
     ends = Counter(f"{row['classification']}/{row['reason']}" for row in rows)
     played = answers(args.out / "decisions", [row["game_id"] for row in rows])
-    # The replay adds to the same decision logs. The counts above come before it, and the failed calls after it.
+    # The replay adds to the same decision logs. The counts above come before it, and those of errors after it.
     differences = rerun_games(run, placement=args.placement)
     report = {"image": args.image, "bot": {"name": name, "version": version}, "games": len(rows), "ends": dict(ends),
               **played, "replayed": len(rows), "replay_differences": differences,
-              "failed_calls": failures(args.out / "decisions")}
+              **failures(args.out / "decisions")}
     (args.out / "CHECK.json").write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8", newline="\n")
     print(json.dumps(report, indent=1))
     scheduled = 2 * document["pairs_per_matchup"] * len(document["matchups"])

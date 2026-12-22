@@ -36,7 +36,7 @@ What to expect of it:
 - **Isolation:** the container has no network, no files of the host and no lasting disk, and runs as an ordinary user.
 - **Failure:** when the model answers with an error, or not within 10 seconds, the author's agent plays a default choice, and
   only its own log says so. `start.py` ends the container before such a choice is sent, so the game is a forfeit and not weak
-  play. With under 12 seconds for a choice, the agent's own time limit comes first, and its default counts.
+  play. With less than about 15 seconds for a choice, the agent's own time limit can come first, and its default counts.
 - **Default choices:** the agent does not support a few kinds of decision yet, such as some orderings and optional costs. It
   then declines or takes the first choice. It also passes when it cannot encode the position, such as one with a spell on the
   stack whose target is gone, and when XMage cannot carry out its choice, such as a spell that XMage finds no way to pay for.
