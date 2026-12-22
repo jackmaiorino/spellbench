@@ -34,8 +34,10 @@ The image makes two changes, neither to the network nor to how the agent uses it
 What to expect of it:
 
 - **Isolation:** the container has no network, no files of the host and no lasting disk, and runs as an ordinary user.
-- **Failure:** the author's agent answers with a default choice when the model does not reply. `start.py` ends the container
-  instead when the model server fails or is late, so the game is a forfeit and not weak play.
+- **Failure:** when the model answers with an error, or not within 10 seconds, the author's agent plays a default choice, and
+  only its own log says so. `start.py` ends the container before such a choice is sent, so the game is a forfeit and not weak
+  play. With under 12 seconds for a choice, the agent's own time limit comes first, and its default counts.
 - **Default choices:** the agent does not support a few kinds of decision yet, such as some orderings and optional costs. It
-  then declines or takes the first choice. `magezero_check.py` plays complete games, replays them and counts these.
+  then declines or takes the first choice. It also passes when XMage fails, or cannot carry out its choice, such as a spell
+  that XMage finds no way to pay for. `magezero_check.py` plays complete games, replays them and counts these.
 - **Training:** the network saw the opponent's hand in training and does not here, so expect it to play below its training level.
