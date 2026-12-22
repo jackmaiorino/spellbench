@@ -61,7 +61,7 @@
   "games": "15 rung matchups (7 rungs, band 3) plus 3 entrant matchups of chains-a-c4-u1048576 (Basilisk 2) against g115, oh2-r2s1-b512 and oh2-r2s1-b512-argmax: 18 blocks of 64 seat-swapped pairs, one pair per ordered pairing of the eight decks, 128 games a block, 2,304 games",
   "search_entrant": "oh2-r2s1-b512-s4a-16k-k4 is not deferred any more: its three blocks are this board's export blocks (export_blocks below, evaluation pauper-ladder-v3.1.0), played in one entrant-only committed run. The board lists it as pending until that run is published. Its placement on pauper-ladder-v2 is a record of that board and not a rating here.",
   "policy_entrant": "fmw120b-q3c-u0165248 (Basilisk 3) is placed against g115, oh2-r2s1-b512 and oh2-r2s1-b512-argmax in three base-form blocks, evaluation pauper-ladder-v3.0.0. It is not in export_blocks. Its V4-identity export and equality evidence are recorded under entrants below; bench prepare filled its evaluation identity and the three matchups.",
-  "magezero_entrant": "magezero-policy (MageZero P1, by Will Wroble) is placed against c12, gorge-ar8 and g115 in three base-form blocks, evaluation pauper-ladder-v3.0.0. The rungs were chosen before any game against them. The author's own unrated results (30 to 38% in same-deck games against g115) put it nearest c12 and gorge-ar8; the heuristic and g115 are about equally far, and g115 is the one the author also played. The eight same-deck pairs against g115 are descriptive only and no test of the author's result. Its image, sources and checks are recorded under entrants below.",
+  "magezero_entrant": "magezero-policy (MageZero P1, by Will Wroble) is placed against c12, gorge-ar8 and g115 in three base-form blocks, evaluation pauper-ladder-v3.0.0. The rungs were chosen before any game against them. The author's own unrated results (30 to 38% in same-deck games against g115, docs/spellbench/LOG.md at the agent's pin) put it nearest c12 and gorge-ar8; the heuristic and g115 are about equally far, and g115 is the one the author also played. The eight same-deck pairs against g115 are descriptive only and no test of the author's result. For these 384 games the validity unit asks 125 of 128 natural games and 63 of 64 pairs in each block, 373 of 384 for the entrant and 5 of 6 for each ordered deck pairing. Its image, sources and checks are recorded under entrants below.",
   "validity": "Enforced by code (unit spellbench-validity/v1 in benchmark.json, docs/design/2026-11-15-validity-unit.md). Every denominator is the scheduled count. Per block: at least 125 of 128 games natural and at least 63 of 64 pairs complete. Per bot: at least 97% of its scheduled games natural. Per ordered deck pairing over the run: at least 33 of 36 games natural (90%, one game always allowed). Forfeits of any cause, halts, truncations and games not played count against natural. `bench run` writes the verdict and the tables into the manifest. A failing run is published in full and revealed, is not rated, shows no rating, is excluded by its own record, and is never topped up or replaced: bench prepare does not schedule its matchups again under this evaluation. `bench compose` applies the unit again to the blocks it combines.",
   "number": "A rating is Elo against the reference bots over every ordered pairing of the eight decks. Unequal decks pull scores toward even, so the scale is this board's own: no v3 number is compared with a pauper-ladder-v2 or pauper-grid-v1 number. Per-deck ratings are not published (deck_slices false).",
   "infoset_off": {
@@ -340,7 +340,7 @@
    "evaluation_version": "pauper-ladder-v3.0.0",
    "image": {
     "id": "sha256:4408c9bd285ca1f9a38da581f4321ddac800d9ecbbd8811b0b3450c501292133",
-    "id_note": "as Docker shows it on the run host, whose image store names an image by its manifest",
+    "id_note": "the digest of the archive's image manifest, which Docker shows on the run host; that manifest names the config digest below, which Docker shows on the build runner",
     "id_on_the_build_runner": "sha256:88dac780bff0f2fb6c659ed3311393dd2c5661229f44f932a99ed33c394af755",
     "archive": "spellbench-magezero.tar.zst",
     "archive_sha256": "c246899957ca3798883aa42eeee6b67a9d53ff255c28586f5c7acb6b00ea4827",
@@ -368,16 +368,50 @@
     }
    },
    "settings": "entry mz: the greedy policy on one drawn position, no search, no mulligans, one CPU thread",
-   "decks": "the author's eight training lists equal this board's main decks card for card",
+   "decks": "the author's eight lists, Mage.MageZero/decks/Pauper-*.txt at the agent's pin, equal this board's main decks card for card",
+   "training": "P1's model card at the weights' revision: one network for this pool of eight decks, trained with the opponent's hand visible",
    "hosted_check": {
     "what": "one seat-swapped mirror pair per deck against the heuristic with this board's engine and clock, then every game replayed, in the run that built the image; no result was read as a rating",
-    "status": "must pass before this definition merges; its numbers are added with the dry run's"
+    "status": "The run is marked failed. Its check also demanded a priority choice by the agent in every game, and in two games the agent never had one: its hands held nothing it could play, and it only discarded. Commit 342dd928 corrects that rule, and these games pass the corrected check.",
+    "games": 16,
+    "ends": {
+     "natural/game_over": 16
+    },
+    "replayed": 16,
+    "replay_differences": 0,
+    "decisions": 1507,
+    "default_choices": 91,
+    "own_errors": {
+     "failed to activate chosen ability": 8
+    },
+    "own_errors_note": "of the agent itself, replays included; the author's build has them too",
+    "failed_calls": 0,
+    "slowest_decision_ms": 788
    },
-   "results_seen_before_the_run": "Two throwaway local games, both under random secrets and in no schedule of this board: one named only the winning seat, whose owner was not looked up; the other, a Wildfire mirror that the heuristic won, came up after the design was fixed. No other result was read.",
+   "results_seen_before_the_run": "By the operator's own account, two throwaway local games, both under random secrets and in no schedule of this board: one named only the winning seat, whose owner was not looked up; the other, a Wildfire mirror that the heuristic won, came up after the design was fixed. Then, with the design, the rungs and the image fixed, a comparison of replays showed whether the entrant had won 12 of the 384 dry-run games. No other result was read.",
    "dry_run": {
-    "status": "pending",
-    "endings": null,
-    "record": "Fill with endings only; do not record who won."
+    "what": "these three blocks under another secret, unrated, three games at once, before the commitment; read for endings, not for who won, with the exception under results_seen_before_the_run",
+    "images": "Games 0 to 180 ran on the image before the start-up fix, sha256:70b70df5eff68821865c264504820fb5750152e7f8575020642e5e1c38773d53, built from the same sources except for the model server's port. Games 181 to 383 ran on the image above. Ten games of the earlier image, replayed on the image above, gave the same ledger rows apart from the bot's ID.",
+    "endings": {
+     "scheduled": 384,
+     "total": 384,
+     "natural": 383,
+     "halted": 0,
+     "truncated": 0,
+     "forfeit": 1
+    },
+    "validity": "pass",
+    "forfeit": "Game 14, on the earlier image. The start-up poll of the model server on port 50052 was given that same port as its source port, reached itself, and the container ended: about one start in 800. The server now listens on 5052, below the ports that Linux gives to outgoing connections.",
+    "decisions": 43835,
+    "default_choices": 2093,
+    "own_errors": {
+     "failed to activate chosen ability - game failure": 41
+    },
+    "own_errors_note": "in 14 games; given the recorded messages of these games, the author's unchanged build shows them at the same steps",
+    "failed_calls": 0,
+    "slowest_decision_ms": 2339,
+    "clock_margins": "The four longest games, replayed four at once as in the rated run: engine answers within 17.0 of 120 seconds, decisions within 2.2 of 180.",
+    "start_up": "16 containers of the image above, four at once beside three dry-run games: hello within 3.4 of 120 seconds, game start within 12.7 of 60, first decision within 0.7 of 180."
    }
   }
  },
