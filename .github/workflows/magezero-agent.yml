@@ -110,7 +110,8 @@ jobs:
           mkdir adapter && git archive bb200773a49324c2d4fe172fa1a2132125a424b8 integrations/mtg_kernel | tar -x -C adapter
           uv run --no-sync python integrations/magezero/magezero_check.py --image "$image" --out check \
             --bridge built/magezero-engine/agent_bridge_v1 --catalog built/magezero-engine/catalog.json \
-            --adapter adapter/integrations/mtg_kernel
+            --adapter adapter/integrations/mtg_kernel \
+            --placement "main-pc=unavailable: a hosted check; computehost=unavailable: a hosted check; runpod=not_authorized: no paid compute; github-actions=used: a hosted check"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

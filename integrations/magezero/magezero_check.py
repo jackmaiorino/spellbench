@@ -81,7 +81,8 @@ def main() -> int:
     parser.add_argument("--opponents", nargs="+", default=["heuristic"], choices=["heuristic", "uniform", "first"])
     parser.add_argument("--pairs", type=int, default=1, help="seat-swapped pairs per deck")
     parser.add_argument("--workers", type=int, default=1)
-    parser.add_argument("--placement", default="local=used: check games")
+    parser.add_argument("--placement", default="main-pc=used: check games; computehost=unavailable: not used for checks; "
+                                               "runpod=not_authorized: no paid compute")
     args = parser.parse_args()
     args.out = args.out.resolve()
     args.out.mkdir(parents=True, exist_ok=False)
