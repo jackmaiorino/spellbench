@@ -1,4 +1,48 @@
-# Checking a home setup for the October FDN run
+# Playing this board at home
+
+- [Play new games](#play-new-games) on a build you make from public files. Start here.
+- [Replay the published games](#replay-the-published-games) exactly, if you have the archived original files.
+
+## Play new games
+
+You need x64 Linux, or x64 Windows with Git Bash, and `git`, `curl`, `tar` and uv 0.11.29 or newer. DraftZero's
+network also needs Docker with Linux containers. Allow 10 GB of disk and 8 GB of free memory for the setup.
+In bash, from the repository root:
+
+```bash
+bash engines/xmage/scripts/home.sh --out ~/fdn-home --gnn
+uv run --locked spellbench bench run ~/fdn-home/boards/try-gnn --unrated
+```
+
+The first command took 5 minutes on a 4-core hosted Linux machine. It downloads Java and Maven into that folder, builds
+the engine and stops unless it matches the reviewed one byte for byte. It then prepares the card database, the bots,
+the network's container image and two boards. If it stops, run it again: finished steps are kept.
+
+The second plays one deck, 6 games, which took 20 minutes there. The games land in `~/fdn-home/boards/try-gnn/runs/`.
+Without `--gnn` you need no Docker: the boards are then `try` and `full`, with the random and heuristic bots only.
+
+`full-gnn` plays all sixteen decks, 384 games. A run that long needs a note of where it plays:
+
+```bash
+uv run --locked spellbench bench run ~/fdn-home/boards/full-gnn --unrated \
+  --placement "main-pc=used: my machine; computehost=unavailable: none; runpod=unavailable: none"
+```
+
+It plays one game at a time and needs about 15 hours at that machine's speed. With 3 cores and 4 GB of memory for each
+game, you can raise `workers` in that board's `benchmark.json`.
+
+- **Disk:** a run refuses to start unless 60 GiB would stay free. For unrated runs,
+  `export SPELLBENCH_DISK_RESERVE_GIB=10` lowers that.
+- **Paths:** the boards read them from `boards/local.json`. Environment variables with the same names win, so use a new
+  shell if you followed the replay steps below.
+- **Updates:** after updating Spellbench, delete `model-inputs`, `model-build` and `boards` in that folder and run `home.sh`
+  again. Your games are in `boards/*/runs`: move them out first if you want to keep them.
+- **Your own bot:** add it to a board's `bots` as a [remote seat](../../docs/remote-seats.md#try-it-on-one-machine).
+
+These results are unrated. The engine is the published one, but Java, the bots and the container are your own builds, so
+do not compare them with the published ratings.
+
+## Replay the published games
 
 Use a current Spellbench checkout for the [unrated replay tool](../../docs/deal-swap.md).
 The [published run](runs/2026-10-29-2/manifest.json) fixes the Windows executable
@@ -6,7 +50,7 @@ and engine file hashes. A new local build can be useful for development, but
 it cannot reproduce those pins unless its bytes match. The source tree
 contains neither the compiled runtime nor the original Docker image.
 
-## Recover the launch scripts
+### Recover the launch scripts
 
 In PowerShell at the repository root, choose an empty work directory outside
 the checkout. The archive preserves the original bytes and leaves your branch
@@ -28,7 +72,7 @@ Use absolute paths. Environment values override the ignored
 `benchmarks/local.json` file. Use forward slashes or escape backslashes in JSON.
 Replace the example locations below with the locations of your archived inputs.
 
-## Check the engine first
+### Check the engine first
 
 Even the two built-in bots use the model build's kit overlay. The original
 engine needs a JDK 23.0.1 distribution, the engine's complete `lib` directory
@@ -78,7 +122,7 @@ output directory and enough capacity for the standard launch guard.
 uv run --locked spellbench deal-swap benchmarks/fdn-draftzero-v1/runs/2026-10-29-2 --games 0 --matchup uniform,heuristic --workers 1 --out "$job/anchors-0"
 ```
 
-## Add DraftZero
+### Add DraftZero
 
 The model build must include its original `BUILD.json` (SHA-256
 `b99135cddeeae277dc02b931c5c0afc86a4b44104d5067c8304f1a650dd056d6`)

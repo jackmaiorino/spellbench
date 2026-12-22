@@ -25,13 +25,31 @@ The module needs only the Python standard library. You can install spellbench, o
 
 1. Make a certificate. Self-signed is fine, because the host pins its fingerprint:
    `openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout key.pem -out cert.pem -days 365 -subj /CN=spellbench-seat`
+   (in Git Bash write `//CN=spellbench-seat`, or it turns the name into a path)
 2. Make a token and keep it private: `python -m spellbench.remote_seat token > seat.token`
 3. Print the certificate's pin: `python -m spellbench.remote_seat fingerprint cert.pem`
 4. Serve your bot. The command after `--` is any protocol v2 agent that speaks NDJSON on stdin and stdout:
-   `python -m spellbench.remote_seat serve --listen 0.0.0.0:7443 --cert cert.pem --key key.pem --token-file seat.token --max-games 4 -- python my_bot.py`
-5. Send the maintainer the endpoint (`host:port`) and the pin. Send the token over a private channel. Set `--max-games` at least as high as the board's worker count, because games past it are refused as busy, and a refusal is a forfeit.
+   `python -m spellbench.remote_seat serve --listen 0.0.0.0:7443 --cert cert.pem --key key.pem --token-file seat.token --max-games 8 -- python my_bot.py`
+5. Send the maintainer the endpoint (`host:port`) and the pin. Send the token over a private channel. Set `--max-games` to at least twice the board's worker count: a bot that plays itself needs two places in one game, and a finished game keeps its place until the bot exits. Games past the limit are refused as busy, and a refusal is a forfeit.
 
-Test locally first with `spellbench run` against the builtins, using the relay as your bot's command, before asking for a rated entry.
+### Try it on one machine
+
+Play the builtins this way before you ask for a rated entry. The arena never starts a stranger's program itself, so your own bot needs a remote seat even here. Serve it on `127.0.0.1:7443` as above, then copy `examples/quickstart.json` to `my-config.json`, give it a `tournament_dir` of its own (a run never overwrites another) and add your bot to its `bots`:
+
+```json
+{"name": "my-bot", "version": "0.1.0", "type": "subprocess",
+ "command": ["${SPELLBENCH_REMOTE_SEAT}", "-m", "spellbench.remote_seat", "relay", "--endpoint", "127.0.0.1:7443",
+             "--server-sha256", "<the pin from step 3>", "--token-file", "<full path>/seat.token"]}
+```
+
+In a second terminal, in the Spellbench checkout:
+
+```bash
+export SPELLBENCH_REMOTE_SEAT="$(uv run python -c 'import sys; print(sys.executable)')"
+uv run spellbench run my-config.json
+```
+
+A benchmark folder works the same with `spellbench bench run <folder> --unrated`. Its bots also need a `display`, for example `{"label": "My bot", "author": "me", "description": "My first bot.", "url": null}`.
 
 ## For the operator
 

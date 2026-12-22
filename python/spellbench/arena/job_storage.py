@@ -55,7 +55,8 @@ def tree_bytes(root: Path) -> int:
 
 
 class JobStorageGuard:
-    def __init__(self, settings, *, environ, paths=()):
+    def __init__(self, settings, *, environ, paths=(), reserve_bytes=RESERVE_BYTES):
+        self.reserve_bytes = reserve_bytes
         self.settings = validate_settings(settings)
         if self.settings is None:
             raise ValueError("whole-job storage settings are required")
@@ -79,8 +80,8 @@ class JobStorageGuard:
         if max(actual, self.projected) > self.settings["cap_bytes"]:
             raise ThroughputError("whole-job storage exceeds its declared cap")
         remaining = max(0, self.projected - actual)
-        if shutil.disk_usage(self.root).free - remaining < RESERVE_BYTES:
-            raise ThroughputError("whole-job storage would breach the 60 GiB reserve")
+        if shutil.disk_usage(self.root).free - remaining < self.reserve_bytes:
+            raise ThroughputError(f"whole-job storage would breach the {self.reserve_bytes // 2**30} GiB reserve")
         return actual
 
     def rebase(self):
@@ -105,7 +106,8 @@ class JobStorageGuard:
         receipt = {"schema": "spellbench-whole-job-storage/v1", "actual_bytes": actual,
                    "projected_bytes": self.projected, "cap_bytes": self.settings["cap_bytes"],
                    "peak_game_growth_bytes": self.peak_game_growth,
-                   "reserve_bytes": RESERVE_BYTES, "includes": ["logs", "qualification", "staging", "pins", "recovery"]}
+                   "reserve_bytes": self.reserve_bytes,
+                   "includes": ["logs", "qualification", "staging", "pins", "recovery"]}
         target = self.root / "storage-reconciliation.json"
         temporary = target.with_suffix(".tmp")
         temporary.write_text(json.dumps(receipt, sort_keys=True) + "\n", encoding="utf-8")

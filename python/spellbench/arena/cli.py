@@ -6,7 +6,8 @@
   (never: it has no commitment proof, Decision 3) and its allocation. The
   launch guard plans it first (Decision 10): a substantial run needs the
   placement note, the evidence file sits beside the run directory, and a
-  run that would breach the 60 GiB disk reserve is refused.
+  run that would breach the 60 GiB disk reserve is refused. Unrated runs may
+  keep less: ``SPELLBENCH_DISK_RESERVE_GIB`` is the reserve in whole GiB.
 - ``spellbench validate TOURNAMENT_DIR``: verify every manifest digest and
   re-derive the leaderboard (every rating) from the match ledger, comparing
   bytes.
@@ -59,6 +60,7 @@ included), 2 usage.
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 from typing import Any, Sequence
@@ -69,6 +71,7 @@ from ..errors import ValidationError
 from ..run_secret import RunSecret
 from ..wire import strict_json_loads
 from . import runner, store
+from .machine import unrated_reserve_bytes
 from .throughput import ThroughputError
 from .validate import REVEAL_REASONS, validate_tournament_dir
 
@@ -142,18 +145,27 @@ def _cmd_run(argv: Sequence[str]) -> int:
     if len(argv) not in (1, 3) or (len(argv) == 3 and argv[1] != "--placement"):
         print("usage: spellbench run CONFIG.json [--placement TEXT]", file=sys.stderr)
         return 2
-    from ..bench.run import EVIDENCE_NAME, plan_for, run_files  # arena never imports bench at module level (R3-4)
+    from ..bench import definition  # arena never imports bench at module level (R3-4)
+    from ..bench.run import EVIDENCE_NAME, _placeholders, plan_for, run_files
 
     config = _load_config(Path(argv[0]))
+    # ${NAME} resolves as on a board: from the environment, then from benchmarks/local.json.
+    values = definition.placeholder_values(_placeholders(config), definition.load_local_values(Path("benchmarks")),
+                                           os.environ)
+
+    def resolve(text: str) -> str:
+        return definition.substitute(text, values)
+
+    executed = runner.executed_config(config, resolve)
     directory = Path(config.tournament_dir)
     if directory.exists():  # a published run is refused before the guard plays a qualification game
         store.prepare_tournament_dir(directory, allowed=(store.COMMITMENT_NAME,))
     # The launch guard plans the run (Decision 10), its evidence beside the run directory; nothing is pinned. A
     # fresh secret per run (spec 11.6), and no commitment proof, so the run is unrated (Decision 3).
-    allocation = plan_for(config, placement=argv[2] if len(argv) == 3 else None,
+    allocation = plan_for(executed, placement=argv[2] if len(argv) == 3 else None,
                           evidence=directory.parent / EVIDENCE_NAME, volumes={"run_dir": directory.parent},
-                          files=run_files(config))
-    summary = runner.run_tournament(config, run_secret=RunSecret.generate(), allocation=allocation)
+                          files=run_files(executed), reserve_bytes=unrated_reserve_bytes(os.environ), written=config)
+    summary = runner.run_tournament(config, run_secret=RunSecret.generate(), allocation=allocation, resolve=resolve)
     print(f"tournament published: {summary.tournament_dir}")
     _print_games(summary)
     print(f"status: {summary.status} ({'rated' if summary.rated else 'unrated'})")

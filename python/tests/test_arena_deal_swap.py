@@ -862,6 +862,16 @@ def test_launch_guard_disk_reserve_and_file_pin_verification(
     assert tamper_marker["error_type"] == "PinningError"
 
 
+def test_a_replay_may_keep_a_smaller_reserve(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    run_dir = tmp_path / "run"
+    run(make_config(run_dir, [builtin("heuristic"), builtin("first")], decks=("Echo", "Echo"), pairs=1,
+                    include_self_play=False))
+    roomy_machine(monkeypatch, free=lambda _path: 40 * 2**30)
+    result = deal_swap.run_deal_swap(run_dir, out_dir=tmp_path / "out",
+                                     environ={**os.environ, "SPELLBENCH_DISK_RESERVE_GIB": "5"})
+    assert result.failed_replays == 0
+
+
 def test_failed_replay_end_to_end_and_interrupted_replay_marker(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

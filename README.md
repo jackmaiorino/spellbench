@@ -41,10 +41,15 @@ engine from the test suite. `validate` rechecks every digest and re-derives
 every rating from the match ledger. A local try reports
 `status: complete (unrated)`; a published rating needs the benchmark flow below.
 
+A run refuses to start unless 60 GiB of disk would stay free. For unrated runs
+set `SPELLBENCH_DISK_RESERVE_GIB` to a smaller whole number.
+
 ## Real engines
 
 Any executable that serves the environment role works. Check it first:
 `uv run spellbench conformance engine --format pauper-bo1 --deck Burn -- path/to/engine`.
+To play real Foundations decks on XMage at home, against a neural bot if you
+have Docker, follow [these steps](benchmarks/fdn-draftzero-v1/LOCAL.md).
 The mtg-kernel example expects `agent_bridge_v2` in a sibling checkout.
 The XMage bridge and hosted Luna integration have their own build and
 verification instructions under `engines/xmage/` and `docs/llm-rated-entry.md`.
@@ -65,8 +70,8 @@ def choose(decision):
 raise SystemExit(serve(choose=choose, name="my-bot", version="0.1.0"))
 ```
 
-Enter it in a config's `bots` list as
-`{"name": "my-bot", "version": "0.1.0", "type": "subprocess", "command": ["python", "my_bot.py"]}`.
+The arena starts only its own projects' bots directly. Yours joins through a
+[remote seat](docs/remote-seats.md#try-it-on-one-machine), even on your own machine.
 
 No dependencies are needed: `examples/minimal_bot.py` is a complete bot in
 15 lines of standard-library Python. Answers are strict JSON: integers only,
