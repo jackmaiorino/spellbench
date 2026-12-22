@@ -3,8 +3,9 @@
     uv run python integrations/magezero/magezero_check.py --image sha256:ID --bridge agent_bridge_v1 --catalog CATALOG.json --out DIR
 
 One seat-swapped mirror per deck against the heuristic, with the engine, decks and clock of pauper-ladder-v3. The arena
-judges every action. The check fails if a game is missing, does not end naturally or has no priority choice by the agent, if
-its replay differs in any recorded field, or if a call to XMage or the network ever failed. Nothing here is a rating.
+judges every action. The check fails if a game is missing or does not end naturally, if the agent decided nothing in a game or
+never chose a play in one that offered it any, if a replay differs in any recorded field, or if a call to XMage or the network
+ever failed. Nothing here is a rating.
 """
 
 from __future__ import annotations
@@ -23,11 +24,13 @@ from spellbench.bench.run import rerun_games
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 BOARD = REPO / "benchmarks/pauper-ladder-v3/benchmark.json"
+PLAYS = {"activate_ability", "activate_mana_ability", "cast_spell", "play_land"}  # what a player with priority may choose
 # Errors of the agent itself, after which it passes. The author's own build has them too, so they are how the agent plays and
 # not a failure; the check only says how many there were. First: XMage cannot carry out its choice, such as a spell that it
 # finds no way to pay for. Second: any error in its simulated game. The one we traced: it cannot encode a spell on the stack
 # whose target is gone.
-ITS_OWN = ("failed to activate chosen ability", "Error in unit tests")
+ITS_OWN = ("java.lang.IllegalStateException: failed to activate chosen ability - game failure",
+           "java.lang.IllegalStateException: Error in unit tests")
 
 
 def identity(image: str) -> tuple[str, str]:
@@ -71,10 +74,12 @@ def answers(directory: Path, games: list[str]) -> dict:
         rows = [row for row in rows if row["event"] == "decision"]
         ways.update(f"{row['tag']}: {row['path']}" + ("" if row["tag"] == "bot" else f" ({row['kind']})") for row in rows)
         slowest = max([slowest, *(row["ms"] for row in rows)])
-        if not any(row["path"] == "priority_anchor" for row in rows):
+        # With mana abilities alone on offer, the agent passes without its network. A hand without a land may offer nothing.
+        plays = {row["path"] for row in rows if row["kind"] in PLAYS} - {"mana_only_pass"}
+        if not rows or plays and "priority_anchor" not in plays:
             without.append(game)
     return {"decisions": sum(ways.values()), "ways": dict(ways.most_common()), "slowest_ms": slowest,
-            "games_without_a_priority_choice": without}
+            "games_without_its_own_play": without}
 
 
 def failures(directory: Path) -> dict:
@@ -83,9 +88,10 @@ def failures(directory: Path) -> dict:
 
     def count(part: dict) -> dict:
         for key in part.keys() & {"runner_error", "cap"}:
-            known = [error for error in ITS_OWN if error in str(part[key])]
-            own.update(known)
-            failed.update([] if known else [f"{key}: {part[key]}"])
+            if key == "runner_error" and part[key] in ITS_OWN:
+                own[part[key]] += 1
+            else:
+                failed[f"{key}: {part[key]}"] += 1
         if ":error:" in str(part.get("path")):
             failed[f"path: {part['path']}"] += 1
         return part
@@ -131,7 +137,7 @@ def main() -> int:
     print(json.dumps(report, indent=1))
     scheduled = 2 * document["pairs_per_matchup"] * len(document["matchups"])
     good = (len(rows) == scheduled and all(row["classification"] == "natural" for row in rows) and not differences
-            and not played["games_without_a_priority_choice"] and not report["failed_calls"])
+            and not played["games_without_its_own_play"] and not report["failed_calls"])
     return 0 if good else 1
 
 
