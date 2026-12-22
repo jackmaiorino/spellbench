@@ -372,7 +372,7 @@
    "training": "P1's model card at the weights' revision: one network for this pool of eight decks, trained with the opponent's hand visible",
    "hosted_check": {
     "what": "one seat-swapped mirror pair per deck against the heuristic with this board's engine and clock, then every game replayed, in the run that built the image; no result was read as a rating",
-    "status": "The run is marked failed. Its check also demanded a priority choice by the agent in every game, and in two games the agent never had one: its hands held nothing it could play, and it only discarded. Commit 342dd928 corrects that rule, and these games pass the corrected check.",
+    "status": "The run is marked failed. Its check also demanded a priority choice by the agent in every game, and in two games the agent never had one: its hands held nothing it could play, and it only discarded. Pull request 384 corrects that rule, and these games pass the corrected check.",
     "games": 16,
     "ends": {
      "natural/game_over": 16

@@ -29,9 +29,7 @@ REPO = Path(__file__).resolve().parents[2]
 BOARD = REPO / "benchmarks" / "pauper-ladder-v3"
 SEARCH_ENTRANT = "oh2-r2s1-b512-s4a-16k-k4"
 POLICY_ENTRANT = "fmw120b-q3c-u0165248"
-MAGEZERO = "magezero-policy"
 RUNGS = ["uniform", "heuristic", "c12", "gorge-ar8", "g115", "oh2-r2s1-b512", "oh2-r2s1-b512-argmax"]
-MAGEZERO_RUNGS = ["c12", "gorge-ar8", "g115"]  # near the author's own unrated results
 
 
 # ---------------- the committed board ----------------
@@ -45,25 +43,24 @@ def test_the_board_plays_every_ordered_pairing_in_every_block() -> None:
     assert benchmark.engine_command[1] == "${MTG_KERNEL_V2_ENGINE}"
     assert len(benchmark.deck_pool) == 8 and benchmark.evaluation_version == "pauper-ladder-v3.0.0"
     board = panel.full_config(benchmark)
-    # Fifteen rung blocks (seven rungs, band 3) and three for each of the four entrants: 27 blocks of 64 pairs.
+    # Fifteen rung blocks (seven rungs, band 3) and three for each of the three entrants: 24 blocks of 64 pairs.
     played = {frozenset(pair) for pair in board.matchups}
     rungs = {frozenset((a, RUNGS[j])) for i, a in enumerate(RUNGS) for j in range(i + 1, min(len(RUNGS), i + 4))}
-    assert len(rungs) == 15 and rungs <= played and len(played) == 27  # each rung against the three above it
-    entrants = {**dict.fromkeys(("chains-a-c4-u1048576", POLICY_ENTRANT, SEARCH_ENTRANT), RUNGS[-3:]),
-                MAGEZERO: MAGEZERO_RUNGS}
-    assert played - rungs == {frozenset((entrant, rung)) for entrant, met in entrants.items() for rung in met}
-    # Each form schedules its own blocks only: 24 without the export, 3 with it.
+    assert len(rungs) == 15 and rungs <= played and len(played) == 24  # each rung against the three above it
+    entrants = ("chains-a-c4-u1048576", POLICY_ENTRANT, SEARCH_ENTRANT)
+    assert played - rungs == {frozenset((entrant, rung)) for entrant in entrants for rung in RUNGS[-3:]}
+    # Each form schedules its own blocks only: 21 without the export, 3 with it.
     base, export = board.as_form("base"), board.as_form("export")
     assert {frozenset(pair) for pair in export.matchups} == {frozenset((SEARCH_ENTRANT, rung)) for rung in RUNGS[-3:]}
     assert {frozenset(pair) for pair in base.matchups} == played - {frozenset(pair) for pair in export.matchups}
     # Each form's roster is its own: the base form does not hold the search entrant, which needs the export.
-    assert [bot.name for bot in base.bots] == [*RUNGS, "chains-a-c4-u1048576", POLICY_ENTRANT, MAGEZERO]
+    assert [bot.name for bot in base.bots] == [*RUNGS, "chains-a-c4-u1048576", POLICY_ENTRANT]
     assert [bot.name for bot in export.bots] == [*RUNGS, SEARCH_ENTRANT]
-    assert set(base.ladder.entrants) == {"chains-a-c4-u1048576", POLICY_ENTRANT, MAGEZERO}
+    assert set(base.ladder.entrants) == {"chains-a-c4-u1048576", POLICY_ENTRANT}
     assert set(export.ladder.entrants) == {SEARCH_ENTRANT}
     assert base.engine_command[1] == "${MTG_KERNEL_V2_ENGINE}" and "x_kernel_infoset_v1" not in base.extensions
     assert export.engine_command[1] == "${MTG_KERNEL_V2_INFOSET_ENGINE}" and "x_kernel_infoset_v1" in export.extensions
-    for config, blocks in ((base, 24), (export, 3)):
+    for config, blocks in ((base, 21), (export, 3)):
         games = schedule(config, TEST_RUN_SECRET)
         assert len(games) == blocks * 128
         # The search entrant sits in every game of the export form and in none of the base form.
@@ -113,23 +110,6 @@ def test_the_policy_entrant_uses_the_base_form() -> None:
         assert phrase in description
 
 
-def test_magezero_is_one_sealed_image_on_the_base_form() -> None:
-    raw = json.loads((BOARD / "benchmark.json").read_bytes())
-    benchmark = definition.load_benchmark(BOARD)
-    entrant = next(bot for bot in raw["bots"] if bot["name"] == MAGEZERO)
-    assert benchmark.ladder.entrants[MAGEZERO] == tuple(MAGEZERO_RUNGS)
-    assert MAGEZERO not in benchmark.export_blocks.bots
-    receipt = json.loads((BOARD / "ENGINE-AUDITS.json").read_bytes())["entrants"][MAGEZERO]
-    image = receipt["image"]["id"]
-    # The launcher runs this image by its ID, without network or host files; the image holds the weights.
-    assert entrant["command"] == ["${PYTHON}", "${MAGEZERO_AGENT}", "--image", image]
-    assert entrant["resources"] == {"cpus": 2, "memory_mb": 5120, "gpu": False, "engine_cpus": 1}
-    dockerfile = (REPO / "integrations/magezero/Dockerfile").read_text(encoding="utf-8")
-    for pin in receipt["sources"].values():
-        assert pin["pin"] in dockerfile
-    assert "no search" in entrant["display"]["description"]
-
-
 def test_the_search_entrants_blocks_are_export_blocks_and_the_published_blocks_keep_their_contract() -> None:
     raw = json.loads((BOARD / "benchmark.json").read_bytes())
     benchmark = definition.load_benchmark(BOARD)
@@ -143,9 +123,7 @@ def test_the_search_entrants_blocks_are_export_blocks_and_the_published_blocks_k
     assert export.extensions == (*benchmark.extensions, "x_kernel_infoset_v1")
     assert export.evaluation_engine_identity and export.evaluation_engine_identity != benchmark.evaluation_engine_identity
     assert all("evaluation_identity" in bot for bot in raw["bots"])
-    # MageZero's three blocks are the only ones not played yet.
-    assert {frozenset(pair) for pair in raw["evaluation_matchups"]} == {frozenset((MAGEZERO, rung)) for rung in MAGEZERO_RUNGS}
-    assert set(raw["evaluation_targets"]) == {MAGEZERO, *MAGEZERO_RUNGS}
+    assert "evaluation_matchups" not in raw and raw["evaluation_targets"] == []
     run = TournamentConfig.from_json(store.read_json(BOARD / "runs" / "2026-11-17" / "config.json"))
     assert run.export_blocks is None and run.evaluation_version == "pauper-ladder-v3.1.0"
     assert run.extensions == export.extensions and run.evaluation_engine_identity == export.evaluation_engine_identity
