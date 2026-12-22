@@ -4,8 +4,8 @@
 
 One seat-swapped mirror per deck against the heuristic, with the engine, decks and clock of pauper-ladder-v3. The arena
 judges every action. The check fails if a game is missing or does not end naturally, if the agent decided nothing in a game or
-never chose a play in one that offered it any, if a replay differs in any recorded field, or if a call to XMage or the network
-ever failed. Nothing here is a rating.
+never asked its network in one that offered it a play, if a replay differs in any recorded field, or if a call to XMage or the
+network ever failed. The agent's own two errors, named below, are counted and allowed. Nothing here is a rating.
 """
 
 from __future__ import annotations
@@ -20,11 +20,12 @@ from pathlib import Path
 import magezero_agent
 from spellbench.arena import cli
 from spellbench.bench.run import rerun_games
+from spellbench.candidates import PRIORITY_KINDS
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 BOARD = REPO / "benchmarks/pauper-ladder-v3/benchmark.json"
-PLAYS = {"activate_ability", "activate_mana_ability", "cast_spell", "play_land"}  # what a player with priority may choose
+PLAYS = {*PRIORITY_KINDS} - {"pass"}  # the log names the first of these that a decision offered
 # Errors of the agent itself, after which it passes. The author's own build has them too, so they are how the agent plays and
 # not a failure; the check only says how many there were. First: XMage cannot carry out its choice, such as a spell that it
 # finds no way to pay for. Second: any error in its simulated game. The one we traced: it cannot encode a spell on the stack
