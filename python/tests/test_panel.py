@@ -15,7 +15,7 @@ from spellbench.arena.validate import validate_tournament_dir
 from spellbench.bench import definition, panel
 from spellbench.bench.run import _launch_files, run_benchmark, GuardError
 from spellbench.run_secret import RunSecret
-from spellbench.site.build import build_site
+from spellbench.site.build import SiteError, build_site
 
 from arena_helpers import FAKE_ENGINE, TEST_PROOF, small_allocation, builtin, subprocess_bot, roomy_machine
 
@@ -228,6 +228,18 @@ def test_site_labels_indirect_ratings_and_exports_validated_sources(completed, t
     assert "reference panel" in (site / "index.html").read_text(encoding="utf-8")
     assert "reference panel" in (site / "models.html").read_text(encoding="utf-8")
     assert validate_tournament_dir(site / "b" / directory.name / "run") == []
+    # Validating in worker processes gives the same site, and refuses a broken snapshot in the same words.
+    build_site(tmp_path, tmp_path / "again", workers=2)
+    assert {path.relative_to(tmp_path / "again"): path.read_bytes() for path in (tmp_path / "again").rglob("*") if path.is_file()} == {
+        path.relative_to(site): path.read_bytes() for path in site.rglob("*") if path.is_file()}
+    broken = directory / "snapshots" / "2026-10-02" / "LEADERBOARD.md"
+    broken.write_bytes(broken.read_bytes() + b"\n")
+    refusals = []
+    for workers in (1, 2):
+        with pytest.raises(SiteError) as refused:
+            build_site(tmp_path, site, workers=workers)
+        refusals.append(str(refused.value))
+    assert refusals[0] == refusals[1] and "2026-10-02" in refusals[0]
 
 
 def test_cli_uses_the_guarded_launcher_and_composes_an_unrated_preview(completed, tmp_path, monkeypatch, capsys):

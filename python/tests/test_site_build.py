@@ -793,11 +793,30 @@ def test_this_repositorys_top_table_is_its_headline_boards_latest_rated_snapshot
     assert {"fmw120b-q3c-u0165248", "magezero-policy"} <= {row.name for row in table.rows if not row.reference}
 
 
+def test_validating_several_runs_at_once_changes_no_warning_and_no_refusal(copy_tree: Path, tmp_path: Path) -> None:
+    (copy_tree / "alpha" / "runs" / "2026-12-31").mkdir()  # an unfinished run: a warning
+    built = [build_site(copy_tree, tmp_path / str(workers), workers=workers) for workers in (1, 2)]
+    assert built[0] == built[1] != []
+    assert _files(tmp_path / "1") == _files(tmp_path / "2")
+    for name in ("alpha", "beta"):
+        ledger = next((copy_tree / name).glob("runs/*/matches.jsonl"))
+        ledger.write_bytes(ledger.read_bytes() + b"\n")
+    refusals = []
+    for workers in (1, 2):
+        with pytest.raises(SiteError) as refused:
+            build_site(copy_tree, tmp_path / "refused", workers=workers)
+        refusals.append(str(refused.value))
+    assert refusals[0] == refusals[1] and all(f"  {name} runs/" in refusals[0] for name in ("alpha", "beta"))
+    assert not (tmp_path / "refused").exists()
+
+
 def test_the_cli_builds_the_site(tree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     out = tmp_path / "site"
     assert cli.main(["site", str(tree), str(out)]) == 0
     assert "site built" in capsys.readouterr().out
-    assert cli.main(["site", str(tree)]) == 2
+    assert cli.main(["site", str(tree), str(out), "--jobs", "2"]) == 0
+    for wrong in ([], [str(out), "--jobs"], [str(out), "--jobs", "0"], [str(out), "--jobs", "two"], [str(out), "--job", "2"]):
+        assert cli.main(["site", str(tree), *wrong]) == 2
 
 
 def _publish(root: Path, value: dict[str, Any], **kwargs: Any) -> Path:
