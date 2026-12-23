@@ -76,7 +76,8 @@
     "differences": 0
    }
   },
-  "not_in_this_board": "The Terror deck and mulligans (a later version). The rated game still asks a player to order cards that reach the graveyard together; the pinned bridge has no option to remove that prompt, and training does not ask it."
+  "not_in_this_board": "The Terror deck and mulligans (a later version). The rated game still asks a player to order cards that reach the graveyard together; the pinned bridge has no option to remove that prompt, and training does not ask it.",
+  "basilisk5_entrant": "fmw120b-q3c-d1-l1-u1347680 (Basilisk 5) is placed against g115, oh2-r2s1-b512 and oh2-r2s1-b512-argmax in three base-form blocks, evaluation pauper-ladder-v3.0.0, the same three as Basilisk 3. It is not in export_blocks. Its files, the match that chose it and its dry run are recorded under entrants below."
  },
  "audits": {
   "history_two_world": {
@@ -434,6 +435,64 @@
     "failed_calls": 0,
     "slowest_decision_ms": 2127,
     "clock_margins": "The four longest games, replayed four at once: engine answers within 37.6 of 120 seconds, decisions within 2.1 of 180."
+   }
+  },
+  "fmw120b-q3c-d1-l1-u1347680": {
+   "evaluation_version": "pauper-ladder-v3.0.0",
+   "chosen_by": {
+    "what": "A read declared in advance: this network against Basilisk 4 on the trainer's own engine, set to the board's rules (seven-card hands kept, no action windows, default engine rules), every ordered pairing of the eight decks, each deal played twice with the networks swapped. Unrated and not on this board, whose engine also asks about a forced choice (X = 0 for Nyxborn Hydra).",
+    "games": 6144,
+    "score_against_basilisk_4": 0.5311,
+    "interval_95": [
+     0.5228,
+     0.5392
+    ],
+    "record": "collab LANES/best-bots-ladder-20261223 (DECLARATION.md, result/ladder-result.json)",
+    "result_sha256": "0a44a70b8679ec50e983d0610df8a6ddf3501596b56b5fd1d2cd30d7038b9649"
+   },
+   "conversion": {
+    "what": "The chain's sealed container decoded to the v1 JSON form, without the top-level member collection_policy_lag_v1 (metadata about the last update, not covered by the state digest and newer than the board's scorer), then the two feature-identity digests replaced by the board's V4 ones, as for Basilisk 3.",
+    "tool": "collab LANES/best-bots-ladder-20261223/tool/convert_checkpoint.py; on Basilisk 3 its output equals the reviewed Rust exporter's recorded file byte for byte",
+    "receipt_sha256": "e980d46b73159af7a10d5b3ac37a408f4f1a315d60479bdbb5ff527d4eabb55f",
+    "input_container_sha256": "8c67e024069fb85de8cc5f047980d626f7317cf04c0aeedfb9944e1014550daa",
+    "v1_json_sha256": "1dba44b49117daa1300ba1a05ffe01bec61749a4c436b82c3e868c49236a6bc2",
+    "output_checkpoint_sha256": "ac8c4558ae936bf284fd2f2c78d44cb3e2825e194b3cc9eb756471d347369a64",
+    "state_sha256_before_and_after": "da42b9dc1bce22267a5f2cc72256e321be25dafb40f56220e55f0df62fbed80c",
+    "parameter_bytes_sha256": "e293167fee7928524049e5c65eec82544269f0635185b450f48c8f7ce1541fba",
+    "changed_members_exactly": [
+     "feature_contract_digest",
+     "feature_encoding_digest"
+    ],
+    "differing_bytes": 121
+   },
+   "equality_evidence": {
+    "this_file_is_the_one_measured": "The converted V4 file entered here is the file that played the 6,144 games above.",
+    "not_repeated": "The comparison of V4 with V7 rows (21,741 of 21,741 board rows equal) and the check of the forced X = 0 choices were made on Basilisk 3 only (its record above). They were not made for this network, whose conversion changed no parameter."
+   },
+   "pinned_scorer": {
+    "file": "spellbench_scorer_v1.exe",
+    "sha256": "b7deed4df80431f446176d20f469449f1dbf133caa7d6de3c14c7db9840ebb76",
+    "pin": "pinned_files.spellbench_scorer_v1.exe above",
+    "ready_receipt_sha256": "56ecab84302f7d575a1fa91cb394dcb1dd0754ed28980a22b083b47ab5d44f70",
+    "model_state_sha256": "da42b9dc1bce22267a5f2cc72256e321be25dafb40f56220e55f0df62fbed80c",
+    "adam_step": 3727941,
+    "feature_contract_digest": "c4af415a3b0cf1e9c9960dbe2bc2d134c63e9f08206a9a364e113121fea5538b",
+    "feature_encoding_digest": "271c0e5a0fdce75663c897e89a9d7280ab1a3bbb6679bd10ecb5f524991952de",
+    "selection": "sampled-wide-v1",
+    "config": "fmw120b-q3c-d1-l1-u1347680-v4.scorer.json: Basilisk 3's config with only the checkpoint changed"
+   },
+   "dry_run": {
+    "what": "These three blocks under another secret, unrated, eight games at once, before the commitment; read for endings, not for who won.",
+    "endings": {
+     "scheduled": 384,
+     "total": 384,
+     "natural": 384,
+     "halted": 0,
+     "truncated": 0,
+     "forfeit": 0
+    },
+    "validity": "pass",
+    "most_decisions_in_a_game": 662
    }
   }
  },

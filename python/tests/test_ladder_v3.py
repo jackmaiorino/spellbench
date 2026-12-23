@@ -30,6 +30,7 @@ BOARD = REPO / "benchmarks" / "pauper-ladder-v3"
 SEARCH_ENTRANT = "oh2-r2s1-b512-s4a-16k-k4"
 POLICY_ENTRANT = "fmw120b-q3c-u0165248"
 MAGEZERO = "magezero-policy"
+BASILISK5 = "fmw120b-q3c-d1-l1-u1347680"
 RUNGS = ["uniform", "heuristic", "c12", "gorge-ar8", "g115", "oh2-r2s1-b512", "oh2-r2s1-b512-argmax"]
 MAGEZERO_RUNGS = ["c12", "gorge-ar8", "g115"]  # near the author's own unrated results
 
@@ -45,25 +46,25 @@ def test_the_board_plays_every_ordered_pairing_in_every_block() -> None:
     assert benchmark.engine_command[1] == "${MTG_KERNEL_V2_ENGINE}"
     assert len(benchmark.deck_pool) == 8 and benchmark.evaluation_version == "pauper-ladder-v3.0.0"
     board = panel.full_config(benchmark)
-    # Fifteen rung blocks (seven rungs, band 3) and three for each of the four entrants: 27 blocks of 64 pairs.
+    # Fifteen rung blocks (seven rungs, band 3) and three for each of the five entrants: 30 blocks of 64 pairs.
     played = {frozenset(pair) for pair in board.matchups}
     rungs = {frozenset((a, RUNGS[j])) for i, a in enumerate(RUNGS) for j in range(i + 1, min(len(RUNGS), i + 4))}
-    assert len(rungs) == 15 and rungs <= played and len(played) == 27  # each rung against the three above it
-    entrants = {**dict.fromkeys(("chains-a-c4-u1048576", POLICY_ENTRANT, SEARCH_ENTRANT), RUNGS[-3:]),
+    assert len(rungs) == 15 and rungs <= played and len(played) == 30  # each rung against the three above it
+    entrants = {**dict.fromkeys(("chains-a-c4-u1048576", POLICY_ENTRANT, BASILISK5, SEARCH_ENTRANT), RUNGS[-3:]),
                 MAGEZERO: MAGEZERO_RUNGS}
     assert played - rungs == {frozenset((entrant, rung)) for entrant, met in entrants.items() for rung in met}
-    # Each form schedules its own blocks only: 24 without the export, 3 with it.
+    # Each form schedules its own blocks only: 27 without the export, 3 with it.
     base, export = board.as_form("base"), board.as_form("export")
     assert {frozenset(pair) for pair in export.matchups} == {frozenset((SEARCH_ENTRANT, rung)) for rung in RUNGS[-3:]}
     assert {frozenset(pair) for pair in base.matchups} == played - {frozenset(pair) for pair in export.matchups}
     # Each form's roster is its own: the base form does not hold the search entrant, which needs the export.
-    assert [bot.name for bot in base.bots] == [*RUNGS, "chains-a-c4-u1048576", POLICY_ENTRANT, MAGEZERO]
+    assert [bot.name for bot in base.bots] == [*RUNGS, "chains-a-c4-u1048576", POLICY_ENTRANT, MAGEZERO, BASILISK5]
     assert [bot.name for bot in export.bots] == [*RUNGS, SEARCH_ENTRANT]
-    assert set(base.ladder.entrants) == {"chains-a-c4-u1048576", POLICY_ENTRANT, MAGEZERO}
+    assert set(base.ladder.entrants) == {"chains-a-c4-u1048576", POLICY_ENTRANT, MAGEZERO, BASILISK5}
     assert set(export.ladder.entrants) == {SEARCH_ENTRANT}
     assert base.engine_command[1] == "${MTG_KERNEL_V2_ENGINE}" and "x_kernel_infoset_v1" not in base.extensions
     assert export.engine_command[1] == "${MTG_KERNEL_V2_INFOSET_ENGINE}" and "x_kernel_infoset_v1" in export.extensions
-    for config, blocks in ((base, 24), (export, 3)):
+    for config, blocks in ((base, 27), (export, 3)):
         games = schedule(config, TEST_RUN_SECRET)
         assert len(games) == blocks * 128
         # The search entrant sits in every game of the export form and in none of the base form.
@@ -113,6 +114,32 @@ def test_the_policy_entrant_uses_the_base_form() -> None:
         assert phrase in description
 
 
+def test_basilisk_5_is_basilisk_3s_bot_with_another_checkpoint() -> None:
+    raw = json.loads((BOARD / "benchmark.json").read_bytes())
+    benchmark = definition.load_benchmark(BOARD)
+    old, new = (next(bot for bot in raw["bots"] if bot["name"] == name) for name in (POLICY_ENTRANT, BASILISK5))
+    assert benchmark.ladder.entrants[BASILISK5] == benchmark.ladder.entrants[POLICY_ENTRANT] == tuple(RUNGS[-3:])
+    assert BASILISK5 not in benchmark.export_blocks.bots
+    record = json.loads((BOARD / "ENGINE-AUDITS.json").read_bytes())["entrants"][BASILISK5]
+    state = record["pinned_scorer"]["model_state_sha256"]
+    assert state == record["conversion"]["state_sha256_before_and_after"] == new["command"][-1] != old["command"][-1]
+    # Same program, options and tags: only the network and its names differ.
+    swap = {POLICY_ENTRANT: BASILISK5, old["command"][-1]: state,
+            "${FMW120B_Q3C_U0165248_SCORER_CONFIG}": "${FMW120B_Q3C_D1_L1_U1347680_SCORER_CONFIG}"}
+    assert new["command"] == [swap.get(part, part) for part in old["command"]]
+    assert new["checkpoint"] == "${FMW120B_Q3C_D1_L1_U1347680_CHECKPOINT}"
+    assert old.keys() == new.keys() and {key for key in old if old[key] != new[key]} == {
+        "name", "command", "checkpoint", "display", "evaluation_identity"}
+    assert new["display"] == {**old["display"], "label": "Basilisk 5", "description": new["display"]["description"]}
+    chosen, description = record["chosen_by"], new["display"]["description"]
+    low, high = chosen["interval_95"]
+    score = f"{chosen['score_against_basilisk_4']:.1%} (95% interval [{low * 100:.1f}, {high * 100:.1f}])"
+    assert low > 0.5 and score in description
+    for phrase in ("sampled, no search", f"{chosen['games']:,} unrated games on the trainer's own engine",
+                   "Basilisk 4 is not on this board", "global update 2,061,552", "this board plays without mulligans or action windows."):
+        assert phrase in description
+
+
 def test_magezero_is_one_sealed_image_on_the_base_form() -> None:
     raw = json.loads((BOARD / "benchmark.json").read_bytes())
     benchmark = definition.load_benchmark(BOARD)
@@ -143,7 +170,9 @@ def test_the_search_entrants_blocks_are_export_blocks_and_the_published_blocks_k
     assert export.extensions == (*benchmark.extensions, "x_kernel_infoset_v1")
     assert export.evaluation_engine_identity and export.evaluation_engine_identity != benchmark.evaluation_engine_identity
     assert all("evaluation_identity" in bot for bot in raw["bots"])
-    assert "evaluation_matchups" not in raw and raw["evaluation_targets"] == []
+    # Basilisk 5's three blocks are the only ones not played yet.
+    assert raw["evaluation_matchups"] == [[BASILISK5, rung] for rung in RUNGS[-3:]]
+    assert raw["evaluation_targets"] == [BASILISK5, *RUNGS[-3:]]
     run = TournamentConfig.from_json(store.read_json(BOARD / "runs" / "2026-11-17" / "config.json"))
     assert run.export_blocks is None and run.evaluation_version == "pauper-ladder-v3.1.0"
     assert run.extensions == export.extensions and run.evaluation_engine_identity == export.evaluation_engine_identity
