@@ -63,6 +63,11 @@
         "c12",
         "gorge-ar8",
         "g115"
+      ],
+      "fmw120b-q3c-d1-l1-u1347680": [
+        "g115",
+        "oh2-r2s1-b512",
+        "oh2-r2s1-b512-argmax"
       ]
     }
   },
@@ -468,6 +473,38 @@
         "description": "The public P1 network of MageZero, an AlphaZero-style system for XMage, trained on exactly these eight deck lists. The author's agent rebuilds each position in XMage from what its seat can see, draws the opponent's hidden cards at random and plays the choice the network scores highest: no search. The network trained with the opponent's hand visible and does not see it here. Choices it has no output for, such as modes and amounts, come from XMage's own computer player or take a default (5% of its decisions in an unrated dry run). The rating is of this whole agent, with whatever the translation between the two engines loses. It runs in a sealed container that seeds the agent's random draws, so that games replay. At this board's clocks a network call that fails or takes over 10 seconds forfeits the game (integrations/magezero)."
       },
       "evaluation_identity": "2033ad8005f4f35effa071149fd33f2280aeb7a39a5630111295da8b7888a2d8"
+    },
+    {
+      "name": "fmw120b-q3c-d1-l1-u1347680",
+      "version": "pauper-v2.0.0",
+      "type": "subprocess",
+      "owner": "jackmaiorino",
+      "engine": "mtg-kernel",
+      "training_style_tags": [
+        "reinforcement-learning"
+      ],
+      "command": [
+        "${PYTHON}",
+        "${MTG_KERNEL_V2_BOT}",
+        "--scorer",
+        "${MTG_KERNEL_SCORER}",
+        "--config",
+        "${FMW120B_Q3C_D1_L1_U1347680_SCORER_CONFIG}",
+        "--name",
+        "fmw120b-q3c-d1-l1-u1347680",
+        "--version",
+        "pauper-v2.0.0",
+        "--expect-model-state",
+        "da42b9dc1bce22267a5f2cc72256e321be25dafb40f56220e55f0df62fbed80c"
+      ],
+      "checkpoint": "${FMW120B_Q3C_D1_L1_U1347680_CHECKPOINT}",
+      "display": {
+        "label": "Basilisk 5",
+        "author": "mipo",
+        "url": null,
+        "description": "An mtg-kernel policy network: Basilisk 3 trained further by self-play, sampled, no search. The line runs through chain fmw120b-q3c (Basilisk 3 is its global update 165,248, Basilisk 4 its update 471,040), then its continuations d1 and L1; in L1 every batch of games after the first is played by the network one update earlier. This is L1's update 1,347,680, global update 2,061,552. Basilisk 4 is not on this board: this network was entered instead because it scored 53.1% (95% interval [52.3, 53.9]) against Basilisk 4 in 6,144 unrated games on the trainer's own engine, set to this board's rules. MW line, trained with London mulligans and action windows; this board plays without mulligans or action windows."
+      },
+      "evaluation_identity": "0fb489bc0da4aa6559a39edd84f102b7f1cb8f28869d11bc261f74bfd07ba407"
     }
   ],
   "job_storage_budget": {
@@ -475,5 +512,24 @@
     "cap_bytes": 25769803776
   },
   "evaluation_engine_identity": "afbc4836322ef52011594819a5de0b87a2a8a39350b8a9cd1762020c5ab424ad",
-  "evaluation_targets": []
+  "evaluation_matchups": [
+    [
+      "fmw120b-q3c-d1-l1-u1347680",
+      "g115"
+    ],
+    [
+      "fmw120b-q3c-d1-l1-u1347680",
+      "oh2-r2s1-b512"
+    ],
+    [
+      "fmw120b-q3c-d1-l1-u1347680",
+      "oh2-r2s1-b512-argmax"
+    ]
+  ],
+  "evaluation_targets": [
+    "fmw120b-q3c-d1-l1-u1347680",
+    "g115",
+    "oh2-r2s1-b512",
+    "oh2-r2s1-b512-argmax"
+  ]
 }
