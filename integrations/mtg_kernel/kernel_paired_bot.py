@@ -11,9 +11,10 @@ then again in fresh ones.
   dealt from the opponent's public deck list, and both seats play this bot's
   own network. Nothing else about the real opponent is used.
 * The rule's constants are frozen in the entrant file. One cap covers the
-  whole game's simulated transitions; no clock is read, so a rerun is
+  whole game's simulated transitions; no clock decides a move, so a rerun is
   identical on any host.
 * The drawn move stands on every refusal and fault, and once the cap is used.
+  A fault that leaves the count unknown uses up the cap.
 * A buffered group (attacks, blocks, trigger orders) is walked as in
   kernel_search_bot: the policy draws at each native point of the imported
   state, the search may replace the draw, and the wire answer is the
@@ -146,11 +147,10 @@ class KernelPairedBot(KernelSearchBot):
         except (BotError, OSError, ValueError) as exc:
             answer = {"ok": False, "error": f"transport: {exc}"}
         wall_us = (time.perf_counter_ns() - started) // 1000
-        found = answer["paired"] if answer.get("ok") is True else None
-        # A failure without a count (a dead process, an unread request) simulated nothing that is known.
+        found = answer.get("paired") if answer.get("ok") is True else None
         spent = (found or answer).get("spent")
-        if found is None and spent is None:
-            spent = before
+        if found is None and spent is None:  # a dead process or an unread request: the count is unknown
+            spent = self._entrant["allowance"]
         if type(spent) is not int or not before <= spent <= self._entrant["allowance"]:
             raise self._fail(f"search process counted {spent!r} transitions after {before}")
         self._charge(spent - before, group)

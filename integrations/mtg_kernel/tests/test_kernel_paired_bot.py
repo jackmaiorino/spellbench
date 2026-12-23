@@ -82,10 +82,14 @@ def records(folder):
     return [json.loads(line) for line in (folder / "g-test.p0.jsonl").read_text().splitlines()]
 
 
+def make_plain(scorer):
+    bot = flat.KernelFlatBot(scorer, seed=11, decision_log=None, name="b", version="0", expect_model_state=STATE)
+    start(bot)
+    return bot
+
+
 def test_without_a_changed_move_it_is_the_plain_bot():
-    plain = flat.KernelFlatBot(RecordedScorer(), seed=11, decision_log=None, name="b", version="0",
-                               expect_model_state=STATE)
-    start(plain)
+    plain = make_plain(RecordedScorer())
     offered = [decision(0, payload_ext(live_candidate_ids=[2, 0, 1])),
                decision(1, {"schema": search.INFOSET_SCHEMA, "refusal": "R2"}),
                decision(2),
@@ -96,6 +100,29 @@ def test_without_a_changed_move_it_is_the_plain_bot():
     assert [bot.choose(d) for d in offered] == [plain.choose(d) for d in offered]
     assert len(pool.searches) == 2 and bot._tally["searched"] == 2 and bot._tally["changed"] == 0
     assert bot._tally["policy:R2"] == bot._tally["policy:order_map_missing"] == bot._tally["policy:ineligible"] == 1
+
+
+def test_the_policy_is_asked_the_same_questions_whatever_the_search_does():
+    offered = [decision(step, payload_ext(live_candidate_ids=[2, 0, 1])) for step in range(4)]
+
+    class Mixed(PairedPool):
+        """Changes a move, fails with a count, changes one again, then dies."""
+
+        def request_line(self, line):
+            made = len(self.lines)
+            if made == 3:
+                self.lines.append(line)
+                raise flat.BotError("search pool exited (code 1)")
+            answer = super().request_line(line)
+            return {"ok": False, "error": "search panicked", "spent": 300} if made == 1 else answer
+
+    asked = []
+    for bot_of in (make_plain, lambda scorer: make_bot(Mixed(picks={(): 1}), scorer)):
+        scorer = Fixed(2)
+        bot = bot_of(scorer)
+        asked.append(([bot.choose(offer) for offer in offered], scorer.requests))
+    assert asked[0][1] == asked[1][1] and len({request["sample_seed"] for request in asked[0][1]}) == 4
+    assert asked[0][0] == [2, 2, 2, 2] and asked[1][0] == [0, 2, 0, 2]
 
 
 def test_the_draw_goes_out_and_the_pick_comes_back_through_the_order_map():
@@ -130,8 +157,9 @@ def test_the_games_searches_share_one_cap():
 
 @pytest.mark.parametrize("failure, used", [
     ({"ok": False, "error": "search panicked", "spent": 340}, 340),
-    ({"ok": False, "error": "request: bad", "spent": None}, 0),
-    (flat.BotError("search pool exited (code 1)"), 0),
+    ({"ok": False, "error": "request: bad", "spent": None}, RULE["cap"]),
+    ({"ok": True}, RULE["cap"]),
+    (flat.BotError("search pool exited (code 1)"), RULE["cap"]),
 ])
 def test_a_failed_search_plays_the_draw_and_counts_a_fault(failure, used):
     class Failing(PairedPool):
@@ -187,6 +215,39 @@ def test_a_groups_later_points_follow_the_moves_already_chosen():
     assert bot._group["plan"] == ["a1b1:ex", "a1b2:in", "a2b1:ex"]
     assert bot.choose(group_decision(1, 1, 2, 3)) == 1
     assert bot._tally["allowance_points"] == bot._tally["allowance_groups"] == 1
+
+
+def test_a_failed_search_in_a_group_leaves_that_points_draw():
+    keys, composition = trigger_completions()
+
+    class Failing(PairedPool):
+        def request_line(self, line):
+            if json.loads(line)["op"] == "paired":
+                return {"ok": False, "error": "search panicked", "spent": 340}
+            return super().request_line(line)
+
+    bot = make_bot(Failing(points={(): (keys, True)}), Fixed(3))
+    assert bot.choose(group_decision(0, 0, 2, 3, payload_ext(composition=composition))) == 1  # BCA, the draw
+    assert bot.choose(group_decision(1, 1, 2, 2)) == 1
+    assert bot._tally["fault:pool_error"] == bot._tally["c5_units"] == 1 and bot._tally["walk"] == 2
+    assert bot._game_remaining == RULE["cap"] - 340
+
+
+def test_a_group_whose_points_cannot_be_read_goes_to_the_plain_bot():
+    _, composition = trigger_completions()
+
+    class Failing(PairedPool):
+        def request_line(self, line):
+            self.lines.append(line)
+            return {"ok": False, "error": "encode", "spent": None}
+
+    pool, scorer = Failing(), Fixed(2)
+    bot = make_bot(pool, scorer)
+    assert bot.choose(group_decision(0, 0, 2, 3, payload_ext(composition=composition))) == 2
+    assert bot.choose(group_decision(1, 1, 2, 2)) == 1
+    assert len(pool.lines) == 1 and not pool.searches and bot._game_remaining == RULE["cap"]
+    assert [request["schema"] for request in scorer.requests] == [flat.PROPOSAL_SCHEMA] * 2
+    assert bot._tally["fault:pool_error"] == bot._tally["c5_units"] == 1
 
 
 def test_a_used_up_cap_leaves_the_group_to_the_plain_bot():
