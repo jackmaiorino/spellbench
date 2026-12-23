@@ -1,0 +1,22 @@
+{
+  "schema": "spellbench-kernel-paired-entrant/v1",
+  "name": "fmw120b-q3c-d1-l1-u1347680-paired-64k",
+  "network": "fmw120b-q3c-d1-l1-u1347680",
+  "model_state_sha256": "da42b9dc1bce22267a5f2cc72256e321be25dafb40f56220e55f0df62fbed80c",
+  "policy": "sampled-wide-v1",
+  "seed_model": "paired-entrant-v1",
+  "rule": {
+    "cap": 64000,
+    "width": 3,
+    "worlds": 4,
+    "probe": 8,
+    "margin": 6,
+    "pairs": 24,
+    "verify": 16,
+    "reject_at": 8,
+    "net": 120,
+    "ratio": 1,
+    "extra": 60
+  },
+  "note": "The paired-search study's fourfold rule, taken unchanged. cap counts one game's simulated transitions; margin, net and extra are thousandths of a win. The rule was fixed before this network's search was measured on this board."
+}
