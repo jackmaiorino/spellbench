@@ -37,14 +37,22 @@ when that move won twice: in 4 sampled worlds, then again in up to 24 fresh ones
 - **What it may see.** The search reads only `x_kernel_infoset_v1`, this
   seat's information set, so the engine must be `kernel_engine_infoset_v2.py`.
   Hidden cards are dealt from the opponent's public deck list, and both seats
-  of a simulated game play the bot's own network.
+  of a simulated game play the bot's own network. That set names no card in the
+  opponent's hand, so the search does not know hand cards the opponent has
+  revealed: it picks the policy's next choices and deals the hand without them.
+  The policy that draws the move does know them.
 - **What it may spend.** The entrant file freezes the rule and one cap on
-  simulated transitions for the whole game. No clock decides a move, so a
-  rerun is identical on any host. It needs one CPU: the scorer and the search process
-  never work at the same time.
-- **When it does nothing.** On a refused payload, a fault or a used-up cap the
-  drawn move is played, as the plain bot would have played it. A fault that
-  leaves the simulated transitions unknown uses up the cap.
+  simulated transitions for the whole game. A transition is one decision of
+  either seat in a simulated game. No clock decides a move: replayed, all 384
+  games of the first entrant's dry run gave the same moves again. It needs one
+  CPU: the scorer and the search process never work at the same time.
+- **When it does nothing.** Without a position to load, on a fault or with the
+  cap used up, the drawn move is played, as the plain bot would have played it.
+  The engine sends no position while this seat searches its own library, and
+  where it cannot say what the seat knows without giving something away, such as
+  the order of two cards that became known together. Where the only moves are to
+  play a land or to pass, nothing is searched. A fault that leaves the simulated
+  transitions unknown uses up the cap.
 - **The search process** is mtg-kernel's `regret_census_v1` in the mode
   `s4a-paired-serve`. The bot starts only if that process reports the entrant
   file's rule and the scorer's network.

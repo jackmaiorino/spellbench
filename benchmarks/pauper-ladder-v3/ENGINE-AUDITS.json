@@ -77,7 +77,8 @@
    }
   },
   "not_in_this_board": "The Terror deck and mulligans (a later version). The rated game still asks a player to order cards that reach the graveyard together; the pinned bridge has no option to remove that prompt, and training does not ask it.",
-  "basilisk5_entrant": "fmw120b-q3c-d1-l1-u1347680 (Basilisk 5) is placed against g115, oh2-r2s1-b512 and oh2-r2s1-b512-argmax in three base-form blocks, evaluation pauper-ladder-v3.0.0, the same three as Basilisk 3. It is not in export_blocks. Its files, the match that chose it and its dry run are recorded under entrants below."
+  "basilisk5_entrant": "fmw120b-q3c-d1-l1-u1347680 (Basilisk 5) is placed against g115, oh2-r2s1-b512 and oh2-r2s1-b512-argmax in three base-form blocks, evaluation pauper-ladder-v3.0.0, the same three as Basilisk 3. It is not in export_blocks. Its files, the match that chose it and its dry run are recorded under entrants below.",
+  "basilisk5_search_entrant": "fmw120b-q3c-d1-l1-u1347680-paired-64k (Basilisk 5 + search) is placed against g115, oh2-r2s1-b512 and oh2-r2s1-b512-argmax in three export blocks, evaluation pauper-ladder-v3.1.0, the same conditions as the first search entrant. Its rule, its search program, its checks and its dry run are recorded under entrants below."
  },
  "audits": {
   "history_two_world": {
@@ -495,13 +496,155 @@
     "most_decisions_in_a_game": 662,
     "clock_margins": "Four long games, replayed four at once: engine answers within 35.2 of 120 seconds, decisions within 1.3 of 180. The longest took 7 minutes, almost all of it the engine's questions about the order of a milled library."
    }
+  },
+  "fmw120b-q3c-d1-l1-u1347680-paired-64k": {
+   "evaluation_version": "pauper-ladder-v3.1.0",
+   "chosen_by": "The board's owner asked for the strongest bots with and without search. The network is the entrant fmw120b-q3c-d1-l1-u1347680 above. Whether search helps this network was not measured beforehand and was no condition of entry: the rated run measures it.",
+   "network": "checkpoint, scorer and scorer config are those of fmw120b-q3c-d1-l1-u1347680 above, unchanged",
+   "rule": {
+    "constants": {
+     "cap": 64000,
+     "width": 3,
+     "worlds": 4,
+     "probe": 8,
+     "margin": 6,
+     "pairs": 24,
+     "verify": 16,
+     "reject_at": 8,
+     "net": 120,
+     "ratio": 1,
+     "extra": 60
+    },
+    "from": "The larger of the settings compared in the paired-search studies, taken unchanged. In the last of them, on the trainer's own engine, eight players trained from Basilisk 3 scored 52.94% against Basilisk 3 without search and 65.73% with it (+12.79 points, adjusted 99% interval 12.17 to 13.41; 41,472 games with search and as many without). There, too, the simulated opponent played like the searching player.",
+    "record": "collab LANES/b3-standin-20261223/RESULT.md",
+    "differences": "The network, the board's engine and rules, and what the search is given. For some positions the board's engine gives it no view, and the sampled move is played (counted under dry_run). In the others the view names no card in the opponent's hand, so hand cards the opponent has revealed are missing from the position the search loads: it picks its alternatives on that position and deals the whole hand from the public deck list. In the study such cards stayed in the hand. The move the bot starts from is sampled by the network, which knows them.",
+    "unit_of_the_cap": "One simulated transition is one decision of either seat in a simulated game."
+   },
+   "search_program": {
+    "file": "regret_census_v1.exe",
+    "sha256": "22a38388db46eaad66d6976ff795ca3bb9ed65c472816ec188f8a5e3d5832ea3",
+    "bytes": 88306176,
+    "mode": "s4a-paired-serve",
+    "source_commit": "4f23c9d2d59986bab34b119c7c4244696a05f117",
+    "source_tree": "3f8e0fc3d85a909366fd90de8ac83f0ada858d22",
+    "base": "e8fcb804f4522455b48b9185414f367698bf83de, the commit of the export bridge above; the change adds the mode and touches nothing outside mtg-kernel/src/regret_census_v1",
+    "build": "the export bridge's procedure (same profile variables, --locked, toolchain 1.94.1); not bit-reproducible across checkout paths, so the file is pinned by its hash"
+   },
+   "bot": {
+    "source_commit": "01adacbb99e28a0bb5dda5637f57391a91449e7a",
+    "files_sha256": {
+     "kernel_paired_bot.py": "b91092c8a81764e3852e7b9dbb4427c75a3b81cbc3fa8f66d617054fa9015836",
+     "kernel_flat_bot.py": "3c275c5d6fbdc955c251ba62d4017788f9660a23993da61a8079297cc60d12c8",
+     "kernel_search_bot.py": "69276e1415795f3d052f8ffbc2d57585868735e2d61adf863e2d678fdebc2019",
+     "kernel_g6_digest.py": "e524e60feb041b93eaa8542e07df36bc268e1ef3460389ddfe6efa45fe146d11",
+     "entrants/fmw120b-q3c-d1-l1-u1347680-paired-64k.json": "e47baf3354b98c2060222461ce5cdbd1e33b0abf662eb164b3b284a21d8defda"
+    }
+   },
+   "checks": {
+    "search_program_tests": "17 tests of the server pass on the source commit above, 10 of them new; one writes the study's rule out again independently and compares every choice",
+    "bot_tests": "40 tests pass, and 14 of 14 deliberate breaks of the bot are caught",
+    "same_position": {
+     "what": "Every dry-run game was replayed. At each searched single decision the position the search program loaded was compared with the live one, moves matched by identity. Steps inside groups (attacks, blocks, trigger orders) were not compared.",
+     "decisions": 22964,
+     "ranked_as_the_network_ranks_the_loaded_position": 22964,
+     "network_input_equal": 18621,
+     "equal_apart_from_the_opponents_revealed_hand_cards": 4267,
+     "of_these_also_with_the_moves_in_another_order": 9,
+     "equal_apart_from_the_order_of_the_moves": 76,
+     "of_all_these_compared_number_by_number_in_a_further_replay": 1,
+     "any_other_difference": 0,
+     "other_top_moves_than_on_the_live_position": 496
+    },
+    "replayed_games": "games 0, 100, 200 and 300 of the dry run, replayed: the bot's decision logs are equal, times aside",
+    "clock_margins": "367 dry-run games, the four longest of all 384 among them, replayed on the pinned engine files behind a timing tap: engine answers within 66.9 of 120 seconds, decisions, search included, within 6.9 of 180. The other 17 were replayed, untimed, on pauper-ladder-v4's adapter, which sends the same bytes.",
+    "amended": "Two checks were missed as first written: faults and refusals in at most 1% of eligible decisions (1.9% under the first search entrant's rule), and the same top moves as on the live position. Both misses come from the view the engine sends, not from the bot. The checks were amended before the commitment, after an independent review; the original criteria, the misses and the reasons are in collab LANES/best-bots-ladder-20261223/search/ENTRY-CHECKS.md."
+   },
+   "dry_run": {
+    "what": "These three blocks under another secret, unrated, twelve games at once, on the pinned files and the export blocks' conditions, before the commitment; read for endings, faults, times and search counts, not for who won.",
+    "endings": {
+     "scheduled": 384,
+     "total": 384,
+     "natural": 384,
+     "halted": 0,
+     "truncated": 0,
+     "forfeit": 0
+    },
+    "validity": "pass",
+    "same_games_repeated": "24 of the games, played 5 times before the run with 1 to 12 games at once, gave the same ledger rows each time",
+    "most_decisions_in_a_game": 616,
+    "searches": {
+     "games_with_a_complete_log": 384,
+     "real_choices": {
+      "what": "Decisions with at least two answers that are not mana abilities. A group (attacks, blocks or trigger orders, asked for in several steps) counts once.",
+      "total": 26467,
+      "searched": 22964,
+      "searched_as_a_group": 1527,
+      "no_view_from_the_engine": 1267,
+      "only_lands_or_a_pass": 587,
+      "after_the_cap_was_used": 122
+     },
+     "faults_of_the_bot_or_its_search_process": 0,
+     "searches": {
+      "total": 25520,
+      "single_decisions": 22964,
+      "steps_inside_groups": 2556,
+      "accepted": 1357,
+      "rejected": 3022,
+      "no_lead": 21136,
+      "no_world_or_cap_reached": 5,
+      "what": "accepted: another move was played; rejected: it led in the first 4 worlds, not in the fresh ones; no_lead: none led there",
+      "no_world_or_cap_reached_why": "4 times the opponent's hand held a token creature that Snap had just returned, so no hidden cards could be dealt; once the cap was reached. The sampled move was played"
+     },
+     "no_view_from_the_engine": {
+      "what": "The engine sent no position that the search could load, and the sampled move was played.",
+      "share": 0.0479,
+      "by_reason": {
+       "own_library_search": {
+        "decisions": 411,
+        "why": "the bot was searching its own library"
+       },
+       "revealed_same_name_copy": {
+        "decisions": 377,
+        "why": "an effect refers to an opponent's card, and a card of that name was revealed in the opponent's hand: the seat cannot tell whether it is the same copy"
+       },
+       "lost_reference": {
+        "decisions": 125,
+        "why": "an effect refers to a card this seat can no longer follow, mostly one of several copies with the same name"
+       },
+       "no_known_order": {
+        "decisions": 268,
+        "why": "two cards became known to this seat together, in no order it was shown; this can last for the rest of the game"
+       },
+       "too_many_combinations": {
+        "decisions": 52,
+        "why": "more than 512 ways to answer attacks, blocks or trigger orders as one group"
+       },
+       "moves_not_matched": {
+        "decisions": 34,
+        "why": "the moves of the loaded position could not be matched one to one with the live ones"
+       }
+      },
+      "games_without_any": 138,
+      "most_in_a_game": {
+       "decisions": 146,
+       "of": 179
+      },
+      "under_the_first_search_entrants_rule": "479 of 25,679: that rule counts neither own_library_search nor revealed_same_name_copy, as decisions or as refusals"
+     },
+     "changed_moves_a_game": 3.53,
+     "simulated_decisions_a_game": 14136,
+     "games_that_used_the_whole_cap": 1,
+     "longest_search_s": 2.4
+    }
+   }
   }
  },
  "export_blocks": {
   "what": "The board's second set of evaluation conditions (benchmark.json export_blocks): the blocks of the bots listed here are played with the information-set export on, on a bridge built with the exporter fix, and are labelled with their own evaluation version. Every other block keeps the conditions and the receipt above, version 3.0.0, and its published blocks are not replayed.",
   "evaluation_version": "pauper-ladder-v3.1.0",
   "bots": [
-   "oh2-r2s1-b512-s4a-16k-k4"
+   "oh2-r2s1-b512-s4a-16k-k4",
+   "fmw120b-q3c-d1-l1-u1347680-paired-64k"
   ],
   "engine": {
    "name": "mtg-kernel",
