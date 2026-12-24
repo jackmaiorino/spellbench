@@ -68,13 +68,19 @@
         "g115",
         "oh2-r2s1-b512",
         "oh2-r2s1-b512-argmax"
+      ],
+      "fmw120b-q3c-d1-l1-u1347680-paired-64k": [
+        "g115",
+        "oh2-r2s1-b512",
+        "oh2-r2s1-b512-argmax"
       ]
     }
   },
   "export_blocks": {
     "evaluation_version": "pauper-ladder-v3.1.0",
     "bots": [
-      "oh2-r2s1-b512-s4a-16k-k4"
+      "oh2-r2s1-b512-s4a-16k-k4",
+      "fmw120b-q3c-d1-l1-u1347680-paired-64k"
     ],
     "engine": {
       "command": [
@@ -505,6 +511,48 @@
         "description": "An mtg-kernel policy network: Basilisk 3 trained further by self-play, sampled, no search. The line runs through chain fmw120b-q3c (Basilisk 3 is its global update 165,248, Basilisk 4 its update 471,040), then its continuations d1 and L1; in L1 every batch of games after the first is played by the network one update earlier. This is L1's update 1,347,680, global update 2,061,552. Basilisk 4 is not on this board: this network was entered instead because it scored 53.1% (95% interval [52.3, 53.9]) against Basilisk 4 in 6,144 unrated games on the trainer's own engine, set to this board's rules. MW line, trained with London mulligans and action windows; this board plays without mulligans or action windows."
       },
       "evaluation_identity": "0fb489bc0da4aa6559a39edd84f102b7f1cb8f28869d11bc261f74bfd07ba407"
+    },
+    {
+      "name": "fmw120b-q3c-d1-l1-u1347680-paired-64k",
+      "version": "pauper-v2.0.0",
+      "type": "subprocess",
+      "owner": "jackmaiorino",
+      "engine": "mtg-kernel",
+      "training_style_tags": [
+        "reinforcement-learning",
+        "search"
+      ],
+      "command": [
+        "${PYTHON}",
+        "${MTG_KERNEL_PAIRED_BOT}",
+        "--scorer",
+        "${MTG_KERNEL_SCORER}",
+        "--config",
+        "${FMW120B_Q3C_D1_L1_U1347680_SCORER_CONFIG}",
+        "--pool",
+        "${MTG_KERNEL_PAIRED_POOL}",
+        "--entrant",
+        "${FMW120B_Q3C_D1_L1_U1347680_PAIRED_64K_ENTRANT}",
+        "--name",
+        "fmw120b-q3c-d1-l1-u1347680-paired-64k",
+        "--version",
+        "pauper-v2.0.0",
+        "--expect-model-state",
+        "da42b9dc1bce22267a5f2cc72256e321be25dafb40f56220e55f0df62fbed80c"
+      ],
+      "checkpoint": "${FMW120B_Q3C_D1_L1_U1347680_CHECKPOINT}",
+      "evaluation_inputs": [
+        "${MTG_KERNEL_PAIRED_FLAT_BOT}",
+        "${MTG_KERNEL_PAIRED_SEARCH_BOT}",
+        "${MTG_KERNEL_PAIRED_G6_DIGEST}"
+      ],
+      "display": {
+        "label": "Basilisk 5 + search",
+        "author": "mipo",
+        "url": null,
+        "description": "Basilisk 5 with a short search of its own. The network samples a move, as Basilisk 5 does. A search process then plays that move and up to three others, the ones the network rates highest, forward in simulated games dealt from what this seat can see. The bot switches only when another move wins that comparison twice: in 4 sampled worlds, then in up to 24 fresh ones. Basilisk 5 plays both seats of a simulated game. The searches of one real game may use 64,000 simulated decisions in all, and no clock decides a move: replayed, all 384 games of an unrated dry run gave the same moves again. Two limits come from the view of a position that the engine gives the search. For some positions there is none, and the sampled move is played: 4.8% of the bot's real choices in that dry run, and 146 of 179 in the worst of its 384 games. And the view leaves out hand cards the opponent has revealed. The network knows them when it samples its move, but the search does not: it picks the other moves and deals the opponent's hand without them. The rule was taken unchanged from a study on the trainer's own engine. There the search did know such cards, and it raised players trained from Basilisk 3 from 52.9% to 65.7% against Basilisk 3. It was not tuned for this network or this board. Its constants are in integrations/mtg_kernel/entrants/fmw120b-q3c-d1-l1-u1347680-paired-64k.json. Its blocks are evaluation 3.1.0, played with the information-set export on (this board's export blocks)."
+      },
+      "evaluation_identity": "4ac416a3c15ae9629f223ab5200fa06f5dfdde9285bb58a477d34fa540213a77"
     }
   ],
   "job_storage_budget": {
@@ -512,5 +560,24 @@
     "cap_bytes": 25769803776
   },
   "evaluation_engine_identity": "afbc4836322ef52011594819a5de0b87a2a8a39350b8a9cd1762020c5ab424ad",
-  "evaluation_targets": []
+  "evaluation_matchups": [
+    [
+      "fmw120b-q3c-d1-l1-u1347680-paired-64k",
+      "g115"
+    ],
+    [
+      "fmw120b-q3c-d1-l1-u1347680-paired-64k",
+      "oh2-r2s1-b512"
+    ],
+    [
+      "fmw120b-q3c-d1-l1-u1347680-paired-64k",
+      "oh2-r2s1-b512-argmax"
+    ]
+  ],
+  "evaluation_targets": [
+    "fmw120b-q3c-d1-l1-u1347680-paired-64k",
+    "g115",
+    "oh2-r2s1-b512",
+    "oh2-r2s1-b512-argmax"
+  ]
 }

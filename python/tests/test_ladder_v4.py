@@ -30,7 +30,8 @@ MILL_FILES = {
 def test_v4_updates_only_the_mill_files_in_both_engine_identities() -> None:
     old = definition.load_benchmark(OLD)
     new = definition.load_benchmark(NEW)
-    later = {"magezero-policy", "fmw120b-q3c-d1-l1-u1347680"}  # they joined v3 after v4 was defined
+    later = {"magezero-policy", "fmw120b-q3c-d1-l1-u1347680",  # they joined v3 after v4 was defined
+             "fmw120b-q3c-d1-l1-u1347680-paired-64k"}
     assert new.bots == tuple(bot for bot in old.bots if bot.name not in later)
     assert new.deck_pool == old.deck_pool and new.validity == old.validity
     assert new.scoped_deck_notes and not new.deck_slices and "no per-deck bot ratings" in new.summary
