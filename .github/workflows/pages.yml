@@ -34,7 +34,7 @@ jobs:
         run: uv sync --locked
 
       - name: Validate every latest run and build the site
-        run: uv run --no-sync spellbench site benchmarks site
+        run: uv run --no-sync spellbench site benchmarks site --jobs 4
 
       # Pages on a free plan needs a public repo: while private, only build and validate.
       - name: Configure Pages

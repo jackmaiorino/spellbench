@@ -41,8 +41,9 @@
   replay a published run's games (all by default) from its revealed secret,
   planned like any launch, and report each one whose ledger row differs from
   the ledger's.
-- ``spellbench site BENCHMARKS_DIR OUT_DIR``: validate every benchmark's
-  latest run, then build the static site into OUT_DIR.
+- ``spellbench site BENCHMARKS_DIR OUT_DIR [--jobs N]``: validate every
+  benchmark's latest run (N at once), then build the static site into
+  OUT_DIR.
 - ``spellbench charts BENCHMARKS_DIR OUT_DIR [--preview RUN_DIR]...``: write
   the site's hero charts (one SVG per benchmark and per track) into OUT_DIR;
   each ``--preview`` adds a chart of that run or snapshot, labelled unrated
@@ -87,7 +88,7 @@ _USAGE = (
     " [--placement TEXT])\n"
     f"  spellbench bench reveal BENCHMARK_DIR --run NAME [--reason {'|'.join(REVEAL_REASONS)} | --withheld]\n"
     "  spellbench bench rerun RUN_DIR [--game N]... [--placement TEXT]\n"
-    "  spellbench site BENCHMARKS_DIR OUT_DIR\n"
+    "  spellbench site BENCHMARKS_DIR OUT_DIR [--jobs N]\n"
     "  spellbench charts BENCHMARKS_DIR OUT_DIR [--preview RUN_DIR]...\n"
     "  spellbench bot NAME [--seed N]\n"
     "  spellbench conformance engine --format FORMAT --deck CATALOG_ID [--deck CATALOG_ID ...] [--games N]"
@@ -431,11 +432,14 @@ def _cmd_site(argv: Sequence[str]) -> int:
     # Imported here so `spellbench bot`, spawned once per seat per game, starts without the site modules.
     from ..site.build import build_site
 
-    if len(argv) != 2:
-        print("usage: spellbench site BENCHMARKS_DIR OUT_DIR", file=sys.stderr)
+    jobs = 1
+    if len(argv) == 4 and argv[2] == "--jobs" and argv[3].isascii() and argv[3].isdigit():
+        jobs, argv = int(argv[3]), argv[:2]
+    if len(argv) != 2 or jobs < 1:
+        print("usage: spellbench site BENCHMARKS_DIR OUT_DIR [--jobs N]", file=sys.stderr)
         return 2
     out_dir = Path(argv[1])
-    for warning in build_site(Path(argv[0]), out_dir):
+    for warning in build_site(Path(argv[0]), out_dir, workers=jobs):
         print(f"warning: {warning}", file=sys.stderr)
     print(f"site built: {out_dir}")
     return 0

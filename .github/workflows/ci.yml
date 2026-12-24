@@ -60,7 +60,7 @@ jobs:
 
       - name: Validate committed benchmark runs
         if: matrix.shard == 1
-        run: uv run --no-sync spellbench site benchmarks "${{ runner.temp }}/site-check"
+        run: uv run --no-sync spellbench site benchmarks "${{ runner.temp }}/site-check" --jobs 4
 
   # Keeps the per-OS check names that existed before the Windows split.
   python-tests-result:

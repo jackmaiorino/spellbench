@@ -54,7 +54,9 @@ download.
 from __future__ import annotations
 
 import html
+import multiprocessing
 import shutil
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
@@ -154,8 +156,11 @@ class _Run:
     forfeits: forfeit_split.Forfeits = forfeit_split.Forfeits()  # the board's forfeited games, from its ledger
 
 
-def build_site(benchmarks_dir: Path, out_dir: Path) -> list[str]:
+def build_site(benchmarks_dir: Path, out_dir: Path, *, workers: int = 1) -> list[str]:
     """Validate every benchmark's board run and the runs after it, then write the site into ``out_dir``.
+
+    ``workers`` directories are validated at once, each in its own process. The site, the warnings and the errors do
+    not depend on it.
 
     Returns the warnings: unfinished runs, runs revealed after an abort, runs
     published after the board run (unrated), benchmarks without a published
@@ -174,11 +179,14 @@ def build_site(benchmarks_dir: Path, out_dir: Path) -> list[str]:
         raise SiteError(f"refusing to overwrite {out_dir}: it is or contains the benchmarks directory")
     benchmarks, listings = _load_benchmarks(benchmarks_dir)
     proposed = _load_proposed(benchmarks_dir)
+    validate = validate_tournament_dir
+    if workers > 1:
+        validate = _validated(benchmarks_dir, benchmarks, listings, workers).__getitem__
     failures = [
         f"{bench_id} runs/{run_dir.name}: {failure}"
         for bench_id, listing in listings.items()
         for run_dir in listing.checked()
-        for failure in validate_tournament_dir(run_dir)
+        for failure in validate(run_dir)
     ]
     if failures:
         raise SiteError(
@@ -199,7 +207,7 @@ def build_site(benchmarks_dir: Path, out_dir: Path) -> list[str]:
     for benchmark in benchmarks:
         snapshots = panel.published_snapshots(benchmarks_dir / benchmark.id)
         for directory in snapshots:
-            failures = validate_tournament_dir(directory)
+            failures = validate(directory)
             if failures:
                 raise SiteError(f"{benchmark.id} snapshots/{directory.name}: " + "; ".join(failures))
         excluded = definition.excluded_run_names(benchmarks_dir / benchmark.id)
@@ -262,6 +270,18 @@ def build_site(benchmarks_dir: Path, out_dir: Path) -> list[str]:
     files[SITEMAP_NAME] = _sitemap(SITE_URL, [name for name in files if name.endswith(".html")])
     _write_site(out_dir, files)
     return warnings
+
+
+def _validated(benchmarks_dir: Path, benchmarks: Sequence[definition.Benchmark], listings: Mapping[str, _Listing],
+               workers: int) -> dict[Path, list[str]]:
+    """What validation finds in every directory the build checks, ``workers`` at once and each directory once.
+
+    Snapshots go first: each one re-validates every run it cites, so they take longest.
+    """
+    snapshots = [path for benchmark in benchmarks for path in panel.published_snapshots(benchmarks_dir / benchmark.id)]
+    directories = list(dict.fromkeys([*snapshots, *(path for listing in listings.values() for path in listing.checked())]))
+    with ProcessPoolExecutor(workers, multiprocessing.get_context("spawn")) as pool:
+        return dict(zip(directories, pool.map(validate_tournament_dir, directories)))
 
 
 def board_run_dir(benchmark_dir: Path) -> Path | None:

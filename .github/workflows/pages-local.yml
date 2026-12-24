@@ -42,7 +42,7 @@ jobs:
         run: uv sync --locked
 
       - name: Validate saved results and build the site
-        run: uv run --no-sync spellbench site benchmarks site
+        run: uv run --no-sync spellbench site benchmarks site --jobs 4
 
       - name: Configure Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
