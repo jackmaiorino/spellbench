@@ -216,9 +216,7 @@ def test_the_search_entrants_blocks_are_export_blocks_and_the_published_blocks_k
     assert export.extensions == (*benchmark.extensions, "x_kernel_infoset_v1")
     assert export.evaluation_engine_identity and export.evaluation_engine_identity != benchmark.evaluation_engine_identity
     assert all("evaluation_identity" in bot for bot in raw["bots"])
-    # The three blocks of Basilisk 5 with search are the only ones not played yet.
-    assert raw["evaluation_matchups"] == [[BASILISK5_SEARCH, rung] for rung in RUNGS[-3:]]
-    assert raw["evaluation_targets"] == [BASILISK5_SEARCH, *RUNGS[-3:]]
+    assert "evaluation_matchups" not in raw and raw["evaluation_targets"] == []
     run = TournamentConfig.from_json(store.read_json(BOARD / "runs" / "2026-11-17" / "config.json"))
     assert run.export_blocks is None and run.evaluation_version == "pauper-ladder-v3.1.0"
     assert run.extensions == export.extensions and run.evaluation_engine_identity == export.evaluation_engine_identity

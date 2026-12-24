@@ -312,7 +312,20 @@ decks. It was entered instead of Basilisk 4, which is not on this board,
 because it scored 53.1% in their unrated match of 6,144 games, declared in
 advance.
 
-[Latest rated snapshot, evaluations 3.0.0 and 3.1.0](benchmarks/pauper-ladder-v3/snapshots/2026-12-23/LEADERBOARD.md)
+Run 2026-12-23-2 rated Basilisk 5 with search
+(`fmw120b-q3c-d1-l1-u1347680-paired-64k`) under evaluation 3.1.0 in three
+blocks against g115, oh2-r2s1-b512 and its argmax version. All 384 games
+ended naturally, and the run passed the board's validity unit. Snapshot
+2026-12-23-2 fits all 33 blocks. Basilisk 5 with search earned 1710.3 Elo
+(95% interval [1645.3, 1782.5]) against the reference bots over every
+ordered pairing of the eight decks. It is the same network with a short
+search of its own, which may replace the move the network drew ([how it
+works](integrations/mtg_kernel)). The search starts from the engine's view
+of a position, and that view has two limits: some positions have none, and
+it names no hand cards that the opponent has revealed.
+
+[Latest rated snapshot, evaluations 3.0.0 and 3.1.0](benchmarks/pauper-ladder-v3/snapshots/2026-12-23-2/LEADERBOARD.md)
+[Rated snapshot, evaluations 3.0.0 and 3.1.0](benchmarks/pauper-ladder-v3/snapshots/2026-12-23/LEADERBOARD.md)
 [Rated snapshot, evaluations 3.0.0 and 3.1.0](benchmarks/pauper-ladder-v3/snapshots/2026-12-22/LEADERBOARD.md)
 [Rated snapshot, evaluations 3.0.0 and 3.1.0](benchmarks/pauper-ladder-v3/snapshots/2026-11-26/LEADERBOARD.md)
 [Rated snapshot, evaluations 3.0.0 and 3.1.0](benchmarks/pauper-ladder-v3/snapshots/2026-11-18/LEADERBOARD.md)
