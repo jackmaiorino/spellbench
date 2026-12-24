@@ -21,6 +21,34 @@ per-seat stream seeded by the game id and seat, so reruns are identical.
 `--decision-log DIR` writes one JSONL file per game and seat for the
 kernel's `spellbench_qualify_v1` replay check.
 
+## The same policy with a paired search
+
+`kernel_paired_bot.py` draws every move as `kernel_flat_bot.py` does. Before
+it answers, it lets a search process compare the drawn move with the
+policy's next choices in simulated games, and it plays an alternative only
+when that move won twice: in 4 sampled worlds, then again in up to 24 fresh ones.
+
+    python kernel_paired_bot.py --scorer spellbench_scorer_v1 \
+        --config NETWORK.scorer.json --pool regret_census_v1 \
+        --entrant entrants/NETWORK-paired-64k.json \
+        --name NETWORK-paired-64k --version pauper-v2.0.0 \
+        --expect-model-state SHA256
+
+- **What it may see.** The search reads only `x_kernel_infoset_v1`, this
+  seat's information set, so the engine must be `kernel_engine_infoset_v2.py`.
+  Hidden cards are dealt from the opponent's public deck list, and both seats
+  of a simulated game play the bot's own network.
+- **What it may spend.** The entrant file freezes the rule and one cap on
+  simulated transitions for the whole game. No clock decides a move, so a
+  rerun is identical on any host. It needs one CPU: the scorer and the search process
+  never work at the same time.
+- **When it does nothing.** On a refused payload, a fault or a used-up cap the
+  drawn move is played, as the plain bot would have played it. A fault that
+  leaves the simulated transitions unknown uses up the cap.
+- **The search process** is mtg-kernel's `regret_census_v1` in the mode
+  `s4a-paired-serve`. The bot starts only if that process reports the entrant
+  file's rule and the scorer's network.
+
 ## Engine pins
 
 `pauper-kernel-v2` and `pauper-ladder-v1` run the bridge, scorer and catalog
