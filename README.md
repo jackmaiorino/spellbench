@@ -302,7 +302,18 @@ bots over every ordered pairing of the eight decks. The number is of the
 author's whole agent, without search: in 5% of its decisions in an unrated
 dry run it had no choice of its own and took a default.
 
-[Latest rated snapshot, evaluations 3.0.0 and 3.1.0](benchmarks/pauper-ladder-v3/snapshots/2026-12-22/LEADERBOARD.md)
+Run 2026-12-23 rated Basilisk 5 (`fmw120b-q3c-d1-l1-u1347680`), Basilisk 3's
+line trained further by self-play, under evaluation 3.0.0 in three blocks
+against g115, oh2-r2s1-b512 and its argmax version. All 384 games ended
+naturally, and the run passed the board's validity unit. Snapshot 2026-12-23
+fits all 30 blocks. Basilisk 5 earned 1658.0 Elo (95% interval [1597.7,
+1724.7]) against the reference bots over every ordered pairing of the eight
+decks. It was entered instead of Basilisk 4, which is not on this board,
+because it scored 53.1% in their unrated match of 6,144 games, declared in
+advance.
+
+[Latest rated snapshot, evaluations 3.0.0 and 3.1.0](benchmarks/pauper-ladder-v3/snapshots/2026-12-23/LEADERBOARD.md)
+[Rated snapshot, evaluations 3.0.0 and 3.1.0](benchmarks/pauper-ladder-v3/snapshots/2026-12-22/LEADERBOARD.md)
 [Rated snapshot, evaluations 3.0.0 and 3.1.0](benchmarks/pauper-ladder-v3/snapshots/2026-11-26/LEADERBOARD.md)
 [Rated snapshot, evaluations 3.0.0 and 3.1.0](benchmarks/pauper-ladder-v3/snapshots/2026-11-18/LEADERBOARD.md)
 [Rated snapshot, evaluation 3.0.0, engine d11d986d9](benchmarks/pauper-ladder-v3/snapshots/2026-11-15/LEADERBOARD.md)
