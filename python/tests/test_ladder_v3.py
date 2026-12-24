@@ -170,9 +170,7 @@ def test_the_search_entrants_blocks_are_export_blocks_and_the_published_blocks_k
     assert export.extensions == (*benchmark.extensions, "x_kernel_infoset_v1")
     assert export.evaluation_engine_identity and export.evaluation_engine_identity != benchmark.evaluation_engine_identity
     assert all("evaluation_identity" in bot for bot in raw["bots"])
-    # Basilisk 5's three blocks are the only ones not played yet.
-    assert raw["evaluation_matchups"] == [[BASILISK5, rung] for rung in RUNGS[-3:]]
-    assert raw["evaluation_targets"] == [BASILISK5, *RUNGS[-3:]]
+    assert "evaluation_matchups" not in raw and raw["evaluation_targets"] == []
     run = TournamentConfig.from_json(store.read_json(BOARD / "runs" / "2026-11-17" / "config.json"))
     assert run.export_blocks is None and run.evaluation_version == "pauper-ladder-v3.1.0"
     assert run.extensions == export.extensions and run.evaluation_engine_identity == export.evaluation_engine_identity
@@ -194,7 +192,8 @@ def test_the_search_entrants_blocks_are_export_blocks_and_the_published_blocks_k
 
 
 @pytest.mark.parametrize("date, entrant, met, blocks", [
-    ("2026-11-26", POLICY_ENTRANT, RUNGS[-3:], 24), ("2026-12-22", MAGEZERO, MAGEZERO_RUNGS, 27)])
+    ("2026-11-26", POLICY_ENTRANT, RUNGS[-3:], 24), ("2026-12-22", MAGEZERO, MAGEZERO_RUNGS, 27),
+    ("2026-12-23", BASILISK5, RUNGS[-3:], 30)])
 def test_an_entrants_rated_run_supplies_three_base_blocks_to_the_snapshot(date: str, entrant: str, met: list[str], blocks: int) -> None:
     board = panel.full_config(definition.load_benchmark(BOARD))
     contracts = snapshot.form_contracts(board)

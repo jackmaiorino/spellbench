@@ -790,7 +790,7 @@ def test_this_repositorys_top_table_is_its_headline_boards_latest_rated_snapshot
     pending = build._headline_view(headline, [definition.load_benchmark(benchmarks / headline)], {headline: run}, True)["pending"]
     # A snapshot with no pending bot writes no "pending" key; the build reads it as none.
     assert pending == run.manifest.get("pending", []) and not set(pending) & {row.name for row in table.rows}
-    assert {"fmw120b-q3c-u0165248", "magezero-policy"} <= {row.name for row in table.rows if not row.reference}
+    assert {"fmw120b-q3c-u0165248", "magezero-policy", "fmw120b-q3c-d1-l1-u1347680"} <= {row.name for row in table.rows if not row.reference}
 
 
 def test_validating_several_runs_at_once_changes_no_warning_and_no_refusal(copy_tree: Path, tmp_path: Path) -> None:
