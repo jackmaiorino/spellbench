@@ -1,4 +1,4 @@
-"""pauper-ladder-v3: every ordered deck pairing on the ladder, the search entrant's export blocks, deferred
+"""pauper-ladder-v3: every ordered deck pairing on the ladder, the information-set export blocks, deferred
 entrants, no per-deck ratings, and a definition that ``bench prepare`` reproduces."""
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from arena_helpers import TEST_RUN_SECRET, builtin, leaderboard, make_config, roomy_machine, run
-from spellbench.arena import cli, snapshot, store
+from spellbench.arena import cli, manifest, snapshot, store
 from spellbench.arena.config import TournamentConfig, TournamentError
 from spellbench.arena.leaderboard import NO_DECK_SLICES_NOTE
 from spellbench.arena.schedule import schedule
@@ -33,6 +33,7 @@ POLICY_ENTRANT = "fmw120b-q3c-u0165248"
 MAGEZERO = "magezero-policy"
 BASILISK5 = "fmw120b-q3c-d1-l1-u1347680"
 BASILISK5_SEARCH = BASILISK5 + "-paired-64k"
+GORGE_GEN2 = "gorge-td92-400p-gen2"
 RUNGS = ["uniform", "heuristic", "c12", "gorge-ar8", "g115", "oh2-r2s1-b512", "oh2-r2s1-b512-argmax"]
 MAGEZERO_RUNGS = ["c12", "gorge-ar8", "g115"]  # near the author's own unrated results
 
@@ -48,30 +49,31 @@ def test_the_board_plays_every_ordered_pairing_in_every_block() -> None:
     assert benchmark.engine_command[1] == "${MTG_KERNEL_V2_ENGINE}"
     assert len(benchmark.deck_pool) == 8 and benchmark.evaluation_version == "pauper-ladder-v3.0.0"
     board = panel.full_config(benchmark)
-    # Fifteen rung blocks (seven rungs, band 3) and three for each of the six entrants: 33 blocks of 64 pairs.
+    # Fifteen rung blocks (seven rungs, band 3) and three for each of the seven entrants: 36 blocks of 64 pairs.
     played = {frozenset(pair) for pair in board.matchups}
     rungs = {frozenset((a, RUNGS[j])) for i, a in enumerate(RUNGS) for j in range(i + 1, min(len(RUNGS), i + 4))}
-    assert len(rungs) == 15 and rungs <= played and len(played) == 33  # each rung against the three above it
-    searching = (SEARCH_ENTRANT, BASILISK5_SEARCH)
-    entrants = {**dict.fromkeys(("chains-a-c4-u1048576", POLICY_ENTRANT, BASILISK5, *searching), RUNGS[-3:]),
+    assert len(rungs) == 15 and rungs <= played and len(played) == 36  # each rung against the three above it
+    export_bots = (SEARCH_ENTRANT, BASILISK5_SEARCH)
+    entrants = {**dict.fromkeys(("chains-a-c4-u1048576", POLICY_ENTRANT, BASILISK5, GORGE_GEN2, *export_bots), RUNGS[-3:]),
                 MAGEZERO: MAGEZERO_RUNGS}
     assert played - rungs == {frozenset((entrant, rung)) for entrant, met in entrants.items() for rung in met}
-    # Each form schedules its own blocks only: 27 without the export, 6 with it.
+    # Each form schedules its own blocks only: 30 without the export, 6 with it.
     base, export = board.as_form("base"), board.as_form("export")
-    assert {frozenset(pair) for pair in export.matchups} == {frozenset((bot, rung)) for bot in searching for rung in RUNGS[-3:]}
+    assert {frozenset(pair) for pair in export.matchups} == {
+        frozenset((bot, rung)) for bot in export_bots for rung in RUNGS[-3:]}
     assert {frozenset(pair) for pair in base.matchups} == played - {frozenset(pair) for pair in export.matchups}
-    # Each form's roster is its own: the base form does not hold the search entrants, which need the export.
-    assert [bot.name for bot in base.bots] == [*RUNGS, "chains-a-c4-u1048576", POLICY_ENTRANT, MAGEZERO, BASILISK5]
-    assert [bot.name for bot in export.bots] == [*RUNGS, *searching]
-    assert set(base.ladder.entrants) == {"chains-a-c4-u1048576", POLICY_ENTRANT, MAGEZERO, BASILISK5}
-    assert set(export.ladder.entrants) == set(searching)
+    # Only entrants that use the information-set export belong to the export form.
+    assert [bot.name for bot in base.bots] == [*RUNGS, "chains-a-c4-u1048576", POLICY_ENTRANT, MAGEZERO, BASILISK5, GORGE_GEN2]
+    assert [bot.name for bot in export.bots] == [*RUNGS, *export_bots]
+    assert set(base.ladder.entrants) == {"chains-a-c4-u1048576", POLICY_ENTRANT, MAGEZERO, BASILISK5, GORGE_GEN2}
+    assert set(export.ladder.entrants) == set(export_bots)
     assert base.engine_command[1] == "${MTG_KERNEL_V2_ENGINE}" and "x_kernel_infoset_v1" not in base.extensions
     assert export.engine_command[1] == "${MTG_KERNEL_V2_INFOSET_ENGINE}" and "x_kernel_infoset_v1" in export.extensions
-    for config, blocks in ((base, 27), (export, 6)):
+    for config, blocks in ((base, 30), (export, 6)):
         games = schedule(config, TEST_RUN_SECRET)
         assert len(games) == blocks * 128
-        # A search entrant sits in every game of the export form and in none of the base form.
-        assert {any(spec.name in searching for _, spec in game.seat_specs) for game in games} == {config is export}
+        # An entrant that needs the export sits in every game of the export form and in none of the base form.
+        assert {any(spec.name in export_bots for _, spec in game.seat_specs) for game in games} == {config is export}
         for matchup in range(blocks):
             block = [game for game in games if game.matchup_index == matchup]
             pairings = Counter((game.decks[0].catalog_id, game.decks[1].catalog_id) for game in block)
@@ -203,7 +205,36 @@ def test_magezero_is_one_sealed_image_on_the_base_form() -> None:
     assert "no search" in entrant["display"]["description"]
 
 
-def test_the_search_entrants_blocks_are_export_blocks_and_the_published_blocks_keep_their_contract() -> None:
+def test_gorge_gen2_uses_the_sealed_champion_on_the_base_form() -> None:
+    benchmark = definition.load_benchmark(BOARD)
+    board = panel.full_config(benchmark)
+    bot = next(bot for bot in board.bots if bot.name == GORGE_GEN2)
+    assert benchmark.ladder.entrants[GORGE_GEN2] == benchmark.ladder.entrants[BASILISK5] == tuple(RUNGS[-3:])
+    assert GORGE_GEN2 not in benchmark.export_blocks.bots
+    assert bot.version == "0.6.0" and bot.training_style_tags == ("reinforcement-learning", "search")
+    assert board.bot_resources(bot).to_json() == {"cpus": 1, "memory_mb": 4096, "gpu": False, "engine_cpus": 1}
+
+    record = json.loads((BOARD / "ENGINE-AUDITS.json").read_bytes())["entrants"][GORGE_GEN2]
+    assert record["evaluation_version"] == benchmark.evaluation_version
+    files = [manifest.EngineFile.from_json(row) for row in record["evaluation_files"]]
+    assert [(f.index, f.file_name) for f in files] == [
+        (0, "python.exe"), (1, "gorge_gen2_agent.py"), (4, "gorge_gen2_bundle.sha256")]
+    assert bot.evaluation_identity == snapshot.files_identity(files)
+    assert bot.command == ("${PYTHON}", "${GORGE_GEN2_AGENT}", "--bundle", "sha256:" + files[-1].sha256)
+    assert bot.evaluation_inputs == ("${GORGE_GEN2_BUNDLE}",)
+    assert record["weights_sha256"] == "84236a6285fe0c72b63bc6b34e00f226ce307062a4022769e7e8ca9b39c66cd5"
+    search = record["search"]
+    assert (search["simulations"], search["worlds"], search["max_depth"]) == (1024, 8, 32)
+    assert search["fold_duplicates"] is True and search["early_stop_uncatchable"] is True
+
+    # Spellbench operates the launcher. Its private container is outside the arena's verified sandbox.
+    assert bot.owner == "spellbench" and benchmark.bot(GORGE_GEN2).display.author == "Dama (Gaussian)"
+    assert manifest.isolation_refusals(board) == []
+    isolation = manifest.isolation_record(board)
+    assert isolation["self_reported"] and {"name": GORGE_GEN2, "isolation": "unsandboxed"} in isolation["entries"]
+
+
+def test_the_export_blocks_and_the_published_blocks_keep_their_contract() -> None:
     raw = json.loads((BOARD / "benchmark.json").read_bytes())
     benchmark = definition.load_benchmark(BOARD)
     export = benchmark.export_blocks
@@ -216,7 +247,13 @@ def test_the_search_entrants_blocks_are_export_blocks_and_the_published_blocks_k
     assert export.extensions == (*benchmark.extensions, "x_kernel_infoset_v1")
     assert export.evaluation_engine_identity and export.evaluation_engine_identity != benchmark.evaluation_engine_identity
     assert all("evaluation_identity" in bot for bot in raw["bots"])
-    assert "evaluation_matchups" not in raw and raw["evaluation_targets"] == []
+    # Only the new entrant's three base blocks remain to play.
+    assert set(raw["evaluation_targets"]) == {GORGE_GEN2, *RUNGS[-3:]}
+    pending = TournamentConfig.from_json(benchmark.tournament_config("runs/check"))
+    assert pending.evaluation_version == benchmark.evaluation_version and pending.extensions == benchmark.extensions
+    games = schedule(pending, TEST_RUN_SECRET)
+    assert Counter(frozenset(bot.name for _, bot in game.seat_specs) for game in games) == {
+        frozenset((GORGE_GEN2, rung)): 128 for rung in RUNGS[-3:]}
     run = TournamentConfig.from_json(store.read_json(BOARD / "runs" / "2026-11-17" / "config.json"))
     assert run.export_blocks is None and run.evaluation_version == "pauper-ladder-v3.1.0"
     assert run.extensions == export.extensions and run.evaluation_engine_identity == export.evaluation_engine_identity

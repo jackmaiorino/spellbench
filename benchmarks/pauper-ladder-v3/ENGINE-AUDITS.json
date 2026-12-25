@@ -78,7 +78,8 @@
   },
   "not_in_this_board": "The Terror deck and mulligans (a later version). The rated game still asks a player to order cards that reach the graveyard together; the pinned bridge has no option to remove that prompt, and training does not ask it.",
   "basilisk5_entrant": "fmw120b-q3c-d1-l1-u1347680 (Basilisk 5) is placed against g115, oh2-r2s1-b512 and oh2-r2s1-b512-argmax in three base-form blocks, evaluation pauper-ladder-v3.0.0, the same three as Basilisk 3. It is not in export_blocks. Its files, the match that chose it and its dry run are recorded under entrants below.",
-  "basilisk5_search_entrant": "fmw120b-q3c-d1-l1-u1347680-paired-64k (Basilisk 5 + search) is placed against g115, oh2-r2s1-b512 and oh2-r2s1-b512-argmax in three export blocks, evaluation pauper-ladder-v3.1.0, the same conditions as the first search entrant. Its rule, its search program, its checks and its dry run are recorded under entrants below."
+  "basilisk5_search_entrant": "fmw120b-q3c-d1-l1-u1347680-paired-64k (Basilisk 5 + search) is placed against g115, oh2-r2s1-b512 and oh2-r2s1-b512-argmax in three export blocks, evaluation pauper-ladder-v3.1.0, the same conditions as the first search entrant. Its rule, its search program, its checks and its dry run are recorded under entrants below.",
+  "gorge_gen2_entrant": "gorge-td92-400p-gen2 plays the same three rungs as Basilisk 5 (g115, oh2-r2s1-b512 and oh2-r2s1-b512-argmax) in three base blocks of 128 games each. Gaussian searches from seat messages without the information-set export. The two Basilisk 5 entrants are outside the reference panel and their direct matchups do not enter this rating."
  },
  "audits": {
   "history_two_world": {
@@ -637,6 +638,58 @@
      "longest_search_s": 2.4
     }
    }
+  },
+  "gorge-td92-400p-gen2": {
+   "evaluation_version": "pauper-ladder-v3.0.0",
+   "agent_revision": "5b04376702d23f9d4374868621469b3cb6902a0e",
+   "gaussian_revision": "00084613b2b56ae2a8d10b87ec79d0dfe749b833",
+   "weights_sha256": "84236a6285fe0c72b63bc6b34e00f226ce307062a4022769e7e8ca9b39c66cd5",
+   "cpu_dtype": "bf16",
+   "config_sha256": "70d76de35c3f5693e3ed61148f48230173c6758810e6a2cba9e6a54b89e07a54",
+   "config": "The released 400P GEN2 single-network evaluation TOML has the champion's search settings, including duplicate folding. The launcher overrides only the weights path and the agent name.",
+   "search": {
+    "simulations": 1024,
+    "worlds": 8,
+    "max_depth": 32,
+    "max_sim_steps": 512,
+    "leaf_batch_size": 1,
+    "exploration_weight": 1.0,
+    "first_play_urgency_reduction": 0.2,
+    "temperature": 0.0,
+    "gumbel": false,
+    "belief_temperature": 0.0,
+    "adaptive_compute": false,
+    "fold_duplicates": true,
+    "resume_slots": 0,
+    "early_stop_uncatchable": true,
+    "use_gnn_mulligan": true
+   },
+   "evaluation_files": [
+    {
+     "index": 0,
+     "file_name": "python.exe",
+     "sha256": "623f669041a962346e6a377408193e628bfc409d12e5851042a727685980813e",
+     "bytes": 91648
+    },
+    {
+     "index": 1,
+     "file_name": "gorge_gen2_agent.py",
+     "sha256": "f39346d5c759120ba84d45fd1cbfa7a3374f5c6c4e2ab40b4b68507522c228b4",
+     "bytes": 1477
+    },
+    {
+     "index": 4,
+     "file_name": "gorge_gen2_bundle.sha256",
+     "sha256": "0a38de40f3bb37a0989d2b48b22a58040faaedac3d7a044859389fd25d171c0a",
+     "bytes": 1780
+    }
+   ],
+   "bundle": {
+    "executable_sha256": "a45d7ac36581f9e8a5592dcab68c2ed36cb3cb791832b147a77f9e9a35baaf67",
+    "supervisor_sha256": "5c81d3e3ad6c99df6ae1296b102fb1ba452d0b535ea3e336533a860a10e22445",
+    "verification": "The --bundle digest covers the pinned inventory of the supervisor, container tool, libraries, executable, weights, configuration and oracle data. The launcher checks the supervisor hash. The supervisor recomputes the inventory and refuses a mismatch before starting the agent."
+   },
+   "isolation": "Spellbench owns the launcher. Dama wrote the agent. The launcher relays one seat over SSH stdio to a fresh unprivileged, networkless container with read-only inputs for each game. The arena records the launcher as unsandboxed and the run as self-reported under section 11.7."
   }
  },
  "export_blocks": {
