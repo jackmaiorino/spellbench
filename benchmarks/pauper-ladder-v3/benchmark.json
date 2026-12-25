@@ -73,6 +73,11 @@
         "g115",
         "oh2-r2s1-b512",
         "oh2-r2s1-b512-argmax"
+      ],
+      "gorge-td92-400p-gen2": [
+        "g115",
+        "oh2-r2s1-b512",
+        "oh2-r2s1-b512-argmax"
       ]
     }
   },
@@ -553,6 +558,33 @@
         "description": "Basilisk 5 with a short search of its own. The network samples a move, as Basilisk 5 does. A search process then plays that move and up to three others, the ones the network rates highest, forward in simulated games dealt from what this seat can see. The bot switches only when another move wins that comparison twice: in 4 sampled worlds, then in up to 24 fresh ones. Basilisk 5 plays both seats of a simulated game. The searches of one real game may use 64,000 simulated decisions in all, and no clock decides a move: replayed, all 384 games of an unrated dry run gave the same moves again. Two limits come from the view of a position that the engine gives the search. For some positions there is none, and the sampled move is played: 4.8% of the bot's real choices in that dry run, and 146 of 179 in the worst of its 384 games. And the view leaves out hand cards the opponent has revealed. The network knows them when it samples its move, but the search does not: it picks the other moves and deals the opponent's hand without them. The rule was taken unchanged from a study on the trainer's own engine. There the search did know such cards, and it raised players trained from Basilisk 3 from 52.9% to 65.7% against Basilisk 3. It was not tuned for this network or this board. Its constants are in integrations/mtg_kernel/entrants/fmw120b-q3c-d1-l1-u1347680-paired-64k.json. Its blocks are evaluation 3.1.0, played with the information-set export on (this board's export blocks)."
       },
       "evaluation_identity": "4ac416a3c15ae9629f223ab5200fa06f5dfdde9285bb58a477d34fa540213a77"
+    },
+    {
+      "name": "gorge-td92-400p-gen2",
+      "version": "0.6.0",
+      "type": "subprocess",
+      "owner": "spellbench",
+      "engine": "any",
+      "training_style_tags": [
+        "reinforcement-learning",
+        "search"
+      ],
+      "command": [
+        "${PYTHON}",
+        "${GORGE_GEN2_AGENT}",
+        "--bundle",
+        "sha256:0a38de40f3bb37a0989d2b48b22a58040faaedac3d7a044859389fd25d171c0a"
+      ],
+      "evaluation_inputs": [
+        "${GORGE_GEN2_BUNDLE}"
+      ],
+      "display": {
+        "label": "GORGE-TD92-400P-GEN2",
+        "author": "Dama (Gaussian)",
+        "url": "https://github.com/mtg-by-numbers/gaussian",
+        "description": "Dama's graph neural network plays through Gaussian. It searches from its seat's view with PUCT, using up to 1,024 simulations across eight possible worlds and a maximum depth of 32. It folds duplicate actions and stops early when the leading move cannot be caught. Some choices use the network directly or a heuristic. The packed BF16 model runs on one CPU core. The seat's clock includes transport time."
+      },
+      "evaluation_identity": "8e7be6cc3ba2fce9292b70cb6ee96ab24b7d5bd688762172468a0b719165416a"
     }
   ],
   "job_storage_budget": {
@@ -560,5 +592,24 @@
     "cap_bytes": 25769803776
   },
   "evaluation_engine_identity": "afbc4836322ef52011594819a5de0b87a2a8a39350b8a9cd1762020c5ab424ad",
-  "evaluation_targets": []
+  "evaluation_matchups": [
+    [
+      "g115",
+      "gorge-td92-400p-gen2"
+    ],
+    [
+      "gorge-td92-400p-gen2",
+      "oh2-r2s1-b512"
+    ],
+    [
+      "gorge-td92-400p-gen2",
+      "oh2-r2s1-b512-argmax"
+    ]
+  ],
+  "evaluation_targets": [
+    "g115",
+    "gorge-td92-400p-gen2",
+    "oh2-r2s1-b512",
+    "oh2-r2s1-b512-argmax"
+  ]
 }
