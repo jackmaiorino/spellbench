@@ -247,13 +247,7 @@ def test_the_export_blocks_and_the_published_blocks_keep_their_contract() -> Non
     assert export.extensions == (*benchmark.extensions, "x_kernel_infoset_v1")
     assert export.evaluation_engine_identity and export.evaluation_engine_identity != benchmark.evaluation_engine_identity
     assert all("evaluation_identity" in bot for bot in raw["bots"])
-    # Only the new entrant's three base blocks remain to play.
-    assert set(raw["evaluation_targets"]) == {GORGE_GEN2, *RUNGS[-3:]}
-    pending = TournamentConfig.from_json(benchmark.tournament_config("runs/check"))
-    assert pending.evaluation_version == benchmark.evaluation_version and pending.extensions == benchmark.extensions
-    games = schedule(pending, TEST_RUN_SECRET)
-    assert Counter(frozenset(bot.name for _, bot in game.seat_specs) for game in games) == {
-        frozenset((GORGE_GEN2, rung)): 128 for rung in RUNGS[-3:]}
+    assert "evaluation_matchups" not in raw and raw["evaluation_targets"] == []
     run = TournamentConfig.from_json(store.read_json(BOARD / "runs" / "2026-11-17" / "config.json"))
     assert run.export_blocks is None and run.evaluation_version == "pauper-ladder-v3.1.0"
     assert run.extensions == export.extensions and run.evaluation_engine_identity == export.evaluation_engine_identity
@@ -276,7 +270,7 @@ def test_the_export_blocks_and_the_published_blocks_keep_their_contract() -> Non
 
 @pytest.mark.parametrize("date, entrant, met, blocks", [
     ("2026-11-26", POLICY_ENTRANT, RUNGS[-3:], 24), ("2026-12-22", MAGEZERO, MAGEZERO_RUNGS, 27),
-    ("2026-12-23", BASILISK5, RUNGS[-3:], 30)])
+    ("2026-12-23", BASILISK5, RUNGS[-3:], 30), ("2026-12-25", GORGE_GEN2, RUNGS[-3:], 36)])
 def test_an_entrants_rated_run_supplies_three_base_blocks_to_the_snapshot(date: str, entrant: str, met: list[str], blocks: int) -> None:
     board = panel.full_config(definition.load_benchmark(BOARD))
     contracts = snapshot.form_contracts(board)

@@ -324,7 +324,19 @@ works](integrations/mtg_kernel)). The search starts from the engine's view
 of a position, and that view has two limits: some positions have none, and
 it names no hand cards that the opponent has revealed.
 
-[Latest rated snapshot, evaluations 3.0.0 and 3.1.0](benchmarks/pauper-ladder-v3/snapshots/2026-12-23-2/LEADERBOARD.md)
+In [run 2026-12-25](benchmarks/pauper-ladder-v3/runs/2026-12-25/LEADERBOARD.md),
+Dama's GORGE-TD92-400P-GEN2 won 106 of 128 games against Archon 3,
+100 of 128 against Basilisk 1 and 97 of 128 against Basilisk 1 (argmax).
+All 384 games ended naturally and the run passed the board's validity
+checks. The rating anchor played no games in this run, so the rating
+comes from the combined 36-block snapshot. GORGE earned 1646.8 Elo
+(95% interval [1585.6, 1711.0]) under evaluation 3.0.0 with the released
+BF16 network and a search budget of 1,024 simulations across eight
+worlds. Spellbench records the run as self-reported. Comparisons with
+the two Basilisk 5 entries on this board use their shared opponents.
+
+[Latest rated snapshot, evaluations 3.0.0 and 3.1.0](benchmarks/pauper-ladder-v3/snapshots/2026-12-25/LEADERBOARD.md)
+[Rated snapshot, evaluations 3.0.0 and 3.1.0](benchmarks/pauper-ladder-v3/snapshots/2026-12-23-2/LEADERBOARD.md)
 [Rated snapshot, evaluations 3.0.0 and 3.1.0](benchmarks/pauper-ladder-v3/snapshots/2026-12-23/LEADERBOARD.md)
 [Rated snapshot, evaluations 3.0.0 and 3.1.0](benchmarks/pauper-ladder-v3/snapshots/2026-12-22/LEADERBOARD.md)
 [Rated snapshot, evaluations 3.0.0 and 3.1.0](benchmarks/pauper-ladder-v3/snapshots/2026-11-26/LEADERBOARD.md)
