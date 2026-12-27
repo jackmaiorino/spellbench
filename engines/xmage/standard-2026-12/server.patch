@@ -1,0 +1,170 @@
+diff --git a/src/main/java/mage/player/spellbench/server/EngineProfile.java b/src/main/java/mage/player/spellbench/server/EngineProfile.java
+--- a/src/main/java/mage/player/spellbench/server/EngineProfile.java
++++ b/src/main/java/mage/player/spellbench/server/EngineProfile.java
+@@ -19,10 +19,11 @@
+  */
+ public final class EngineProfile {
+
+-    public static final String NAME = "xmage-spellbench";
+-    public static final String VERSION = "0.1.0";
+-
+-    static final List<String> FORMATS = Arrays.asList("fdn-limited-bo1", "standard-2022-25-bo1");
++    public static final String NAME = "xmage-spellbench-standard-2026-12";
++    public static final String VERSION = "0.1.0";
++
++    static final List<String> FORMATS = Collections.singletonList("standard-2026-12-bo1");
++    final StandardBoard board;
+
+     /**
+      * The kinds the decision mapper ({@code decide.SeatPlayer}) can emit (task X4). Not declared: the reserved kinds;
+@@ -64,5 +65,10 @@
+     private EngineProfile(String rulesSnapshotId, String cardPoolIdentity, String sourceRevision,
+-                          List<CatalogDeck> catalog, boolean priorityMana, boolean stackText) {
++                          List<CatalogDeck> catalog, boolean priorityMana, boolean stackText) throws IOException {
++        try (InputStream in = resource("standard-sources.json")) {
++            this.board = new StandardBoard(StrictJson.parseObject(readAll(in)));
++        } catch (StrictJson.Malformed e) {
++            throw new IOException("standard-sources.json: " + e.getMessage(), e);
++        }
+         this.rulesSnapshotId = rulesSnapshotId;
+         this.cardPoolIdentity = cardPoolIdentity;
+         this.sourceRevision = sourceRevision;
+@@ -149,5 +155,5 @@
+         m.put("engine", engine);
+         m.put("formats", new ArrayList<Object>(FORMATS));
+-        m.put("deck_sources", Arrays.<Object>asList("catalog", "decklist"));
++        m.put("deck_sources", Collections.singletonList("decklist"));
+         List<Object> decks = new ArrayList<>();
+         for (CatalogDeck d : catalog) {
+@@ -167,5 +173,5 @@
+         m.put("catalog", decks);
+         Map<String, Object> rules = new LinkedHashMap<>();
+-        rules.put("mulligan", Arrays.<Object>asList("london", "none"));
++        rules.put("mulligan", Collections.singletonList("london"));
+         rules.put("starting_player", Arrays.<Object>asList("host_assigned"));
+         m.put("rules_supported", rules);
+@@ -186,7 +192,7 @@
+     }
+
+     /** Section 6.9 flags, conservative (design draft Section 3.7); one flips on only with a faithfulness audit. */
+-    static Map<String, Object> observationFlags() {
++    public static Map<String, Object> observationFlags() {
+         return observationFlags(false);
+     }
+
+@@ -203,7 +209,7 @@
+         f.put("full_name", true);
+         f.put("exiled_by", false);
+         f.put("stack_text", stackText);
+-        f.put("permanent_details", false);
++        f.put("permanent_details", true);
+         f.put("known_cards", false);
+         return f;
+     }
+diff --git a/src/main/java/mage/player/spellbench/server/EngineServer.java b/src/main/java/mage/player/spellbench/server/EngineServer.java
+--- a/src/main/java/mage/player/spellbench/server/EngineServer.java
++++ b/src/main/java/mage/player/spellbench/server/EngineServer.java
+@@ -4,5 +4,4 @@
+ import mage.player.cabt.CabtDeckFactory;
+ import mage.player.cabt.CardResolver;
+-import mage.player.cabt.DeckValidation;
+ import mage.player.spellbench.Warmup;
+ import mage.player.spellbench.rng.GameRandom;
+@@ -62,5 +61,6 @@
+         System.err.println("xmage-spellbench: framework classes initialized " + warmed[0] + ", failed " + warmed[1]);
+         CardScanner.scan();
+-        EngineServer server = new EngineServer(EngineProfile.load(), new CardResolver());
++        EngineProfile profile = EngineProfile.load();
++        EngineServer server = new EngineServer(profile, profile.board.resolver);
+         mage.player.spellbench.ManaCostCache.snapshot(); // every game starts from this cache state (X5)
+         server.serve(new BufferedInputStream(System.in, 1 << 16), protocolOut);
+@@ -270,16 +270,7 @@
+     /** Why the engine cannot play a deck (Section 9.2), or null. */
+     private String refusal(Requests.Deck deck) {
+         if (deck.catalogId != null) {
+-            return profile.deck(deck.catalogId) == null
+-                    ? "catalog_id " + deck.catalogId + " is not in this engine's catalog" : null;
+-        }
+-        DeckValidation validation = resolver.validateDeck(entries(deck.decklist));
+-        if (validation.isValid()) {
+-            return null;
+-        }
+-        List<String> names = new ArrayList<>();
+-        for (DeckValidation.Entry e : validation.failures()) {
+-            names.add(e.requestedName());
+-        }
+-        return "cards this engine cannot play: " + String.join(", ", names);
++            return "December Standard requires an inline main deck";
++        }
++        return profile.board.refusal(deck.decklist);
+     }
+@@ -288,8 +279,11 @@
+         return deck.catalogId != null ? profile.deck(deck.catalogId).decklist : deck.decklist;
+     }
+
+-    private static String unsupportedRule(Requests.Rules rules) {
+-        if (!Arrays.asList("london", "none").contains(rules.mulligan)) {
++    private String unsupportedRule(Requests.Rules rules) {
++        if (!"hidden".equals(rules.opponentDecklist) || !profile.board.matchesDomain(rules.cardNameDomain)) {
++            return "December Standard requires hidden opposing lists and the full public name domain";
++        }
++        if (!"london".equals(rules.mulligan)) {
+             return "rules.mulligan " + rules.mulligan + " is not supported";
+         }
+         if (!"host_assigned".equals(rules.startingPlayer)) {
+diff --git a/src/main/java/mage/player/spellbench/decide/AutoPayPlayer.java b/src/main/java/mage/player/spellbench/decide/AutoPayPlayer.java
+--- a/src/main/java/mage/player/spellbench/decide/AutoPayPlayer.java
++++ b/src/main/java/mage/player/spellbench/decide/AutoPayPlayer.java
+@@ -266,7 +266,7 @@
+                 .stream()
+                 .findFirst()
+                 .orElse(null);
+-        ManaOptions specialMana = specialAction == null ? null : specialAction.getManaOptions(ability, game, unpaid);
++        ManaOptions specialMana = specialAction == null ? null : specialAction.getManaOptions(this.getId(), ability, game, unpaid);
+         if (specialMana != null) {
+             for (Mana netMana : specialMana) {
+                 if (cost.testPay(netMana) || hasApprovingObject) {
+diff --git a/src/test/java/mage/player/cabt/StubTarget.java b/src/test/java/mage/player/cabt/StubTarget.java
+--- a/src/test/java/mage/player/cabt/StubTarget.java
++++ b/src/test/java/mage/player/cabt/StubTarget.java
+@@ -37,11 +37,6 @@
+         return result;
+     }
+
+-    @Override
+-    public boolean canTarget(UUID id, Ability source, Game game) {
+-        return possible.contains(id);
+-    }
+-
+     @Override
+     public boolean canTarget(UUID playerId, UUID id, Ability source, Game game) {
+         return possible.contains(id);
+diff --git a/src/main/java/mage/player/spellbench/observe/ObservationBuilder.java b/src/main/java/mage/player/spellbench/observe/ObservationBuilder.java
+--- a/src/main/java/mage/player/spellbench/observe/ObservationBuilder.java
++++ b/src/main/java/mage/player/spellbench/observe/ObservationBuilder.java
+@@ -74,7 +74,7 @@
+
+     /** Flags whose fields this builder can fill; the others are declared false and always null. */
+     static final List<String> IMPLEMENTED = Collections.unmodifiableList(Arrays.asList(
+-            "poison", "player_progress", "day_night", "passed_seats", "pending_triggers", "keywords", "full_name", "stack_text"));
++            "poison", "player_progress", "day_night", "passed_seats", "pending_triggers", "keywords", "full_name", "stack_text", "permanent_details"));
+
+     private static final Field TARGET_ZCC = field(TargetImpl.class, "zoneChangeCounters");
+     private static final Field LONDON_STARTING = field(LondonMulligan.class, "startingHandSizes");
+@@ -410,9 +410,13 @@
+             pm.put("blocking", perm.getBlocking() > 0);
+             pm.put("blocked_attackers", new ArrayList<Object>());
+             pm.put("phased_out", !perm.isPhasedIn());
+-            pm.put("statuses", null);
+-            pm.put("class_level", null);
+-            pm.put("chosen", null);
++            if (flag("permanent_details")) {
++                StandardPermanentDetails.fill(pm, perm, game);
++            } else {
++                pm.put("statuses", null);
++                pm.put("class_level", null);
++                pm.put("chosen", null);
++            }
+             r.put("permanent", pm);
+             r.put("exiled_by", null);
+             permanents.add(new Object[]{perm, pm});

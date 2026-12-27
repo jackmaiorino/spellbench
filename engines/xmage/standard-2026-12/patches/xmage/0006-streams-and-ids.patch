@@ -1,0 +1,143 @@
+Update the random streams, object IDs and token order for XMage 5591f81cbc9a95b77e77d56016656de37719b117.
+Use each replacement as a whole file diff in place of the corresponding X-P2..4 entries.
+
+diff --git a/Mage/src/main/java/mage/cards/CardsImpl.java b/Mage/src/main/java/mage/cards/CardsImpl.java
+--- a/Mage/src/main/java/mage/cards/CardsImpl.java
++++ b/Mage/src/main/java/mage/cards/CardsImpl.java
+@@ -89,7 +89,12 @@
+                 .filter(Card.class::isInstance)
+                 .collect(Collectors.toCollection(LinkedHashSet::new));
+
+-        return (Card) RandomUtil.randomFromCollection(cardsForRandomPick);
++        // draws over one owner's cards come from that owner's stream, mixed owners from a shared one
++        Set<UUID> owners = cardsForRandomPick.stream().map(o -> ((Card) o).getOwnerId()).collect(Collectors.toSet());
++        java.util.Random generator = owners.size() == 1
++                ? RandomUtil.forPlayer(owners.iterator().next(), "random_card")
++                : RandomUtil.shared("random_card");
++        return (Card) RandomUtil.randomFromCollection(cardsForRandomPick, generator);
+     }
+
+     @Override
+diff --git a/Mage/src/main/java/mage/players/PlayerImpl.java b/Mage/src/main/java/mage/players/PlayerImpl.java
+--- a/Mage/src/main/java/mage/players/PlayerImpl.java
++++ b/Mage/src/main/java/mage/players/PlayerImpl.java
+@@ -201,7 +201,7 @@
+     protected final List<List<Mana>> availableTriggeredManaList = new ArrayList<>();
+
+     protected PlayerImpl(String name, RangeOfInfluence range) {
+-        this(UUID.randomUUID());
++        this(mage.util.RandomUtil.newId());
+         this.name = name;
+         this.range = range;
+         hand = new CardsImpl();
+@@ -1056,7 +1056,7 @@
+             if (!anyOrder) {
+                 // random order
+                 List<UUID> ids = new ArrayList<>(cards);
+-                Collections.shuffle(ids, RandomUtil.getRandom());
++                Collections.shuffle(ids, RandomUtil.forPlayer(getId(), "library_order"));
+                 for (UUID id : ids) {
+                     moveObjectToLibrary(id, source, game, false);
+                 }
+@@ -1199,7 +1199,7 @@
+             if (!anyOrder) {
+                 // random order
+                 List<UUID> ids = new ArrayList<>(cards);
+-                Collections.shuffle(ids, RandomUtil.getRandom());
++                Collections.shuffle(ids, RandomUtil.forPlayer(getId(), "library_order"));
+                 for (UUID id : ids) {
+                     moveObjectToLibrary(id, source, game, true);
+                 }
+@@ -3068,7 +3068,7 @@
+                     .filter(card -> !soughtCards.contains(card.getId()))
+                     .filter(card -> filter.match(card, getId(), source, game))
+                     .collect(Collectors.toSet());
+-            Card card = RandomUtil.randomFromCollection(cards);
++            Card card = RandomUtil.randomFromCollection(cards, RandomUtil.forPlayer(getId(), "random_card"));
+             if (card != null) {
+                 soughtCards.add(card);
+             }
+@@ -3221,7 +3221,7 @@
+      */
+     @Override
+     public boolean flipCoinResult(Game game) {
+-        return RandomUtil.nextBoolean();
++        return RandomUtil.shared("coin_flip").nextBoolean();
+     }
+
+     private static final class RollDieResult {
+@@ -3252,7 +3252,7 @@
+
+     @Override
+     public int rollDieResult(int sides, Game game) {
+-        return RandomUtil.nextInt(sides) + 1;
++        return RandomUtil.shared("die_roll").nextInt(sides) + 1;
+     }
+
+     /**
+diff --git a/Mage/src/main/java/mage/abilities/AbilityImpl.java b/Mage/src/main/java/mage/abilities/AbilityImpl.java
+--- a/Mage/src/main/java/mage/abilities/AbilityImpl.java
++++ b/Mage/src/main/java/mage/abilities/AbilityImpl.java
+@@ -100,7 +100,7 @@
+     private Map<String, Object> costsTagMap = null;
+
+     protected AbilityImpl(AbilityType abilityType, Zone zone) {
+-        this.id = UUID.randomUUID();
++        this.id = mage.util.RandomUtil.newId();
+         this.originalId = id;
+         this.abilityType = abilityType;
+         this.zone = zone;
+@@ -158,7 +158,7 @@
+         if (this instanceof MageSingleton) {
+             return;
+         }
+-        this.id = UUID.randomUUID();
++        this.id = mage.util.RandomUtil.newId();
+         getEffects().newId();
+
+         for (Ability sub : getSubAbilities()) {
+@@ -171,7 +171,7 @@
+         if (this instanceof MageSingleton) {
+             return;
+         }
+-        this.id = UUID.randomUUID();
++        this.id = mage.util.RandomUtil.newId();
+         this.originalId = id;
+         getEffects().newId();
+     }
+diff --git a/Mage/src/main/java/mage/game/Table.java b/Mage/src/main/java/mage/game/Table.java
+--- a/Mage/src/main/java/mage/game/Table.java
++++ b/Mage/src/main/java/mage/game/Table.java
+@@ -74,7 +74,7 @@
+     }
+
+     protected Table(UUID roomId, String gameType, String name, String controllerName, DeckValidator validator, List<PlayerType> playerTypes, TableRecorder recorder, boolean isPlaneChase) {
+-        this.tableId = UUID.randomUUID();
++        this.tableId = mage.util.RandomUtil.newId();
+         this.tableIndex = GLOBAL_INDEX.incrementAndGet();
+         this.roomId = roomId;
+         this.numSeats = playerTypes.size();
+diff --git a/Mage/src/main/java/mage/game/draft/DraftPlayer.java b/Mage/src/main/java/mage/game/draft/DraftPlayer.java
+--- a/Mage/src/main/java/mage/game/draft/DraftPlayer.java
++++ b/Mage/src/main/java/mage/game/draft/DraftPlayer.java
+@@ -31,7 +31,7 @@
+     protected List<DraftPickSuggest> pickSuggests; // suggested cards of the current booster, null - not calculated yet
+
+     public DraftPlayer(Player player) {
+-        id = UUID.randomUUID();
++        id = mage.util.RandomUtil.newId();
+         this.player = player;
+         this.deck = new Deck();
+         hiddenCards = new HashSet<>();
+diff --git a/Mage/src/main/java/mage/game/permanent/token/TokenImpl.java b/Mage/src/main/java/mage/game/permanent/token/TokenImpl.java
+--- a/Mage/src/main/java/mage/game/permanent/token/TokenImpl.java
++++ b/Mage/src/main/java/mage/game/permanent/token/TokenImpl.java
+@@ -277,7 +277,7 @@
+             return;
+         }
+
+-        Set<PermanentToken> allAddedTokens = new HashSet<>();
++        Set<PermanentToken> allAddedTokens = new LinkedHashSet<>(); // creation order (Spellbench X-P4)
+         List<UUID> enteringAttackers = new ArrayList<>();
+         for (Map.Entry<Token, Integer> entry : event.getTokens().entrySet()) {
+             Token token = entry.getKey();

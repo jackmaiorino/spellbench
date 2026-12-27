@@ -2,12 +2,13 @@
 # Builds the Spellbench XMage engine (task X0): XMage at the pin, CABT vendored at its pin, the X patch series,
 # and the Spellbench overlay. Runs in Git Bash on Windows and in bash on Linux.
 #
-#   scripts/build.sh --out DIR [--xmage-repo PATH] [--m2 PATH] [--stock]
+#   scripts/build.sh --out DIR [--xmage-repo PATH] [--m2 PATH] [--stock | --standard-2026-12]
 #
 # --out         a directory outside this repository; it is wiped and rebuilt
 # --xmage-repo  a clone of XMage that contains (or can fetch) the pinned commit (default ../xmage-src next to --out)
 # --m2          Maven local repository (default ~/.m2/repository)
 # --stock       skip the patch series and the stream router: the negative control for task X1
+# --standard-2026-12  build the December Standard candidate in a fresh output directory
 #
 # Output: DIR/lib (jars and classpath.txt) and DIR/BUILD-MANIFEST.json (pins, identity strings, jar hashes).
 set -euo pipefail
@@ -19,11 +20,13 @@ OUT=""
 XMAGE_REPO=""
 M2="${HOME}/.m2/repository"
 STOCK=0
+CANDIDATE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --out) OUT="$2"; shift 2 ;;
     --xmage-repo) XMAGE_REPO="$2"; shift 2 ;;
     --m2) M2="$2"; shift 2 ;;
+    --standard-2026-12) CANDIDATE="$HERE/standard-2026-12"; shift ;;
     --stock) STOCK=1; shift ;;
     *) echo "unknown argument $1" >&2; exit 2 ;;
   esac
@@ -39,6 +42,19 @@ native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else pri
 sha256() { sha256sum | cut -c1-64; }
 PYTHON=python3
 "$PYTHON" -c 'import sys' >/dev/null 2>&1 || PYTHON=python
+
+PATCH_DIR="$HERE/patches"
+if [ -n "$CANDIDATE" ]; then
+  [ "$STOCK" = 0 ] || { echo "--stock cannot build the Standard candidate" >&2; exit 2; }
+  [ -z "$(ls -A "$OUT")" ] || { echo "use an empty --out for the Standard candidate" >&2; exit 2; }
+  . "$CANDIDATE/pins.env"
+  BOARD="$HERE/../../benchmarks/standard-metagame-v1"
+  "$PYTHON" "$(native "$HERE/../../python/tools/check_standard.py")"
+
+  # Stage the effective patch series so the same sorted files are applied and hashed.
+  PATCH_DIR="$OUT/patches"
+  "$PYTHON" "$(native "$CANDIDATE/stage_patches.py")" "$(native "$PATCH_DIR")"
+fi
 
 # 1. XMage sources at the pin (LF line endings on every OS)
 if [ ! -d "$XMAGE_REPO/.git" ] && [ ! -f "$XMAGE_REPO/HEAD" ]; then
@@ -60,21 +76,25 @@ cp -R "$HERE/vendor/cabt/Mage.Server.Plugins/Mage.Player.AI/." "$SRC/Mage.Server
 "$PYTHON" "$HERE/vendor/cabt/services/engine/prepare_reference.py" "$(native "$SRC")"
 
 # 3. build-only patches (both builds), then the X patch series (skipped for the stock negative control)
-ls "$HERE"/patches/build-only/*.patch >/dev/null || { echo "missing patches/build-only" >&2; exit 1; }
-for p in $(ls "$HERE"/patches/build-only/*.patch | LC_ALL=C sort); do
+collect_patches() {
+  local LC_ALL=C
+  BUILD_PATCHES=("$PATCH_DIR"/build-only/*.patch)
+  PATCHES=("$PATCH_DIR"/xmage/*.patch)
+}
+collect_patches
+for p in "${BUILD_PATCHES[@]}"; do
   (cd "$SRC" && GIT_CEILING_DIRECTORIES="$OUT" git apply --whitespace=nowarn "$p")
 done
-PATCHES=$(ls "$HERE"/patches/xmage/*.patch | LC_ALL=C sort)
 if [ "$STOCK" = 0 ]; then
-  for p in $PATCHES; do
+  for p in "${PATCHES[@]}"; do
     (cd "$SRC" && GIT_CEILING_DIRECTORIES="$OUT" git apply --whitespace=nowarn "$p")
   done
 fi
 
 # 4. identity strings (Section 9.1; README "Engine identity strings")
 if [ "$STOCK" = 0 ]; then
-  XPAT=$(cat $PATCHES | sha256)
-  SETS_XPAT=$(cat $PATCHES | awk '/^diff --git /{keep = ($3 ~ /^a\/Mage\.Sets\//)} keep' | sha256)
+  XPAT=$(cat "${PATCHES[@]}" | sha256)
+  SETS_XPAT=$(cat "${PATCHES[@]}" | awk '/^diff --git /{keep = ($3 ~ /^a\/Mage\.Sets\//)} keep' | sha256)
 else
   XPAT=none
   SETS_XPAT=none
@@ -91,6 +111,12 @@ RES="$MOD/src/main/resources/mage/player/spellbench"
 mkdir -p "$OVL" "$RES"
 cp -R "$HERE/overlay/src/main/java/mage/player/spellbench/." "$OVL/"
 cp -R "$HERE/overlay/src/main/resources/mage/player/spellbench/." "$RES/"
+if [ -n "$CANDIDATE" ]; then
+  (cd "$MOD" && GIT_CEILING_DIRECTORIES="$OUT" git apply "$CANDIDATE/server.patch")
+  cp -R "$CANDIDATE/src/." "$MOD/src/main/java/"
+  cp "$BOARD/sources.json" "$RES/standard-sources.json"
+  printf '[]\n' > "$RES/catalog.json"
+fi
 [ "$STOCK" = 0 ] || rm -rf "$OVL/rng" "$OVL/server" "$OVL/decide" "$OVL/x3"
 printf 'rules_snapshot_id=%s\ncard_pool_identity=%s\nsource_revision=%s\n' \
   "$RULES_ID" "$POOL_ID" "$SPELLBENCH_COMMIT" > "$RES/engine-identity.properties"
