@@ -35,7 +35,10 @@ python3 deploy/practice/check.py --local data
 The loopback check runs Burn pairs against four opponents and all seven
 deck pairs against Basilisk 3. It downloads the client, compares it to
 the source, checks both seats, and tests publishing only in disposable
-state. These are correctness checks with the example bot.
+state. The hosted check also runs with a quarter CPU for the server, game
+and client combined. It reads peak game memory, checks for out-of-memory
+kills and verifies that no game processes remain. These are correctness
+checks with the example bot.
 
 ## Service layout
 
@@ -79,8 +82,11 @@ backups private and use SQLite's backup API or a stopped service.
 5. Enable `https.conf`, validate and reload nginx, then allow public TCP
    443. Verify TLS, the catalog, client download, an unpublished quick pair
    from outside the VM and the empty Community listing before advertising
-   the service. Set the published client's `SERVER` and update the host to
-   the same reviewed bytes. The Join page reads that value at build time.
+   the service. Set the published client's `SERVER` and `SERVER_UNTIL` and
+   update the host to the same reviewed bytes. Use an ISO 8601 UTC cutoff
+   ending in `Z` at least one hour before the VM's scheduled stop. The Join
+   page reads both values at build time. Publish a new client and refresh
+   the site before the cutoff if the address is renewed.
 
 ## Operation
 

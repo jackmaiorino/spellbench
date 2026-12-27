@@ -63,7 +63,8 @@ Only you get the results unless you decide to share them.</p>
 <label class="repeat">Pairs per matchup <select id="repeat">{options}</select></label>
 </div>
 <p class="hint">One pair plays the same matchup twice, once in each seat.
-Choose up to {limit} pairs per session.</p>
+Choose up to {limit} pairs per session. One session plays at a time.
+The 30-minute limit starts when your turn begins.</p>
 </section>
 <section class="launch" aria-labelledby="run">
 <div class="number"><h2 id="run">Run locally</h2><output id="count" aria-live="polite">2 games</output></div>

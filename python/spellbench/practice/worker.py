@@ -74,14 +74,18 @@ class Worker:
             return PracticeResult(**wire.strict_json_loads(result.read_bytes()))
 
 
-def game_group() -> Path:
-    """Create the worker cgroup only under this unit's private delegated subtree."""
+def game_group_path() -> Path:
+    """Resolve the worker cgroup only under this unit's private delegated subtree."""
     membership = Path("/proc/self/cgroup").read_text().strip().removeprefix("0::")
     if not membership.startswith("/") or not membership.endswith("/spellbench-practice.service/manager"):
         raise RuntimeError("practice requires the dedicated delegated service")
     unit = Path("/sys/fs/cgroup") / membership.lstrip("/")
-    group = unit.parent / "games"
-    (unit.parent / "cgroup.subtree_control").write_text("+memory +pids")
+    return unit.parent / "games"
+
+
+def game_group() -> Path:
+    group = game_group_path()
+    (group.parent / "cgroup.subtree_control").write_text("+memory +pids")
     group.mkdir(exist_ok=True)
     (group / "memory.max").write_text(str(700 * 1024 ** 2))
     (group / "memory.swap.max").write_text("0")

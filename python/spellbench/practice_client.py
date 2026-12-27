@@ -14,10 +14,12 @@ import threading
 import time
 from concurrent.futures import Future
 from contextlib import closing, suppress
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
 SERVER = ""
+SERVER_UNTIL = ""  # UTC cutoff before the host can release its ephemeral address.
 OFFICIAL_URL = "https://github.com/jackmaiorino/spellbench/issues/new?template=official-entry.yml"
 PROG = "spellbench practice" if __package__ else "python practice_client.py"
 ANSWER_LIMIT = 256 * 1024
@@ -37,7 +39,13 @@ class Server:
             raise ValueError("Set --server to a trusted HTTPS origin. HTTP is only for 127.0.0.1 or [::1].")
         self.origin = origin.removesuffix("/")
         connection = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
+        self.check_origin()
         self.conn = connection(url.netloc, timeout=25)
+
+    def check_origin(self):
+        if self.origin == SERVER and (not SERVER_UNTIL or
+                                      time.time() >= datetime.fromisoformat(SERVER_UNTIL).timestamp()):
+            raise ValueError("This practice address has expired. Download the latest client from Join Spellbench.")
 
     def close(self):
         self.conn.close()
@@ -50,6 +58,7 @@ class Server:
         # Replay the identical start or exchange after a lost reply. Never rerun the bot.
         attempts = 3 if endpoint in ("start", "exchange") else 1
         for attempt in range(attempts):
+            self.check_origin()
             try:
                 self.conn.request("GET" if body is None else "POST", "/api/v1/" + endpoint, body, headers)
                 with self.conn.getresponse() as response:
@@ -227,18 +236,30 @@ def finish(server, out, planned, done):
     games = report["games"]
     if len(games) != planned:
         raise ValueError("The receipt is missing part of your session.")
-    summary(games)
-    if out is None:
-        out = Path.home() / ".spellbench" / "practice" / (report["id"] + ".json")
-        out.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     raw = (json.dumps(receipt, indent=2) + "\n").encode()
     if len(raw) > RECEIPT_LIMIT:
         raise ValueError("Receipt too large.")
-    with open(out, "xb", opener=lambda path, flags: os.open(path, flags, 0o600)) as stream:
-        stream.write(raw)
+
+    def save(target):
+        with open(target, "xb", opener=lambda path, flags: os.open(path, flags, 0o600)) as stream:
+            stream.write(raw)
+
+    if out is not None:
+        try:
+            save(out)
+        except OSError as exc:
+            # A long queue or game can outlive a writable directory or a vacant filename.
+            print(f"Could not save to --out ({exc}). Using the private results folder.", file=sys.stderr)
+            out = None
+    if out is None:
+        out = Path.home() / ".spellbench" / "practice" / (report["id"] + ".json")
+        out.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        save(out)
+    summary(games)
     print(f"Saved {out}. Nothing posted. Review it before sharing publicly.")
     print(f'{PROG} show "{out}"')
-    print(f'{PROG} post "{out}" --server {server.origin}')
+    option = "" if server.origin == SERVER else " --server " + server.origin
+    print(f'{PROG} post "{out}"{option}')
 
 
 def play(server, args, command):

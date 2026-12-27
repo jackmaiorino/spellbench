@@ -66,13 +66,14 @@ jobs:
           set -euo pipefail
           curl -fsSL --retry 2 -o player.zip https://github.com/jackmaiorino/spellbench/releases/download/play-v1.4.0/Basilisk-Windows-x64.zip
           python deploy/practice/prepare.py player.zip bin "$RUNNER_TEMP/practice"
-          # Exercise the same memory and process limits as the service. Run the
-          # downloaded client and every game as the unprivileged runner on loopback.
+          # Cap the whole check at a quarter CPU to include slow starts and scoring.
+          # The downloaded client and games run as the unprivileged runner on loopback.
           sudo -n systemd-run --wait --pipe --collect --unit=spellbench-practice \
             --uid="$(id -u)" --gid="$(id -g)" --working-directory="$GITHUB_WORKSPACE" \
             --property=NoNewPrivileges=yes --property=PrivateNetwork=yes \
             --property='Delegate=memory pids' --property=DelegateSubgroup=manager \
             --property=MemoryMax=820M --property=MemorySwapMax=0 --property=TasksMax=128 \
+            --property=CPUQuota=25% \
             --setenv="PYTHONPATH=$PYTHONPATH" --setenv="LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}" \
             --setenv=RAYON_NUM_THREADS=1 --setenv=OMP_NUM_THREADS=1 \
             "$(command -v python)" deploy/practice/check.py --local "$RUNNER_TEMP/practice" --guarded

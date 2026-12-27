@@ -28,14 +28,26 @@ from spellbench.practice.worker import Worker
 
 
 @contextmanager
-def serving(tmp_path):
+def serving(tmp_path, *, completions=None):
     cfg = make_config(tmp_path / "unused", [builtin("first"), builtin("heuristic")],
                       deck_pool=("Burn", "Elves"), pairs=2, include_self_play=False)
     board = prepare(TournamentConfig.from_json(cfg), "heuristic")
     reports = Reports(tmp_path / "reports.db", secrets.token_bytes(32))
     practice = Practice({"heuristic": board}, reports, Worker())
+    app = Application(practice, reports)
+
+    def respond(environ, start_response):
+        body = app(environ, start_response)
+        if completions is not None and environ["PATH_INFO"] == "/api/v1/exchange":
+            event = json.loads(body[0])
+            if event.get("kind") == "done":
+                completions.append(event)
+                if len(completions) == 1:
+                    return [body[0][:-5]]  # Drop the last bytes after sending the real Content-Length.
+        return body
+
     try:
-        with local_server(Application(practice, reports), 0) as httpd:
+        with local_server(respond, 0) as httpd:
             thread = threading.Thread(target=httpd.serve_forever, daemon=True)
             thread.start()
             try:
@@ -49,7 +61,8 @@ def serving(tmp_path):
 
 
 def test_download_and_play_then_decide_to_post(tmp_path):
-    with serving(tmp_path) as (origin, reports):
+    completions = []
+    with serving(tmp_path, completions=completions) as (origin, reports):
         program = tmp_path / "practice_client.py"
         with closing(client.Server(origin)) as server:
             server.conn.request("GET", "/practice_client.py")
@@ -73,6 +86,8 @@ def test_download_and_play_then_decide_to_post(tmp_path):
         if os.name != "nt":
             assert private.stat().st_mode & 0o077 == 0
         receipt = json.loads(private.read_bytes())
+        assert len(completions) == 2 and completions[0] == completions[1]
+        assert completions[0]["receipt"] == receipt
         assert receipt["proof"] not in trace
         report = receipt["report"]
         assert (report["name"], report["version"]) == ("one-land", "1.0.0")
@@ -111,6 +126,23 @@ def test_two_game_default_and_no_overwrite(tmp_path, monkeypatch, capsys):
         assert path.read_bytes() == before and reports.recent() == []
 
 
+def test_filename_taken_during_play_keeps_both_files(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    reports = Reports(tmp_path / "posts.db", secrets.token_bytes(32))
+    games = [dict(game=i + 1, deck="Burn", seat=f"p{i}", opponent="heuristic", result="won", reason="")
+             for i in range(2)]
+    receipt = reports.issue("test", "1", games)
+    occupied = tmp_path / "trial.json"
+    occupied.write_bytes(b"prior result")
+    client.finish(Mock(origin="https://practice.example.org"), occupied, 2,
+                  {"reason": "finished", "receipt": receipt})
+    saved, = list((tmp_path / ".spellbench" / "practice").glob("*.json"))
+    assert client.read_receipt(saved) == receipt and occupied.read_bytes() == b"prior result"
+    output = capsys.readouterr()
+    assert "Could not save to --out" in output.err and str(saved) in output.out
+    assert receipt["proof"] not in output.err + output.out and reports.recent() == []
+
+
 def test_offline_commands_do_not_contact_practice(monkeypatch, capsys, tmp_path):
     monkeypatch.setattr(client, "Server", Mock(side_effect=AssertionError("practice connection")))
     assert cli.main(["practice", "show", str(tmp_path / "missing")]) == 1
@@ -137,6 +169,23 @@ def test_invalid_arguments_do_not_launch_a_bot_or_connect(args, monkeypatch):
     with pytest.raises(SystemExit) as error:
         client.main(args + (["--", "do-not-start"] if args else []))
     assert error.value.code == 2
+
+
+def test_released_address_cannot_receive_a_receipt(monkeypatch):
+    origin = "https://192.0.2.2"
+    monkeypatch.setattr(client, "SERVER", origin)
+    monkeypatch.setattr(client, "SERVER_UNTIL", "2028-01-01T00:00:00Z")
+    monkeypatch.setattr(client.time, "time", lambda: 1830297599)
+    with closing(client.Server(origin)) as server:
+        server.conn = Mock()
+        monkeypatch.setattr(client.time, "time", lambda: 1830297600)
+        with pytest.raises(ValueError, match="expired"):
+            server.request("publish", {"report": {}})
+        server.conn.request.assert_not_called()
+    with pytest.raises(ValueError, match="expired"):
+        client.Server(origin + "/")
+    with closing(client.Server("http://127.0.0.1:8765")) as local:
+        assert local.origin.endswith(":8765")
 
 
 def test_client_retries_identical_answer_and_bounds_decompression(monkeypatch):

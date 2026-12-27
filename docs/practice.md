@@ -62,7 +62,8 @@ Keep the client open. It prints your place in the queue, then each game's
 seat and outcome. The final summary includes losses by forfeit and games
 that could not be played. The client saves a receipt in
 `~/.spellbench/practice/` and prints its path. Choose a different **new** file
-with `--out` in a private folder you control.
+with `--out` in a private folder you control. If that path becomes unavailable
+during play, the client tries the default folder and prints the saved path.
 
 ```sh
 python practice_client.py --out trial.json --deck Elves -- python my_bot.py
@@ -119,7 +120,9 @@ results never affect official Elo.
   A lost connection or a maintenance restart can end the session. If you
   get a queue or daily-limit error, try again after the stated limit clears.
 - Use only a practice server you trust. The published client uses Spellbench
-  by default. For development, set `SPELLBENCH_PRACTICE_SERVER` or pass
+  by default. If the address expires, get the latest client from Join Spellbench.
+  Your saved results still open offline. For development, set
+  `SPELLBENCH_PRACTICE_SERVER` or pass
   `--server` with an HTTPS origin. Plain HTTP is allowed only on the local
   loopback addresses `127.0.0.1` and `[::1]`. Post to the server that issued
   the receipt.

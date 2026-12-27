@@ -49,7 +49,7 @@ import html
 import math
 from typing import Any, Iterable, Mapping, Sequence
 
-from ..practice_client import SERVER as PRACTICE_SERVER
+from ..practice_client import SERVER as PRACTICE_SERVER, SERVER_UNTIL as PRACTICE_UNTIL
 
 SOCIAL_IMAGE_NAME = "og-image.png"  # at the site root; 1200x630 for summary_large_image cards
 
@@ -631,20 +631,23 @@ def render_join(view: Mapping[str, Any]) -> str:
     minimal = _link(repo + "/blob/main/examples/minimal_bot.py", "examples/minimal_bot.py")
     guide = _link(repo + "/blob/main/docs/practice.md", "practice guide")
     official = _link(repo + "/issues/new?template=official-entry.yml", "Request an official run")
-    practice = _link(PRACTICE_SERVER + "/", "Choose your games")
-    posts = _link(PRACTICE_SERVER + "/community", "Community")
+    if PRACTICE_SERVER and PRACTICE_UNTIL:
+        practice = _link(PRACTICE_SERVER + "/", "Choose your games") + " and download the Python client"
+        posts = _link(PRACTICE_SERVER + "/community", "Community")
+    else:
+        practice, posts = "Practice is temporarily unavailable", "Community"
     main = [
         '<div class="prose">',
         "<h1>Try your bot on Spellbench</h1>",
         "<p>Start with two private games of Burn against the heuristic bot, one in each seat. "
         "Your model stays on your machine. Play anytime without contacting a maintainer.</p>",
-        f"<p>{practice} and download the Python client, or read the {guide}.</p>",
+        f'<p><span id="practice-link">{practice}</span>. Read the {guide} for setup and limits.</p>',
         "<pre><code>python practice_client.py -- python my_bot.py</code></pre>",
         "<h2>Share a practice result</h2>",
         "<p>After play, the client saves a private receipt. To post, use the file path it prints "
         "in place of <code>FILE</code> and confirm the preview.</p>",
         "<pre><code>python practice_client.py post FILE</code></pre>",
-        f"<p>{posts} shows the complete session. Authors choose what to share. "
+        f'<p><span id="community-link">{posts}</span> shows the complete session. Authors choose what to share. '
         "Practice games never affect Elo.</p>",
         "<h2>Compete for an official rating</h2>",
         f"<p>{official} before play. A maintainer will review your entry, check its connection and "
@@ -660,6 +663,14 @@ def render_join(view: Mapping[str, Any]) -> str:
         "</ol>",
         "</div>",
     ]
+    if PRACTICE_SERVER and PRACTICE_UNTIL:
+        main.append(f"""<noscript>Use the practice address only before {_e(PRACTICE_UNTIL)}.</noscript>
+<script data-until="{_e(PRACTICE_UNTIL)}">
+if (!(Date.now() < Date.parse(document.currentScript.dataset.until))) {{
+  document.getElementById("practice-link").textContent = "Practice is temporarily unavailable";
+  document.getElementById("community-link").textContent = "Community";
+}}
+</script>""")
     return _page(
         site,
         title=f"Join{_SEP}{site['title']}",

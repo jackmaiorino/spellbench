@@ -17,6 +17,7 @@ from pathlib import Path
 from spellbench import practice_client
 from spellbench.practice.board import OPPONENTS
 from spellbench.practice.service import application, local_server
+from spellbench.practice.worker import game_group_path
 
 REPO = Path(__file__).resolve().parents[2]
 DECKS = {"Wildfire", "Rally", "Affinity", "Elves", "Burn", "CawGates", "Faeries"}
@@ -106,6 +107,16 @@ def check(port: int, work: Path, *, ephemeral: bool) -> None:
           "VM loopback check passed. No public post created.", flush=True)
 
 
+def check_limits(group: Path) -> None:
+    peak = int((group / "memory.peak").read_text())
+    events = dict(line.split() for line in (group / "memory.events").read_text().splitlines())
+    state = dict(line.split() for line in (group / "cgroup.events").read_text().splitlines())
+    require(state["populated"] == "0", "Game processes remain after the session")
+    require(events["oom_kill"] == "0", "An out-of-memory kill occurred")
+    require(0 < peak <= int((group / "memory.max").read_text()), "Unexpected game memory peak")
+    print(f"Game processes exited cleanly. Peak game memory {peak / (1024 ** 2):.1f} MiB.", flush=True)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -120,6 +131,8 @@ def main() -> None:
         if args.local:
             with disposable(args.local.resolve(), work, args.guarded) as port:
                 check(port, work, ephemeral=True)
+            if args.guarded:
+                check_limits(game_group_path())
         else:
             check(args.port, work, ephemeral=False)
 

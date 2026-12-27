@@ -399,9 +399,14 @@ def test_method_and_join_describe_v2() -> None:
 
 def test_join_links_to_the_practice_server(monkeypatch) -> None:
     monkeypatch.setattr(render, "PRACTICE_SERVER", "https://practice.example.org")
+    monkeypatch.setattr(render, "PRACTICE_UNTIL", "2028-01-01T00:00:00Z")
     page = render.render_join(INFO)
+    assert 'data-until="2028-01-01T00:00:00Z"' in page
     assert 'href="https://practice.example.org/"' in page
     assert 'href="https://practice.example.org/community"' in page
+    monkeypatch.setattr(render, "PRACTICE_UNTIL", "")
+    offline = render.render_join(INFO)
+    assert "temporarily unavailable" in offline and "practice.example.org" not in offline
 
 
 def test_a_legacy_hero_chip_is_labelled() -> None:
