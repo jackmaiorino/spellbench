@@ -41,6 +41,118 @@ def host(tmp_path, monkeypatch):
     return root
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Linux cannot verify a Windows PID")
+@pytest.mark.parametrize("path", [
+    "default", "empty", "explicit", "case", "relative", "link", "slots-link",
+    "child", "other-host", "util", "lock", "child-link", "nested-case", "drive", "backslash",
+])
+def test_linux_refuses_windows_slots_before_reaping_any_record(host, tmp_path, monkeypatch, capsys, path):
+    # Even the canonical path and every alias in this test live inside tmp_path.
+    monkeypatch.setattr(slots, "CANONICAL_ROOT", str(host))
+    if path == "default":
+        monkeypatch.delenv(slots.ROOT_ENV)
+    elif path == "empty":
+        monkeypatch.setenv(slots.ROOT_ENV, "")
+    elif path in ("drive", "backslash"):
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv(slots.ROOT_ENV, "Z:/fixture/host-lock" if path == "drive" else r"Z:\fixture\host-lock")
+    elif path == "case":
+        monkeypatch.setenv(slots.ROOT_ENV, str(host).upper())
+    elif path == "relative":
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv(slots.ROOT_ENV, "host-lock/../host-lock")
+    elif path == "link":
+        link = tmp_path / "alias"
+        link.symlink_to(host, target_is_directory=True)
+        monkeypatch.setenv(slots.ROOT_ENV, str(link))
+    elif path == "slots-link":
+        link = tmp_path / "other"
+        link.mkdir()
+        (link / "TESTHOST.slots").symlink_to(host / "TESTHOST.slots", target_is_directory=True)
+        monkeypatch.setenv(slots.ROOT_ENV, str(link))
+    elif path == "child":
+        monkeypatch.setenv(slots.ROOT_ENV, str(host / "TESTHOST.slots" / "nested"))
+    elif path == "child-link":
+        (host / "link").symlink_to(tmp_path, target_is_directory=True)
+        monkeypatch.setenv(slots.ROOT_ENV, str(host / "link"))
+    elif path == "nested-case":
+        monkeypatch.setenv(slots.ROOT_ENV, str(host / "child").upper())
+    elif path in ("other-host", "util", "lock"):
+        owner = tmp_path / "private"
+        owner.mkdir()
+        suffix = "slots" if path == "other-host" else path
+        (owner / f"OTHER.{suffix}").symlink_to(host / "TESTHOST.slots", target_is_directory=True)
+        monkeypatch.setenv(slots.ROOT_ENV, str(owner))
+        monkeypatch.setenv(slots.HOST_ENV, "OTHER")
+    store = host / "TESTHOST.slots"
+    for filename in ("claim-one.json", "queue-two.json", "delay-lending-one.json"):
+        (store / filename).write_bytes(b'{"id":"one","pid":123,"creation_time":134123456789012345}')
+    before = {p: (p.stat().st_ino, p.stat().st_mtime_ns, p.read_bytes()) for p in store.iterdir()}
+    with (patch.object(slots, "process_state", return_value="absent") as state,
+          patch.object(slots.Mutex, "__enter__", side_effect=AssertionError("touched the mutex"))):
+        assert slots.main(["status"]) == slots.EXIT_REFUSED
+        assert "Windows scheduler" in capsys.readouterr().err
+        with pytest.raises(slots.Refused, match="Windows scheduler"):
+            slots.live_claims()
+        with pytest.raises(slots.Refused, match="Windows scheduler"):
+            slots._snapshot()
+        with pytest.raises(slots.Refused, match="Windows scheduler"):
+            slots.util_dir()
+        state.assert_not_called()
+    assert {p: (p.stat().st_ino, p.stat().st_mtime_ns, p.read_bytes()) for p in store.iterdir()} == before
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Linux registry selection")
+def test_independent_linux_registry_works_and_still_reaps_stale_claims(host, tmp_path, monkeypatch):
+    monkeypatch.setattr(slots, "CANONICAL_ROOT", str(tmp_path / "windows"))
+    stale = host / "TESTHOST.slots/claim-test.json"
+    stale.write_bytes(b'{"pid":1,"creation_time":123}')
+    with patch.object(slots, "process_state", return_value="absent"):
+        assert slots.status()["claims"] == []
+    assert not stale.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Linux registry selection")
+def test_linux_accepts_independent_root_link_with_similar_prefix(host, tmp_path, monkeypatch):
+    other = tmp_path / "host-lock-elsewhere"
+    other.mkdir()
+    link = tmp_path / "alias"
+    link.symlink_to(other, target_is_directory=True)
+    monkeypatch.setattr(slots, "CANONICAL_ROOT", str(host))
+    monkeypatch.setenv(slots.ROOT_ENV, str(link))
+    assert slots.status()["root"] == str(link)
+    assert (other / "TESTHOST.slots").is_dir()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Linux registry selection")
+def test_linux_requires_proven_separation_before_looking_up_pids(host, tmp_path, monkeypatch):
+    monkeypatch.setattr(slots, "CANONICAL_ROOT", str(tmp_path / "windows"))
+    for outcome in (True, PermissionError("unreadable registry"), RuntimeError("resolution failed")):
+        with patch.object(Path, "samefile", side_effect=[outcome]), pytest.raises(slots.Refused):
+            slots._snapshot()
+    loop = tmp_path / "loop"
+    loop.symlink_to(loop)
+    monkeypatch.setenv(slots.ROOT_ENV, str(loop))
+    with pytest.raises(slots.Refused):
+        slots.status()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows is the owner of its own live registry")
+def test_windows_default_registry_still_works_in_fixture(host, monkeypatch):
+    monkeypatch.setattr(slots, "CANONICAL_ROOT", str(host))
+    monkeypatch.delenv(slots.ROOT_ENV)
+    assert slots.status()["root"] == str(host)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Linux registry selection")
+@pytest.mark.parametrize("bad_host", ["..", "../other", "/abs", "hidden\\path", "x\n"])
+def test_linux_refuses_redirecting_host_names(host, tmp_path, monkeypatch, bad_host):
+    monkeypatch.setattr(slots, "CANONICAL_ROOT", str(tmp_path / "windows"))
+    monkeypatch.setenv(slots.HOST_ENV, bad_host)
+    with pytest.raises(slots.Refused):
+        slots.status()
+
+
 def lock(root, token=TOKEN, cores=None):
     record = {"schema": slots.LOCK_SCHEMA, "token": token, "lane": "board", "work_id": "run-1",
               "acquired_at": "2026-10-07T00:00:00Z"}

@@ -95,8 +95,9 @@ job object. The job kills every member when its runner exits, sets the
 affinity of the whole tree, and for claims also sets the priority class of
 the whole tree. On Linux the claim runs in its own session. Affinity and
 nice values are inherited, and suspension uses SIGSTOP/SIGCONT on that
-process group, so a process that leaves the group escapes. Linux is
-supported for WSL runners and tests; Windows is the production platform.
+process group, so a process that leaves the group escapes. Independent
+Linux runners and tests need an explicit private HOST_SLOTS_ROOT. The
+Windows registry requires Windows Python. Never read it from WSL.
 
 CLI (JSON on stdout; exit 0 ok, 2 usage, 3 no room, 6 refused):
   run --lane L --work-id W --cores N [--wait] [--wait-timeout S] [--max-seconds S] [--priority P] [--id ID] [--cwd DIR]
@@ -550,7 +551,48 @@ def host() -> str:
 
 
 def root_dir() -> Path:
-    return Path(os.environ.get(ROOT_ENV) or CANONICAL_ROOT)
+    """Only the Windows scheduler can establish liveness in the Windows registry.
+
+    Even status reaps absent PIDs. Linux /proc cannot establish that a Windows
+    PID is absent, and silently moving the operation to a separate registry
+    would make an occupied host look free.
+    """
+    configured = os.environ.get(ROOT_ENV)
+    if os.name == "nt":
+        return Path(configured or CANONICAL_ROOT)
+    refusal = ("Windows host slots require the Windows scheduler, including status. "
+               "For an independent Linux host or test, set HOST_SLOTS_ROOT to its own directory.")
+    if (not configured or not configured.strip() or not configured.isprintable()
+            or re.match(r"^[A-Za-z]:", configured) or "\\" in configured):
+        raise Refused(refusal)
+    root = Path(configured)
+    windows = Path(CANONICAL_ROOT)
+    name = host()
+    if (not name.isprintable() or name in (".", "..") or not name.strip()
+            or any(c in name for c in "/\\:")):
+        raise Refused("HOST_SLOTS_HOST must be a single host name")
+    try:
+        # DrvFS accepts case variants. Compare path components, so a different
+        # directory with the same text prefix remains usable.
+        resolved = root.resolve()
+        for path, protected in ((Path(os.path.abspath(root)), windows), (resolved, windows.resolve())):
+            prefix = tuple(part.casefold() for part in protected.parts)
+            if tuple(part.casefold() for part in path.parts[:len(prefix)]) == prefix:
+                raise Refused(refusal)
+        for suffix in ("", f"{name}.slots", f"{name}.util", f"{name}.lock"):
+            candidate, shared = resolved / suffix, windows / suffix
+            # An independent root may itself be a symlink. Its record directories
+            # must stay there, including when a link changes the host label.
+            if suffix and (candidate.is_symlink() or candidate.resolve() != candidate):
+                raise Refused(refusal)
+            try:
+                if candidate.samefile(shared):
+                    raise Refused(refusal)
+            except FileNotFoundError:
+                pass  # New private directories may not exist yet.
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise Refused("cannot verify that HOST_SLOTS_ROOT is separate from Windows") from exc
+    return root
 
 
 def lock_path() -> Path:

@@ -4,6 +4,8 @@
 
 The v1 lock at `C:/mtg-node/host-lock/<HOST>.lock` keeps its exact meaning. This tool never writes it, and existing launchers, rated runs and CI pause hooks need no change. Slot records live beside it, in `<HOST>.slots/`.
 
+Run all commands for a Windows host with **Windows Python**, including `status`. Status cleans up records of exited processes. Linux cannot verify a Windows process ID. Linux now refuses the shared Windows directory before inspecting any claims, even through WSL. On an independent Linux host or in tests, set `HOST_SLOTS_ROOT` to a separate directory used by that scheduler alone. A separate directory does not reserve any Windows resources.
+
 ## Untimed work: claim cores
 
 ```
@@ -105,6 +107,6 @@ is unchanged; omitting this option preserves the existing allocation behavior.
 
 ## Limits
 
-- On Linux (WSL runners, tests), containment is a process group. A process that leaves the group escapes affinity bookkeeping and suspension.
+- On Linux (independent runners and tests), containment is a process group. A process that leaves the group escapes affinity bookkeeping and suspension.
 - Cores above 63 (a second Windows processor group) are not supported.
 - During a v1 reclaim the lock is briefly absent, so claims may resume for one poll interval (2 s).
