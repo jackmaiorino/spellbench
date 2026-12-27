@@ -39,10 +39,18 @@ a null opposing list. The host validates the decision stream, including
 hidden zones. A second fresh process must reproduce the entire game digest
 for each order. No tournament ledger or rating is written.
 
-The separate `--full-preflight` option on `check_games.py` uses the arena's
-normal preflight for all 2,145 unordered pairs including mirrors. It starts
-a fresh engine for every pair. Allow for this cost when scheduling it.
-The default CI job only runs the one reset and the two replay fixtures.
+The hosted check adds `--preflight-workers 2`. It measures the same two
+resets serially and concurrently, including a Grixis Control mirror.
+The canonical requests and responses must match byte for byte. Each reset
+requires a fresh engine, a clean exit and removal of its private database.
+
+For a scheduled full check, `--full-preflight` uses the normal arena preflight
+for all 2,145 unordered pairs including mirrors. With `--preflight-workers N`
+where N is 2 through 8, it first checks a sample of N resets at one and N
+workers, then uses the same arena reset and original index for each pair.
+Choose the worker count from the timings and available resources on that
+machine. Budget for database copies and native memory beyond the 2 GiB
+heap per process. The CI sample does not cover the full grid.
 
 ## Candidate card changes
 
