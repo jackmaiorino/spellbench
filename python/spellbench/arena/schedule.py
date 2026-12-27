@@ -405,9 +405,11 @@ def schedule(config: TournamentConfig, run_secret: RunSecret) -> list[GameContex
     if config.matchups is not None:
         by_name = {bot.name: index for index, bot in enumerate(config.bots)}
         matchups = [(by_name[a], by_name[b]) for a, b in config.matchups]
+    # A full grid has n² pairs. Build it once for all cycles and matchups.
+    cycle = config.deck_cycle()
     for matchup_index, (i, j) in enumerate(matchups):
         for pair_index in range(config.pairs_per_matchup):
-            decks = config.decks_for_pair(pair_index)
+            decks = cycle[pair_index % len(cycle)]
             for pair_slot in (0, 1):
                 game_index = len(games)
                 if pair_slot == 0:

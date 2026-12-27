@@ -152,6 +152,7 @@ _OPTIONAL_FIELDS = (
     "validity",
     "deck_slices",
     "scoped_deck_notes",
+    "publish_deck_pool",
     "bootstrap_unit",
     "deferred_entrants",
     "export_blocks",
@@ -250,6 +251,7 @@ class Benchmark:
     deferred_entrants: tuple[str, ...] = ()  # ladder entrants bench prepare does not schedule yet
     export_blocks: ExportBlocks | None = None  # the second set of conditions, for the blocks of the bots it lists
     scoped_deck_notes: bool = False
+    publish_deck_pool: bool = False  # Offer the inline pool for download while the board awaits a run.
 
     def check_qualification_sample(self) -> None:
         """Validate only when preparing or launching a schedule. A stale definition
@@ -787,6 +789,12 @@ def parse_benchmark(value: Any) -> Benchmark:
         type(identity) is not str or not re.fullmatch(r"[0-9a-f]{64}", identity)
     ):
         raise BenchmarkError("benchmark.evaluation_engine_identity: must be 64 lowercase hex characters")
+    pool = _parse_pool(document["deck_pool"], f"{context}.deck_pool")
+    publish_pool = document.get("publish_deck_pool", False)
+    if type(publish_pool) is not bool:
+        raise BenchmarkError("benchmark.publish_deck_pool: must be true or false")
+    if publish_pool and any(deck.decklist is None for deck in pool):
+        raise BenchmarkError("benchmark.publish_deck_pool: every deck must be inline")
     benchmark = Benchmark(
         id=bench_id,
         title=_string(document["title"], f"{context}.title"),
@@ -794,7 +802,8 @@ def parse_benchmark(value: Any) -> Benchmark:
         format=_string(document["format"], f"{context}.format"),
         engine_name=engine_name,
         engine_command=engine_command,
-        deck_pool=_parse_pool(document["deck_pool"], f"{context}.deck_pool"),
+        deck_pool=pool,
+        publish_deck_pool=publish_pool,
         pairs_per_deck=_integer(document["pairs_per_deck"], f"{context}.pairs_per_deck", minimum=1),
         stats_seed=_integer(document["stats_seed"], f"{context}.stats_seed", minimum=0),
         extensions=extensions,
