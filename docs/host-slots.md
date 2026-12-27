@@ -6,15 +6,19 @@ The v1 lock at `C:/mtg-node/host-lock/<HOST>.lock` keeps its exact meaning. This
 
 Run every command for a Windows host with **Windows Python**, including `status`. Status cleans up records of exited processes. Linux cannot verify a Windows process ID. Never point a Linux or WSL scheduler at a Windows registry.
 
-An independent Linux host needs an explicit, local `HOST_SLOTS_ROOT` shared by all users of that scheduler. For example, on a single-user Linux worker with a local home directory, use the same setting for all launches.
+On an independent Linux host, use the **existing** whole-host registry and host name. Match `HOST_SLOTS_ROOT` to the location used by mtg-kernel's `host_reservation_v1.py` (`MTG_HOST_LOCK_ROOT`, default `/var/lib/mtg-node/host-lock`). Both tools derive the same host name from the machine by default. Leave `HOST_SLOTS_HOST` unset unless it exactly matches that name. A different directory or name can hide a whole-host reservation.
+
+For example, on a new dedicated Linux worker, set both variables together **before any launches**. Use the same environment for every user and service on the host. This example assumes the operator has prepared the directory on local storage.
 
 ```sh
-export HOST_SLOTS_ROOT="$HOME/.local/state/host-slots"
-mkdir -p "$HOST_SLOTS_ROOT"
+export MTG_HOST_LOCK_ROOT="${MTG_HOST_LOCK_ROOT:-/var/lib/mtg-node/host-lock}"
+export HOST_SLOTS_ROOT="$MTG_HOST_LOCK_ROOT"
 python3 python/tools/host_slots_v1.py status
 ```
 
-Local filesystems such as ext4, XFS and tmpfs and a container's private overlay work. Keep the host's `.slots`, `.util` and `.lock` entries directly inside the root. Linux refuses redirected entries, separate mounts for those entries, and unverified mount identities. It also refuses FUSE (including subtypes such as bindfs), fuseblk, DrvFS, 9p, virtiofs, CIFS and SMB3. These can present another host's files under different paths and device numbers. Use an independent registry only for its own host. It does not reserve any Windows resources.
+Keep the host's `.slots`, `.util` and `.lock` entries directly inside the registry. Linux requires a verified local filesystem. Supported types are ext2, ext3, ext4, XFS, tmpfs, ramfs, overlay, Btrfs, ZFS, F2FS, squashfs and rootfs. The registry must be writable and belong to this host. A private container overlay can serve its own independent scheduler. It does not reserve resources on the outer host.
+
+Shared and unknown filesystems are refused, including NFS, vboxsf, FUSE, fuseblk, DrvFS, 9p, virtiofs, CIFS and SMB3. These can present another host's files under different paths and device numbers. The tool also refuses redirected entries, separate mounts for those entries and paths whose identity cannot be verified. Use a separate temporary root for tests.
 
 ## Untimed work: claim cores
 

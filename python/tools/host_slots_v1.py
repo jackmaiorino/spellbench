@@ -553,7 +553,9 @@ def host() -> str:
 def _linux_mount_id(path: Path) -> int | None:
     """Identify even same-device bind mounts. A missing directory has no mount yet."""
     try:
-        fd = os.open(path, os.O_PATH | os.O_NOFOLLOW)  # metadata only
+        # Follow the root exactly as the scheduler will, even a final symlink.
+        # Host component symlinks are rejected separately.
+        fd = os.open(path, os.O_PATH)  # metadata only
     except FileNotFoundError:
         return None
     try:
@@ -566,13 +568,16 @@ def _linux_mount_id(path: Path) -> int | None:
     return int(ids[0])
 
 
-def _linux_registry_mount(path: Path) -> int:
+def _linux_registry_mount(path: Path, resolved: Path) -> int:
     """A whole re-export can give the root and every child one new mount ID."""
     # A new private registry inherits its nearest existing ancestor's mount.
     while (mount := _linux_mount_id(path)) is None:
-        if path.parent == path:
+        if (path.parent == path or path.name != resolved.name
+                or (path != resolved and _linux_mount_id(resolved) is not None)):
             raise Refused("cannot identify the mount for HOST_SLOTS_ROOT")
-        path = path.parent
+        path, resolved = path.parent, resolved.parent
+    if path != resolved and (_linux_mount_id(resolved) != mount or not path.samefile(resolved)):
+        raise Refused("HOST_SLOTS_ROOT resolves to a different registry")
 
     # Match the descriptor's mount ID, not a path prefix or a device number.
     prefix = f"{mount} ".encode("ascii")
@@ -583,8 +588,10 @@ def _linux_registry_mount(path: Path) -> int:
     fields = right.split()
     if len(left.split()) < 6 or len(fields) < 3:
         raise Refused("cannot verify the filesystem for HOST_SLOTS_ROOT")
-    kind = fields[0].partition(b".")[0].lower()
-    if not kind or kind in (b"fuse", b"fuseblk", b"drvfs", b"9p", b"virtiofs", b"cifs", b"smb3"):
+    # A shared view can report its own device and inode numbers. Support
+    # known local filesystems only, including container and RAM scratch.
+    if fields[0] not in (b"ext2", b"ext3", b"ext4", b"xfs", b"btrfs", b"zfs",
+                         b"f2fs", b"tmpfs", b"ramfs", b"rootfs", b"overlay", b"squashfs"):
         raise Refused("use a private Linux filesystem for HOST_SLOTS_ROOT. "
                       "Windows reservations require the Windows scheduler")
     return mount
@@ -620,12 +627,14 @@ def root_dir() -> Path:
             if tuple(part.casefold() for part in path.parts[:len(prefix)]) == prefix:
                 raise Refused(refusal)
         linux = sys.platform == "linux"
-        root_mount = _linux_registry_mount(resolved) if linux else None
+        # Magic links such as /proc/<pid>/root can cross namespaces. Inspect
+        # the actual lookup used for I/O, even if resolve() spells another path.
+        root_mount = _linux_registry_mount(root, resolved) if linux else None
         for suffix in ("", f"{name}.slots", f"{name}.util", f"{name}.lock"):
-            candidate, shared = resolved / suffix, windows / suffix
+            candidate, shared = root / suffix, windows / suffix
             # An independent root may itself be a symlink. Its record directories
             # must stay there, including when a link changes the host label.
-            if suffix and (candidate.is_symlink() or candidate.resolve() != candidate):
+            if suffix and (candidate.is_symlink() or candidate.resolve() != resolved / suffix):
                 raise Refused(refusal)
             if suffix and linux and _linux_mount_id(candidate) not in (None, root_mount):
                 raise Refused(refusal)
