@@ -1724,6 +1724,7 @@
       ]
     }
   ],
+  "publish_deck_pool": true,
   "pairing": "all_pairs",
   "opponent_decklist": "hidden",
   "pairs_per_deck": 65,

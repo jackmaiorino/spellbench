@@ -17,7 +17,7 @@ from arena_helpers import FAKE_ENGINE, TEST_RUN_SECRET, cli_bot, subprocess_bot
 from spellbench import digests, wire
 from spellbench.arena.config import TournamentConfig
 from spellbench.arena.schedule import schedule
-from spellbench.bench.definition import load_benchmark
+from spellbench.bench.definition import BenchmarkError, load_benchmark, parse_benchmark
 from spellbench.errors import EngineError
 from spellbench.host.engine_process import EngineProcess
 from spellbench.messages import DeckOk, ErrorResponse, ValidateDeckRequest
@@ -130,8 +130,10 @@ def test_waiting_board_publishes_only_the_complete_local_kit_pool(tmp_path):
     source = tmp_path / "benchmarks"
     out = tmp_path / "site"
     board = json.loads((standard.BOARD / "benchmark.json").read_bytes())
-    mixed = {**board, "id": "custom", "deck_pool": ["FromCatalog", *board["deck_pool"][1:]]}
-    for entry in (board, mixed):
+    private = {**board, "id": "custom", "opponent_decklist": "visible"}
+    del private["publish_deck_pool"]
+    mixed = {**private, "id": "mixed", "deck_pool": ["FromCatalog", *board["deck_pool"][1:]]}
+    for entry in (board, private, mixed):
         directory = source / entry["id"]
         directory.mkdir(parents=True)
         (directory / "benchmark.json").write_bytes(wire.canonical_json_dumps(entry))
@@ -139,7 +141,15 @@ def test_waiting_board_publishes_only_the_complete_local_kit_pool(tmp_path):
     html = (out / "index.html").read_text(encoding="utf-8")
     path = f'pools/{board["id"]}.json'
     assert f'href="{path}"' in html and "No published run yet" in html
-    assert "pools/custom.json" not in html and not (out / "pools/custom.json").exists()
+    for name in ("custom", "mixed"):
+        assert f"pools/{name}.json" not in html and not (out / f"pools/{name}.json").exists()
+    with pytest.raises(BenchmarkError, match="every deck must be inline"):
+        parse_benchmark({**mixed, "publish_deck_pool": True})
+    for invalid in ("false", 1, None):
+        with pytest.raises(BenchmarkError, match="must be true or false"):
+            parse_benchmark({**private, "publish_deck_pool": invalid})
+    config = parse_benchmark(board).tournament_config("runs/check")
+    assert config == parse_benchmark({**board, "publish_deck_pool": False}).tournament_config("runs/check")
     assert not (out / "b" / board["id"]).exists()
     assert (out / path).read_bytes() == wire.canonical_json_dumps(kit.deck_pool(board, [])) + b"\n"
 

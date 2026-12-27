@@ -18,6 +18,8 @@ Scryfall Oracle IDs. Nothing is fetched when a bot plays.
 
 The [Spellbench home page](https://jackmaiorino.github.io/spellbench/) offers
 the decklists in the kit’s public pool format while the board awaits a run.
+This board opts in with `publish_deck_pool: true`. That site setting defaults
+to false, requires every list inline and leaves game rules unchanged.
 From the repository root, check the pool offline and export the same file.
 The check reports the card-name domain ID used by the arena.
 

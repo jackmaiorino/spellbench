@@ -11,8 +11,8 @@ names), builds the view-model dicts that ``render`` turns into pages
 (the contract in ``render``'s docstring), and writes ``index.html``,
 ``models.html``, ``join.html``, ``method.html``, ``b/<id>/index.html``, and
 byte copies of the board run's published files under ``b/<id>/run/`` for
-download. While an inline benchmark awaits its first run, the home page
-offers the complete public pool in the kit's deck format.
+download. Before the first run, a benchmark can opt into a home page
+download of its public inline lists in the kit's deck format.
 
 - Every page and file is planned in memory before anything is written, so a
   refused build leaves ``out_dir`` as it was. The build replaces ``out_dir``
@@ -838,8 +838,8 @@ def _model_order(section: Mapping[str, Any]) -> tuple[bool, float, str]:
 
 
 def _inline_pool_path(benchmark: definition.Benchmark) -> str | None:
-    """Only a fully inline definition can supply a complete pool without a running engine or catalog."""
-    if all(deck.decklist is not None for deck in benchmark.deck_pool):
+    """Only a board explicitly offering its complete inline pool gets a download."""
+    if benchmark.publish_deck_pool:
         return f"pools/{benchmark.id}.json"
     return None
 
