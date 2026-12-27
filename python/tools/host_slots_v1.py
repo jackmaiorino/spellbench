@@ -607,6 +607,8 @@ def root_dir() -> Path:
     configured = os.environ.get(ROOT_ENV)
     if os.name == "nt":
         return Path(configured or CANONICAL_ROOT)
+    if sys.platform != "linux":
+        raise Refused("host slots require native Windows or Linux process accounting")
     refusal = ("Windows host slots require the Windows scheduler, including status. "
                "For an independent Linux host or test, set HOST_SLOTS_ROOT to its own directory.")
     if (not configured or not configured.strip() or not configured.isprintable()
@@ -626,17 +628,16 @@ def root_dir() -> Path:
             prefix = tuple(part.casefold() for part in protected.parts)
             if tuple(part.casefold() for part in path.parts[:len(prefix)]) == prefix:
                 raise Refused(refusal)
-        linux = sys.platform == "linux"
         # Magic links such as /proc/<pid>/root can cross namespaces. Inspect
         # the actual lookup used for I/O, even if resolve() spells another path.
-        root_mount = _linux_registry_mount(root, resolved) if linux else None
+        root_mount = _linux_registry_mount(root, resolved)
         for suffix in ("", f"{name}.slots", f"{name}.util", f"{name}.lock"):
             candidate, shared = root / suffix, windows / suffix
             # An independent root may itself be a symlink. Its record directories
             # must stay there, including when a link changes the host label.
             if suffix and (candidate.is_symlink() or candidate.resolve() != resolved / suffix):
                 raise Refused(refusal)
-            if suffix and linux and _linux_mount_id(candidate) not in (None, root_mount):
+            if suffix and _linux_mount_id(candidate) not in (None, root_mount):
                 raise Refused(refusal)
             try:
                 if candidate.samefile(shared):

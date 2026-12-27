@@ -295,6 +295,27 @@ def test_linux_accepts_new_registry_under_verified_local_link(host, tmp_path, mo
     assert (host / "new/registry/TESTHOST.slots").is_dir()
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="simulate unsupported process accounting from Linux")
+@pytest.mark.parametrize("platform_name", ["darwin", "freebsd14"])
+def test_refuse_unsupported_process_accounting_before_inspection(host, monkeypatch, capsys, platform_name):
+    claim = host / "TESTHOST.slots/claim-example.json"
+    claim.write_bytes(b'{"pid":123,"creation_time":123}')
+    before = (claim.stat().st_ino, claim.read_bytes())
+    monkeypatch.setattr(sys, "platform", platform_name)
+    with (patch.object(Path, "resolve", side_effect=AssertionError("inspected the registry")),
+          patch.object(slots, "_linux_mount_id", side_effect=AssertionError("checked a mount")),
+          patch.object(slots.Mutex, "__enter__", side_effect=AssertionError("entered a mutex")),
+          patch.object(slots, "process_state") as state):
+        assert slots.main(["status"]) == slots.EXIT_REFUSED
+        assert "native Windows or Linux" in capsys.readouterr().err
+        with pytest.raises(slots.Refused, match="native Windows or Linux"):
+            slots.live_claims()
+        with pytest.raises(slots.Refused, match="native Windows or Linux"):
+            slots._snapshot()
+        state.assert_not_called()
+    assert (claim.stat().st_ino, claim.read_bytes()) == before
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Windows is the owner of its own live registry")
 def test_windows_default_registry_still_works_in_fixture(host, monkeypatch):
     monkeypatch.setattr(slots, "CANONICAL_ROOT", str(host))

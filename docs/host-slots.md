@@ -4,6 +4,8 @@
 
 The v1 lock at `C:/mtg-node/host-lock/<HOST>.lock` keeps its exact meaning. This tool never writes it, and existing launchers, rated runs and CI pause hooks need no change. Slot records live beside it, in `<HOST>.slots/`.
 
+The scheduler supports native Windows and Linux. Other platforms cannot use its process accounting and are refused before any registry lookup.
+
 Run every command for a Windows host with **Windows Python**, including `status`. Status cleans up records of exited processes. Linux cannot verify a Windows process ID. Never point a Linux or WSL scheduler at a Windows registry.
 
 On an independent Linux host, use the **existing** whole-host registry and host name. Match `HOST_SLOTS_ROOT` to the location used by mtg-kernel's `host_reservation_v1.py` (`MTG_HOST_LOCK_ROOT`, default `/var/lib/mtg-node/host-lock`). Both tools derive the same host name from the machine by default. Leave `HOST_SLOTS_HOST` unset unless it exactly matches that name. A different directory or name can hide a whole-host reservation.
