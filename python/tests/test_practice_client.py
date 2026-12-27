@@ -213,6 +213,42 @@ def test_client_retries_identical_answer_and_bounds_decompression(monkeypatch):
             server.request("start", {})
 
 
+def test_cancellation_reports_completed_games_without_issuing_a_receipt(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(client, "identity", lambda cmd: ("test", "1"))
+    server = Mock(origin="https://practice.example.org")
+    first = dict(game=1, deck="Burn", seat="p0", opponent="heuristic", result="lost", reason="")
+    server.request.side_effect = [{"games": 2}, {"kind": "result", "seq": 1, "game": first},
+                                  KeyboardInterrupt(), {"ok": True}]
+    path = tmp_path / "private.json"
+    args = Mock(out=path, opponent=[], deck=[], repeat=1, suite=False)
+    with pytest.raises(KeyboardInterrupt):
+        client.play(server, args, ["unused"])
+    assert [c.args[0] for c in server.request.call_args_list] == ["start", "exchange", "exchange", "cancel"]
+    assert not path.exists()
+    out = capsys.readouterr().out
+    assert "1 of 2 game results" in out and "0 won, 1 lost" in out
+
+
+def test_disconnect_retries_the_same_turn_within_the_grace_period(monkeypatch, capsys):
+    clock = [0.0]
+    monkeypatch.setattr(client.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(client.time, "sleep", lambda delay: clock.__setitem__(0, clock[0] + delay))
+    with closing(client.Server("https://practice.example.org")) as server:
+        server.conn = Mock()
+        server.conn.request.side_effect = ConnectionResetError()
+        with pytest.raises(ValueError, match="Lost connection"):
+            server.request("exchange", {"seq": 2, "answer": "ok"}, "e" * 64)
+        assert 200 < clock[0] <= 210
+        calls = server.conn.request.call_args_list
+        assert len(calls) > 3 and all(c == calls[0] for c in calls)
+        assert capsys.readouterr().err.count("Reconnecting") == 1
+        server.conn.request.reset_mock()
+        server.conn.request.side_effect = OSError("not a temporary connection failure")
+        with pytest.raises(OSError):
+            server.request("exchange", {"seq": 2, "answer": None}, "e" * 64)
+        server.conn.request.assert_called_once()
+
+
 def test_wrong_or_partial_publication_never_sends_a_request(tmp_path):
     server = Mock(origin="https://practice.example.org")
     path = tmp_path / "partial.json"

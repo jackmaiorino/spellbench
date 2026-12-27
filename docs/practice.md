@@ -114,8 +114,9 @@ results never affect official Elo.
 - Each session has 30 minutes of play. Each bot has up to 120 seconds
   to start, 60 seconds to answer game start and 180 seconds per move.
   Network time counts. Replies must fit a single line of 256 KiB including
-  the newline. Short connection failures can retry the same exchange.
-  The game clock keeps running.
+  the newline. On a temporary disconnect the client retries the same exchange
+  automatically. The game clock keeps running. The host drops the session
+  after four minutes without contact.
 - Press Ctrl+C to cancel. An interrupted session has no shareable receipt.
   A lost connection or a maintenance restart can end the session. If you
   get a queue or daily-limit error, try again after the stated limit clears.

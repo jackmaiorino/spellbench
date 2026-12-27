@@ -1,6 +1,7 @@
 """Unrated Spellbench practice for a local v2 bot. Requires only Python 3.11+."""
 
 import argparse
+import errno
 import gzip
 import http.client
 import io
@@ -8,6 +9,7 @@ import json
 import os
 import re
 import secrets
+import socket
 import subprocess
 import sys
 import threading
@@ -56,7 +58,9 @@ class Server:
             headers["Authorization"] = "Bearer " + token
         body = None if data is None else json.dumps(data, separators=(",", ":")).encode()
         # Replay the identical start or exchange after a lost reply. Never rerun the bot.
-        attempts = 3 if endpoint in ("start", "exchange") else 1
+        attempts = {"start": 3, "exchange": 32}.get(endpoint, 1)
+        # Leave room for the last 25-second request inside the server's four-minute grace period.
+        deadline = time.monotonic() + 210
         for attempt in range(attempts):
             self.check_origin()
             try:
@@ -73,11 +77,18 @@ class Server:
                         if len(raw) > RESPONSE_LIMIT:
                             raise ValueError("Practice response too large.")
                 break
-            except (ConnectionError, TimeoutError, http.client.IncompleteRead):
+            except (OSError, http.client.IncompleteRead) as exc:
                 self.close()
-                if attempt + 1 == attempts:
+                transient = (isinstance(exc, (ConnectionError, TimeoutError, socket.gaierror, http.client.IncompleteRead))
+                             or getattr(exc, "errno", None) in (errno.ENETDOWN, errno.ENETUNREACH, errno.EHOSTUNREACH))
+                if not transient or attempt + 1 == attempts:
                     raise
-                time.sleep(0.25 * (attempt + 1))
+                delay = min(8, 0.25 * 2 ** attempt)
+                if time.monotonic() + delay >= deadline:
+                    raise ValueError("Lost connection to practice. The session may have expired.") from exc
+                if endpoint == "exchange" and attempt == 2:
+                    print("Reconnecting to practice. The game clock is still running.", file=sys.stderr, flush=True)
+                time.sleep(delay)
 
         if 300 <= response.status < 400:
             raise ValueError("Redirect refused. Check --server.")
@@ -273,6 +284,7 @@ def play(server, args, command):
     token = secrets.token_hex(32)
     bot = None
     current = 0
+    completed = []
     try:
         start = server.request("start", dict(name=name, version=version, decks=args.deck,
                                             opponents=args.opponent or ["heuristic"],
@@ -305,6 +317,7 @@ def play(server, args, command):
                 game = reply["game"]
                 if not valid_game(game):
                     raise ValueError("Invalid game result.")
+                completed.append(game)
                 print(f"Game {game['game']}/{planned}  {game['deck']} vs {game['opponent']} "
                       f"({game['seat']})  {game['result']} {game['reason']}".rstrip(), flush=True)
                 continue
@@ -332,6 +345,9 @@ def play(server, args, command):
         server.conn.timeout = 3
         with suppress(Exception):
             server.request("cancel", {}, token)
+        if completed:
+            print(f"Received {len(completed)} of {planned} game results before cancellation.")
+            summary(completed)
         raise
     finally:
         if bot:
