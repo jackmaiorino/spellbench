@@ -100,6 +100,7 @@ def check_server(build, db, report):
 
     hello = replies["profile"]
     assert hello["response_type"] == "hello_ok"
+    assert hello["observation"]["permanent_details"] is True
     assert hello["engine"]["name"] == "xmage-spellbench-standard-2026-12"
     assert hello["engine"]["source_revision"] == manifest["spellbench_source_revision"]
     for key in ("rules_snapshot_id", "card_pool_identity"):

@@ -61,6 +61,18 @@ of each under the rules and set patch digests.
   the available spell parts, targets and mana in a simulated game state.
   Exiling the card from hand is still a legal cost with no cast available.
 
+## Public choices
+
+The candidate declares the v2 `permanent_details` flag. It reads statuses,
+Class levels and public choices from game state. For Gollum it uses the
+permanent's identity and zone-change count, so leaving and returning replaces
+the old choice. It also reports creature type for Cavern of Souls and Secluded
+Courtyard, land type for Multiversal Passage, color for Valgavoth's Lair and
+mode for Frostcliff Siege. It never reads the choice keys of a face-down
+permanent. The duel tests inspect both seats' real observations, including
+after Gollum leaves and returns. Public choices beyond the dated board have
+not been audited.
+
 ## What the candidate checks
 
 The build stages the existing XMage patches outside the repository. It replaces

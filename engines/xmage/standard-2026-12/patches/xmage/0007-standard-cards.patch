@@ -330,7 +330,7 @@ diff --git a/Mage.Sets/src/mage/cards/g/GollumRiddleMaster.java b/Mage.Sets/src/
 new file mode 100644
 --- /dev/null
 +++ b/Mage.Sets/src/mage/cards/g/GollumRiddleMaster.java
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,138 @@
 +package mage.cards.g;
 +
 +import mage.MageInt;
@@ -405,6 +405,11 @@ new file mode 100644
 +    @Override
 +    public GollumRiddleMaster copy() {
 +        return new GollumRiddleMaster(this);
++    }
++
++    public static String chosenQuality(Permanent permanent, Game game) {
++        String key = choiceKey(permanent.getId(), permanent.getZoneChangeCounter(game));
++        return (String) game.getState().getValue(key);
 +    }
 +
 +    static String choiceKey(UUID id, int zcc) {

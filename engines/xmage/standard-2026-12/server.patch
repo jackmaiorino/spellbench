@@ -43,6 +43,24 @@ diff --git a/src/main/java/mage/player/spellbench/server/EngineProfile.java b/sr
 +        rules.put("mulligan", Collections.singletonList("london"));
          rules.put("starting_player", Arrays.<Object>asList("host_assigned"));
          m.put("rules_supported", rules);
+@@ -186,7 +192,7 @@
+     }
+
+     /** Section 6.9 flags, conservative (design draft Section 3.7); one flips on only with a faithfulness audit. */
+-    static Map<String, Object> observationFlags() {
++    public static Map<String, Object> observationFlags() {
+         return observationFlags(false);
+     }
+
+@@ -203,7 +209,7 @@
+         f.put("full_name", true);
+         f.put("exiled_by", false);
+         f.put("stack_text", stackText);
+-        f.put("permanent_details", false);
++        f.put("permanent_details", true);
+         f.put("known_cards", false);
+         return f;
+     }
 diff --git a/src/main/java/mage/player/spellbench/server/EngineServer.java b/src/main/java/mage/player/spellbench/server/EngineServer.java
 --- a/src/main/java/mage/player/spellbench/server/EngineServer.java
 +++ b/src/main/java/mage/player/spellbench/server/EngineServer.java
@@ -121,3 +139,32 @@ diff --git a/src/test/java/mage/player/cabt/StubTarget.java b/src/test/java/mage
      @Override
      public boolean canTarget(UUID playerId, UUID id, Ability source, Game game) {
          return possible.contains(id);
+diff --git a/src/main/java/mage/player/spellbench/observe/ObservationBuilder.java b/src/main/java/mage/player/spellbench/observe/ObservationBuilder.java
+--- a/src/main/java/mage/player/spellbench/observe/ObservationBuilder.java
++++ b/src/main/java/mage/player/spellbench/observe/ObservationBuilder.java
+@@ -74,7 +74,7 @@
+
+     /** Flags whose fields this builder can fill; the others are declared false and always null. */
+     static final List<String> IMPLEMENTED = Collections.unmodifiableList(Arrays.asList(
+-            "poison", "player_progress", "day_night", "passed_seats", "pending_triggers", "keywords", "full_name", "stack_text"));
++            "poison", "player_progress", "day_night", "passed_seats", "pending_triggers", "keywords", "full_name", "stack_text", "permanent_details"));
+
+     private static final Field TARGET_ZCC = field(TargetImpl.class, "zoneChangeCounters");
+     private static final Field LONDON_STARTING = field(LondonMulligan.class, "startingHandSizes");
+@@ -410,9 +410,13 @@
+             pm.put("blocking", perm.getBlocking() > 0);
+             pm.put("blocked_attackers", new ArrayList<Object>());
+             pm.put("phased_out", !perm.isPhasedIn());
+-            pm.put("statuses", null);
+-            pm.put("class_level", null);
+-            pm.put("chosen", null);
++            if (flag("permanent_details")) {
++                StandardPermanentDetails.fill(pm, perm, game);
++            } else {
++                pm.put("statuses", null);
++                pm.put("class_level", null);
++                pm.put("chosen", null);
++            }
+             r.put("permanent", pm);
+             r.put("exiled_by", null);
+             permanents.add(new Object[]{perm, pm});
