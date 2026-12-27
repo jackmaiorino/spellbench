@@ -97,3 +97,15 @@ diff --git a/mage/player/spellbench/server/EngineServer.java b/mage/player/spell
              return "rules.mulligan " + rules.mulligan + " is not supported";
          }
          if (!"host_assigned".equals(rules.startingPlayer)) {
+diff --git a/mage/player/spellbench/decide/AutoPayPlayer.java b/mage/player/spellbench/decide/AutoPayPlayer.java
+--- a/mage/player/spellbench/decide/AutoPayPlayer.java
++++ b/mage/player/spellbench/decide/AutoPayPlayer.java
+@@ -266,7 +266,7 @@
+                 .stream()
+                 .findFirst()
+                 .orElse(null);
+-        ManaOptions specialMana = specialAction == null ? null : specialAction.getManaOptions(ability, game, unpaid);
++        ManaOptions specialMana = specialAction == null ? null : specialAction.getManaOptions(this.getId(), ability, game, unpaid);
+         if (specialMana != null) {
+             for (Mana netMana : specialMana) {
+                 if (cost.testPay(netMana) || hasApprovingObject) {
