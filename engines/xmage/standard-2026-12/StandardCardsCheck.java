@@ -5,7 +5,6 @@ import mage.cards.PrepareCard;
 import mage.cards.repository.CardScanner;
 import mage.player.spellbench.rng.GameRandom;
 
-import java.util.Collections;
 import java.util.UUID;
 
 /** Exercise importer failures that the public deck digest guard would otherwise mask. */
@@ -44,7 +43,7 @@ public final class StandardCardsCheck {
 
         // Even when the class exists, an unavailable repository is not a valid import.
         CardResolver empty = new CardResolver(name -> null, new CabtDeckFactory(), false);
-        if (StandardCards.refusal(empty, Collections.singletonList(new CabtDeckFactory.Entry("Forest", 1))) == null) {
+        if (StandardCards.canImport(empty, "Forest")) {
             throw new AssertionError("unavailable repository accepted Forest");
         }
     }

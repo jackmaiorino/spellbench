@@ -26,7 +26,9 @@ The regression check expects five missing card implementations at the
 "Bones" McCoy, Gollum, Riddle Master, Q, Stacking the Deck, and Tasha Yar, Out
 of Time each occur in one. That predicts 55 imports and ten specific rejections.
 The separate board checker should therefore exit 1. Its acceptance gate stays
-at 65 accepted, zero rejected and zero unchecked. Neither check starts a game.
+at 65 accepted, zero rejected and zero unchecked. The regression also opens a
+single unrated fixture and checks that valid and invalid deck probes leave its
+random streams unchanged at the first decision.
 
 ## What the candidate checks
 
@@ -42,9 +44,11 @@ and hidden opposing lists.
 
 The offline pool check binds the exact lists to the dated tournament snapshot.
 This scope includes Leyline of Resonance despite the Arena-only restriction.
-Both validation and reset recompute each deck digest, reject any other list,
-then construct each copy using the repository factory and check both names on
-multi-face cards. There is no class-name fallback. These checks establish
+Startup constructs one representative of every distinct name using the
+repository factory and checks both parts of multi-face cards. Validation and
+reset check the deck digest and cached import results. Only reset builds the
+actual decks, keeping validation independent of a running game.
+There is no class-name fallback. These checks establish
 import coverage only. Card behavior, legal choices, timing, information
 boundaries, both seats, full preflight and deterministic replay still require
 separate qualification under [#407](https://github.com/jackmaiorino/spellbench/issues/407).

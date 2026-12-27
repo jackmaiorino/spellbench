@@ -112,7 +112,7 @@ mkdir -p "$OVL" "$RES"
 cp -R "$HERE/overlay/src/main/java/mage/player/spellbench/." "$OVL/"
 cp -R "$HERE/overlay/src/main/resources/mage/player/spellbench/." "$RES/"
 if [ -n "$CANDIDATE" ]; then
-  (cd "$MOD/src/main/java" && GIT_CEILING_DIRECTORIES="$OUT" git apply "$CANDIDATE/server.patch")
+  (cd "$MOD" && GIT_CEILING_DIRECTORIES="$OUT" git apply "$CANDIDATE/server.patch")
   cp -R "$CANDIDATE/src/." "$MOD/src/main/java/"
   cp "$BOARD/sources.json" "$RES/standard-sources.json"
   printf '[]\n' > "$RES/catalog.json"

@@ -6,8 +6,6 @@ import mage.cards.DoubleFacedCard;
 import mage.cards.SplitCard;
 import mage.cards.repository.CardRepository;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.UUID;
 
 /** Repository-only import for the December board, after the server has scanned the database. */
@@ -22,29 +20,17 @@ public final class StandardCards {
                 new CabtDeckFactory(), false);
     }
 
-    /** Probe the same factories used by CardResolver.buildDeck. Keep all failures in row order. */
-    public static String refusal(CardResolver resolver, List<CabtDeckFactory.Entry> entries) {
-        List<String> failures = new ArrayList<>();
-        for (CabtDeckFactory.Entry entry : entries) {
-            try {
-                CardResolution resolution = resolver.resolve(entry.name());
-                if (!resolution.isResolved() || resolution.strategy() != CardResolution.Strategy.EXACT) {
-                    failures.add(entry.name());
-                    continue;
-                }
-                for (int copy = 0; copy < entry.count(); copy++) {
-                    if (!matches(entry.name(), resolution.createCard(VALIDATION_OWNER))) {
-                        failures.add(entry.name());
-                        break;
-                    }
-                }
-            } catch (RuntimeException | LinkageError e) {
-                // A broken registration must not end the census or allow a shortened deck.
-                System.err.println("Cannot import " + entry.name() + ": " + e);
-                failures.add(entry.name());
-            }
+    /** Only run during boot. Even a temporary card consumes object and ability IDs. */
+    public static boolean canImport(CardResolver resolver, String name) {
+        try {
+            CardResolution resolution = resolver.resolve(name);
+            return resolution.isResolved()
+                    && resolution.strategy() == CardResolution.Strategy.EXACT
+                    && matches(name, resolution.createCard(VALIDATION_OWNER));
+        } catch (RuntimeException | LinkageError e) {
+            System.err.println("Cannot import " + name + ": " + e);
+            return false;
         }
-        return failures.isEmpty() ? null : "cards this engine cannot import: " + String.join(", ", failures);
     }
 
     // CardRepository can return a hit on the first face alone or on a secondary name.

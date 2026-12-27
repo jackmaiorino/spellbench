@@ -1,6 +1,6 @@
-diff --git a/mage/player/spellbench/server/EngineProfile.java b/mage/player/spellbench/server/EngineProfile.java
---- a/mage/player/spellbench/server/EngineProfile.java
-+++ b/mage/player/spellbench/server/EngineProfile.java
+diff --git a/src/main/java/mage/player/spellbench/server/EngineProfile.java b/src/main/java/mage/player/spellbench/server/EngineProfile.java
+--- a/src/main/java/mage/player/spellbench/server/EngineProfile.java
++++ b/src/main/java/mage/player/spellbench/server/EngineProfile.java
 @@ -19,10 +19,11 @@
   */
  public final class EngineProfile {
@@ -43,24 +43,24 @@ diff --git a/mage/player/spellbench/server/EngineProfile.java b/mage/player/spel
 +        rules.put("mulligan", Collections.singletonList("london"));
          rules.put("starting_player", Arrays.<Object>asList("host_assigned"));
          m.put("rules_supported", rules);
-diff --git a/mage/player/spellbench/server/EngineServer.java b/mage/player/spellbench/server/EngineServer.java
---- a/mage/player/spellbench/server/EngineServer.java
-+++ b/mage/player/spellbench/server/EngineServer.java
-@@ -4,5 +4,5 @@
+diff --git a/src/main/java/mage/player/spellbench/server/EngineServer.java b/src/main/java/mage/player/spellbench/server/EngineServer.java
+--- a/src/main/java/mage/player/spellbench/server/EngineServer.java
++++ b/src/main/java/mage/player/spellbench/server/EngineServer.java
+@@ -4,5 +4,4 @@
  import mage.player.cabt.CabtDeckFactory;
  import mage.player.cabt.CardResolver;
 -import mage.player.cabt.DeckValidation;
-+import mage.player.cabt.StandardCards;
  import mage.player.spellbench.Warmup;
  import mage.player.spellbench.rng.GameRandom;
-@@ -62,5 +62,5 @@
+@@ -62,5 +61,6 @@
          System.err.println("xmage-spellbench: framework classes initialized " + warmed[0] + ", failed " + warmed[1]);
          CardScanner.scan();
 -        EngineServer server = new EngineServer(EngineProfile.load(), new CardResolver());
-+        EngineServer server = new EngineServer(EngineProfile.load(), StandardCards.resolver());
++        EngineProfile profile = EngineProfile.load();
++        EngineServer server = new EngineServer(profile, profile.board.resolver);
          mage.player.spellbench.ManaCostCache.snapshot(); // every game starts from this cache state (X5)
          server.serve(new BufferedInputStream(System.in, 1 << 16), protocolOut);
-@@ -270,16 +270,10 @@
+@@ -270,16 +270,7 @@
      /** Why the engine cannot play a deck (Section 9.2), or null. */
      private String refusal(Requests.Deck deck) {
          if (deck.catalogId != null) {
@@ -78,12 +78,9 @@ diff --git a/mage/player/spellbench/server/EngineServer.java b/mage/player/spell
 -        return "cards this engine cannot play: " + String.join(", ", names);
 +            return "December Standard requires an inline main deck";
 +        }
-+        if (!profile.board.accepts(deck.decklist)) {
-+            return "not one of the 65 tournament Standard main decks";
-+        }
-+        return StandardCards.refusal(resolver, entries(deck.decklist));
++        return profile.board.refusal(deck.decklist);
      }
-@@ -288,8 +282,11 @@
+@@ -288,8 +279,11 @@
          return deck.catalogId != null ? profile.deck(deck.catalogId).decklist : deck.decklist;
      }
 
@@ -97,9 +94,9 @@ diff --git a/mage/player/spellbench/server/EngineServer.java b/mage/player/spell
              return "rules.mulligan " + rules.mulligan + " is not supported";
          }
          if (!"host_assigned".equals(rules.startingPlayer)) {
-diff --git a/mage/player/spellbench/decide/AutoPayPlayer.java b/mage/player/spellbench/decide/AutoPayPlayer.java
---- a/mage/player/spellbench/decide/AutoPayPlayer.java
-+++ b/mage/player/spellbench/decide/AutoPayPlayer.java
+diff --git a/src/main/java/mage/player/spellbench/decide/AutoPayPlayer.java b/src/main/java/mage/player/spellbench/decide/AutoPayPlayer.java
+--- a/src/main/java/mage/player/spellbench/decide/AutoPayPlayer.java
++++ b/src/main/java/mage/player/spellbench/decide/AutoPayPlayer.java
 @@ -266,7 +266,7 @@
                  .stream()
                  .findFirst()
@@ -109,3 +106,18 @@ diff --git a/mage/player/spellbench/decide/AutoPayPlayer.java b/mage/player/spel
          if (specialMana != null) {
              for (Mana netMana : specialMana) {
                  if (cost.testPay(netMana) || hasApprovingObject) {
+diff --git a/src/test/java/mage/player/cabt/StubTarget.java b/src/test/java/mage/player/cabt/StubTarget.java
+--- a/src/test/java/mage/player/cabt/StubTarget.java
++++ b/src/test/java/mage/player/cabt/StubTarget.java
+@@ -37,11 +37,6 @@
+         return result;
+     }
+
+-    @Override
+-    public boolean canTarget(UUID id, Ability source, Game game) {
+-        return possible.contains(id);
+-    }
+-
+     @Override
+     public boolean canTarget(UUID playerId, UUID id, Ability source, Game game) {
+         return possible.contains(id);

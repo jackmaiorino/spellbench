@@ -1,10 +1,11 @@
-"""Regression check for the pinned candidate's import coverage. No games or ratings."""
+"""Exercise the pinned imports, then pause a game on its first decision to test validation."""
 
 import argparse
 import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -21,15 +22,48 @@ GAPS = {
 }
 
 
+def paused_game_requests():
+    sys.path.insert(0, str(HERE.parents[2] / "python"))
+    from spellbench import digests
+
+    pool = json.loads((BOARD / "benchmark.json").read_text(encoding="utf-8"))["deck_pool"]
+    decks = {d["name"]: d["decklist"] for d in pool}
+    names = list(json.loads((BOARD / "sources.json").read_text(encoding="utf-8"))["oracle_ids"])
+
+    def domain(values):
+        return {"domain_id": digests.domain_id(values), "names": values}
+
+    seats = [{"seat": seat, "deck": {"decklist": rows, "deck_id": digests.deck_id(rows)}}
+             for seat, rows in [("p0", decks["4c Control"]), ("p1", decks["Mono-Blue Control"])]]
+    rules = {"opponent_decklist": "hidden", "mulligan": "london", "starting_player": "host_assigned",
+             "starting_seat": "p0", "card_name_domain": domain(names), "extensions": [], "probe": False}
+    for label, override in [("visible", {"opponent_decklist": "visible"}),
+                            ("domain", {"card_name_domain": domain(names[:-1])}),
+                            ("mulligan", {"mulligan": "none"}), ("valid", {})]:
+        yield {"request_type": "reset", "request_id": label, "game_id": label, "format": FORMAT,
+               "seats": seats, "rules": {**rules, **override}, "game_secret": "12" * 32,
+               "max_steps": 2000, "max_decisions": 1000}
+    for name in ("Boros Dwarves", "Dimir Reanimator"):
+        yield {"request_type": "validate_deck", "request_id": name, "format": FORMAT,
+               "deck": {"decklist": decks[name]}}
+
+
 def check_imports(build, db):
     # Exercise face checks directly, independent of the exact deck digest guard.
     with tempfile.TemporaryDirectory() as tmp:
         shutil.copytree(db, Path(tmp) / "db")
         jars = str(build / "lib/*")
         subprocess.run(["javac", "-encoding", "UTF-8", "-cp", jars, "-d", tmp,
-                        str(HERE / "StandardCardsCheck.java")], check=True)
+                        str(HERE / "StandardCardsCheck.java"),
+                        str(HERE / "ValidationDuringGameCheck.java")], check=True)
         subprocess.run(["java", "-Xmx2g", "-cp", tmp + os.pathsep + jars,
                         "mage.player.cabt.StandardCardsCheck"], cwd=tmp, check=True, timeout=180)
+        requests = Path(tmp) / "requests.jsonl"
+        requests.write_text("".join(json.dumps({"protocol": "spellbench/v2", **r}) + "\n"
+                                    for r in paused_game_requests()), encoding="utf-8")
+        subprocess.run(["java", "-Xmx2g", "-cp", tmp + os.pathsep + jars,
+                        "mage.player.spellbench.server.ValidationDuringGameCheck", str(requests)],
+                       cwd=tmp, check=True, timeout=180)
 
 
 def check_server(build, db, report):
