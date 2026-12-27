@@ -13,13 +13,6 @@ HERE = Path(__file__).resolve().parent
 BOARD = HERE.parents[2] / "benchmarks/standard-metagame-v1"
 FORMAT = "standard-2026-12-bo1"
 PIN = "5591f81cbc9a95b77e77d56016656de37719b117"
-GAPS = {
-    "Seasoned Cryomancer",
-    'Dr. Leonard "Bones" McCoy',
-    "Gollum, Riddle Master",
-    "Q, Stacking the Deck",
-    "Tasha Yar, Out of Time",
-}
 
 
 def paused_game_requests():
@@ -43,9 +36,10 @@ def paused_game_requests():
         yield {"request_type": "reset", "request_id": label, "game_id": label, "format": FORMAT,
                "seats": seats, "rules": {**rules, **override}, "game_secret": "12" * 32,
                "max_steps": 2000, "max_decisions": 1000}
-    for name in ("Boros Dwarves", "Dimir Reanimator"):
+    for name, rows in [("valid-deck", decks["Dimir Reanimator"]),
+                       ("invalid-deck", [{"name": "Island", "count": 60}])]:
         yield {"request_type": "validate_deck", "request_id": name, "format": FORMAT,
-               "deck": {"decklist": decks[name]}}
+               "deck": {"decklist": rows}}
 
 
 def check_imports(build, db):
@@ -127,25 +121,12 @@ def check_server(build, db, report):
     failures = {name: reply for name, reply in replies.items()
                 if name in decks and reply["response_type"] != "deck_ok"}
     print(json.dumps({"accepted": len(decks) - len(failures), "rejected": failures, "unchecked": 0}, indent=2))
-    seen = set()
-    for name, rows in decks.items():
-        missing = [row["name"] for row in rows if row["name"] in GAPS]
-        if missing:
-            message = rejected(name, "unsupported_deck")
-            assert message == "cards this engine cannot import: " + ", ".join(missing), message
-            seen.update(missing)
-        else:
-            assert name not in failures, failures.get(name)
-    assert seen == GAPS and len(failures) == 10
-
+    assert not failures, failures
     if report is not None:
         result = json.loads(report.read_text(encoding="utf-8"))["engine"]
         assert result["identity"] == hello["engine"]
-        assert result["status"] == "rejected" and result["unchecked"] == 0
-        assert result["accepted"] == len(decks) - len(failures)
-        expected = [{"name": name, "message": reply["error"]["message"]}
-                    for name, reply in failures.items()]
-        assert result["rejected"] == expected, result
+        assert result["status"] == "accepted" and result["unchecked"] == 0
+        assert result["accepted"] == 65 and not result["rejected"]
 
 
 if __name__ == "__main__":

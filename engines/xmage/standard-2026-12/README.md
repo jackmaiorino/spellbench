@@ -17,25 +17,39 @@ bash engines/xmage/scripts/build.sh --standard-2026-12 --out "$build"
 mkdir "$root/scan"
 (cd "$root/scan" && java -Xmx3g -cp "$build/lib/*" mage.player.spellbench.x1.DeterminismCheck --scan-only)
 db="$root/scan/db"
-python engines/xmage/standard-2026-12/check.py --build "$build" --db "$db"
-python python/tools/check_standard.py --engine bash engines/xmage/scripts/engine.sh --build "$build" --db "$db"
+python python/tools/check_standard.py --engine bash engines/xmage/scripts/engine.sh --build "$build" --db "$db" > "$root/imports.json"
+python engines/xmage/standard-2026-12/check.py --build "$build" --db "$db" --report "$root/imports.json"
+bash engines/xmage/standard-2026-12/test_cards.sh "$build" "$root/xmage-src"
 ```
 
-The regression check expects five missing card implementations at the
-[candidate pin](pins.env). Seasoned Cryomancer occurs in six decks. Dr. Leonard
-"Bones" McCoy, Gollum, Riddle Master, Q, Stacking the Deck, and Tasha Yar, Out
-of Time each occur in one. That predicts 55 imports and ten specific rejections.
-The separate board checker should therefore exit 1. Its acceptance gate stays
-at 65 accepted, zero rejected and zero unchecked. The regression also opens a
-single unrated fixture and checks that valid and invalid deck probes leave its
-random streams unchanged at the first decision.
+The public checker and the independent import regression require 65 accepted,
+zero rejected and zero unchecked. The regression pauses an unrated fixture on
+the opening decision. It sends valid and invalid deck probes and compares the
+random streams before and after. The final command runs scoped card fixtures
+in XMage's two-player test harness on the same sources.
+
+## Candidate card changes
+
+The [first import run](https://github.com/jackmaiorino/spellbench/actions/runs/52156665484/job/161279814024)
+identified five missing cards across ten lists. The candidate adds one printing
+of each under the rules and set patch digests.
+
+- [Seasoned Cryomancer](https://mtg.wtf/card/fra/38/Seasoned-Cryomancer) covers the
+  draw and discard order, conditional second trigger, stun counters and graveyard cost.
+- [Gollum, Riddle Master](https://magic.wizards.com/en/news/feature/the-hobbit-release-notes)
+  tracks the entry choice and which modes are still available.
+- The [Star Trek cards](https://magic.wizards.com/en/news/feature/star-trek-release-notes)
+  cover Dr. Leonard "Bones" McCoy's modes and delayed return, Tasha Yar's
+  play window and temporary token, and the paid spell copies granted by
+  Q, Stacking the Deck.
 
 ## What the candidate checks
 
 The build stages the existing XMage patches outside the repository. It replaces
 six file diffs for random draws, object IDs and token ordering, and omits three
 card diffs whose random IDs disappeared upstream. It applies the resulting
-series in order, including the seven accented printing registrations. The manifest records the upstream and Spellbench
+series in order, including the seven corrected spellings and five new registrations.
+The manifest records the upstream and Spellbench
 commits, patch-derived identities and jar hashes. The server changes are
 applied only to the staged Java sources. The engine reports
 `xmage-spellbench-standard-2026-12`, accepts inline lists only and requires
@@ -48,7 +62,7 @@ Startup constructs one representative of every distinct name using the
 repository factory and checks both parts of multi-face cards. Validation and
 reset check the deck digest and cached import results. Only reset builds the
 actual decks, keeping validation independent of a running game.
-There is no class-name fallback. These checks establish
-import coverage only. Card behavior, legal choices, timing, information
+There is no class-name fallback. These tests cover specific interactions. Broader card behavior, legal choices,
+timing, information
 boundaries, both seats, full preflight and deterministic replay still require
 separate qualification under [#407](https://github.com/jackmaiorino/spellbench/issues/407).
