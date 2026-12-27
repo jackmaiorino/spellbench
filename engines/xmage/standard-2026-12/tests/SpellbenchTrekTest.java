@@ -4,6 +4,7 @@ import mage.constants.PhaseStep;
 import mage.constants.Zone;
 import mage.counters.CounterType;
 import org.junit.Test;
+import org.mage.test.player.TestPlayer;
 import org.mage.test.serverside.base.CardTestPlayerBase;
 
 public final class SpellbenchTrekTest extends CardTestPlayerBase {
@@ -123,5 +124,62 @@ public final class SpellbenchTrekTest extends CardTestPlayerBase {
         assertPermanentCount(playerA, "Grizzly Bears", 1);
         assertTappedCount("Mountain", true, 4);
         assertTappedCount("Forest", true, 2);
+    }
+
+    private void prepareCopy(String card) {
+        removeAllCardsFromLibrary(playerA);
+        addCard(Zone.LIBRARY, playerA, card);
+        addCard(Zone.HAND, playerA, Q);
+        addCard(Zone.HAND, playerA, "Swamp");
+        addCard(Zone.BATTLEFIELD, playerA, "Mountain", 4);
+        castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, Q, true);
+    }
+
+    private void checkCopyCost(String card) {
+        setStrictChooseMode(true);
+        setStopAt(1, PhaseStep.POSTCOMBAT_MAIN);
+        execute();
+        assertExileCount(playerA, "Swamp", 1);
+        assertExileCount(playerA, card, 1);
+    }
+
+    @Test
+    public void qMakesTheCopyButDoesNotOfferAnUntargetableSnare() {
+        prepareCopy("Spell Snare");
+        addCard(Zone.HAND, playerA, "Island");
+        playLand(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Island");
+        activateAbility(1, PhaseStep.BEGIN_COMBAT, playerA, "Exile a card from your hand");
+        setChoice(playerA, "Swamp");
+        // Strict mode must see no cast prompt. The activation and its cost are still legal.
+        checkCopyCost("Spell Snare");
+        assertTappedCount("Island", false, 1);
+    }
+
+    @Test
+    public void qDoesNotOfferACopyWithoutMana() {
+        prepareCopy("Grizzly Bears");
+        activateAbility(1, PhaseStep.BEGIN_COMBAT, playerA, "Exile a card from your hand");
+        setChoice(playerA, "Swamp");
+        checkCopyCost("Grizzly Bears");
+        assertPermanentCount(playerA, "Grizzly Bears", 0);
+    }
+
+    @Test
+    public void qCanSnareATwoManaSpellUnderTheActivation() {
+        prepareCopy("Spell Snare");
+        addCard(Zone.HAND, playerA, "Island");
+        addCard(Zone.HAND, playerB, "Think Twice");
+        addCard(Zone.BATTLEFIELD, playerB, "Island", 2);
+        playLand(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Island");
+        castSpell(1, PhaseStep.BEGIN_COMBAT, playerB, "Think Twice");
+        activateAbility(1, PhaseStep.BEGIN_COMBAT, playerA, "Exile a card from your hand",
+                TestPlayer.NO_TARGET, "Think Twice");
+        setChoice(playerA, "Swamp");
+        setChoice(playerA, true);
+        addTarget(playerA, "Think Twice");
+        checkCopyCost("Spell Snare");
+        assertHandCount(playerB, 0);
+        assertGraveyardCount(playerB, "Think Twice", 1);
+        assertTappedCount("Island", true, 3);
     }
 }

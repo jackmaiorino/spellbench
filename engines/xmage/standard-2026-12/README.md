@@ -27,7 +27,10 @@ The public checker and the independent import regression require 65 accepted,
 zero rejected and zero unchecked. The regression pauses an unrated fixture on
 the opening decision. It sends valid and invalid deck probes and compares the
 random streams before and after. The card fixtures use XMage's two-player
-test harness on the same sources.
+test harness on the same sources. They also cast Ancestral Recall after
+Emeritus of Ideation enters, cast Bramble Familiar from exile after Fetch
+Quest, craft Braided Net into Braided Quipu and unlock the second door of
+Unholy Annex // Ritual Chamber.
 
 The final command runs one arena preflight reset with the full public domain.
 It plays 4c Control and Dimir Midrange in each deck order under the board's
@@ -54,7 +57,9 @@ of each under the rules and set patch digests.
 - The [Star Trek cards](https://magic.wizards.com/en/news/feature/star-trek-release-notes)
   cover Dr. Leonard "Bones" McCoy's modes and delayed return, Tasha Yar's
   play window and temporary token, and the paid spell copies granted by
-  Q, Stacking the Deck.
+  Q, Stacking the Deck. Before offering Q's paid copy the candidate checks
+  the available spell parts, targets and mana in a simulated game state.
+  Exiling the card from hand is still a legal cost with no cast available.
 
 ## What the candidate checks
 

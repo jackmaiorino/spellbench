@@ -495,9 +495,9 @@ new file mode 100644
 +import mage.constants.SubType;
 +import mage.constants.SuperType;
 +import mage.constants.Zone;
-+import mage.filter.StaticFilters;
 +import mage.game.Game;
 +import mage.players.Player;
++import mage.players.SpellbenchPaidCast;
 +import mage.target.common.TargetCardInHand;
 +import mage.util.CardUtil;
 +
@@ -641,7 +641,57 @@ new file mode 100644
 +        game.processAction();
 +        // Offer an immediate cast, paying costs. An uncast copy ceases to exist at the next SBA.
 +        CardUtil.castSpellWithAttributes(player, source, game, new CardsImpl(copy),
-+                StaticFilters.FILTER_CARD, null, false, false);
++                SpellbenchPaidCast.playableParts(copy, player, source, game), null, false, false);
 +        return true;
++    }
++}
+diff --git a/Mage/src/main/java/mage/players/SpellbenchPaidCast.java b/Mage/src/main/java/mage/players/SpellbenchPaidCast.java
+new file mode 100644
+--- /dev/null
++++ b/Mage/src/main/java/mage/players/SpellbenchPaidCast.java
+@@ -0,0 +1,45 @@
++package mage.players;
++
++import mage.abilities.Ability;
++import mage.abilities.SpellAbility;
++import mage.abilities.mana.ManaOptions;
++import mage.cards.Card;
++import mage.constants.Zone;
++import mage.filter.FilterCard;
++import mage.filter.predicate.Predicate;
++import mage.game.Game;
++import mage.util.CardUtil;
++
++import java.util.HashSet;
++import java.util.Set;
++import java.util.UUID;
++
++/** Use the same target, cost and timing checks as priority before offering a paid copy. */
++public final class SpellbenchPaidCast {
++    private SpellbenchPaidCast() {
++    }
++
++    public static FilterCard playableParts(Card card, Player controller, Ability source, Game game) {
++        // The permission exists only while the effect resolves. Keep both that permission
++        // and any per-approval pricing changes out of the live state until a cast is chosen.
++        Game probe = game.createSimulationForPlayableCalc();
++        PlayerImpl player = (PlayerImpl) probe.getPlayer(controller.getId()).getRealPlayer();
++        ManaOptions mana = player.getManaAvailable(probe);
++        Set<UUID> payable = new HashSet<>();
++        for (Card part : CardUtil.getCastableComponents(card, null, source, controller, game, null, false)) {
++            String key = "PlayFromNotOwnHandZone" + part.getId();
++            probe.getState().setValue(key, true);
++            for (SpellAbility spell : PlayerImpl.getCastableSpellAbilities(
++                    probe, controller.getId(), part, Zone.EXILED, false).values()) {
++                if (part.getId().equals(spell.getSourceId()) && player.canPlay(spell, mana, part, probe)) {
++                    payable.add(part.getId());
++                    break;
++                }
++            }
++            probe.getState().setValue(key, null);
++        }
++        FilterCard filter = new FilterCard("castable copy");
++        filter.add((Predicate<Card>) (part, ignored) -> payable.contains(part.getId()));
++        return filter;
 +    }
 +}

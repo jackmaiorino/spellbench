@@ -181,7 +181,7 @@ jobs:
             --build "$RUNNER_TEMP/standard" --db "$RUNNER_TEMP/scan/db" | tee "$report"
           python engines/xmage/standard-2026-12/check.py --build "$RUNNER_TEMP/standard" \
             --db "$RUNNER_TEMP/scan/db" --report "$report"
-      - name: Exercise the five new cards in XMage duels
+      - name: Exercise five new cards and multi-face play in XMage duels
         shell: bash
         run: |
           bash engines/xmage/standard-2026-12/test_cards.sh "$RUNNER_TEMP/standard" "$RUNNER_TEMP/xmage-src"
