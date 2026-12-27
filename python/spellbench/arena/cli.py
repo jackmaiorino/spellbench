@@ -1,4 +1,8 @@
-"""The ``spellbench`` command line: run / validate / leaderboard / bench / deal-swap / site / bot.
+"""The ``spellbench`` command line: run / validate / leaderboard / bench / deal-swap / site / bot / practice.
+
+- ``spellbench practice [OPTIONS] -- BOT [ARGS...]`` starts a private session.
+  Use ``practice list`` for the catalog and ``practice show FILE`` to view results locally.
+  Use ``practice post FILE`` to share or ``practice official`` to request a separate rated run.
 
 - ``spellbench run CONFIG.json [--placement TEXT]``: run a protocol v2
   tournament under a fresh run secret and publish its artifacts into the
@@ -78,6 +82,7 @@ from .validate import REVEAL_REASONS, validate_tournament_dir
 
 _USAGE = (
     "usage:\n"
+    "  spellbench practice [OPTIONS] -- BOT [ARGS...] | list | show FILE | post FILE | official\n"
     "  spellbench run CONFIG.json [--placement TEXT]\n"
     "  spellbench validate TOURNAMENT_DIR\n"
     "  spellbench leaderboard TOURNAMENT_DIR\n"
@@ -607,6 +612,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     command, rest = args[0], args[1:]
     try:
+        if command == "practice":
+            from .. import practice_client
+
+            return practice_client.main(rest)
         if command == "run":
             return _cmd_run(rest)
         if command == "validate":

@@ -1,5 +1,10 @@
 # Remote seats
 
+For a quick private game, use the [practice client](practice.md).
+It connects out from your machine and needs no public endpoint. The setup
+below applies to operator-run seats, including a
+[requested official attempt](https://github.com/jackmaiorino/spellbench/issues/new?template=official-entry.yml).
+
 A remote seat lets a bot play on a Spellbench board from its author's own machine. Use it for a bot that cannot run on the host within the board's clock, or that needs hardware or software the host does not have. The engine, the run secret and the live validator stay on the host. The bot still sees only its own seat's protocol v2 messages, the same ones a local bot would get.
 
 A remote seat runs none of the isolation of a verified sandbox (spec 11.7). The author's process can keep state across games, and its timing and hardware are outside the host's control. A run with any remote seat is therefore self-reported, and its board page says so.

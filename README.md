@@ -7,6 +7,10 @@ Magic: The Gathering AI bots, with every Elo re-derived from committed match led
 [mtg-kernel](https://github.com/jackmaiorino/mtg-kernel) rules engine and its reinforcement-learning stack are
 developed alongside Spellbench.
 
+**[Test your own bot](https://jackmaiorino.github.io/spellbench/join.html)** from your machine.
+Start with two private games, choose your matchups and decide after play whether to post the
+whole session. [Practice instructions](docs/practice.md) include the separate official entry route.
+
 **[Play against Basilisk](https://jackmaiorino.github.io/spellbench/play/)** in Manabrew.
 The Windows x64 player includes Basilisk 1–4 and Fast search for 3 and 4.
 Practice with hints or play unrated Eval games without suggestions and export your history for review.
@@ -70,8 +74,17 @@ def choose(decision):
 raise SystemExit(serve(choose=choose, name="my-bot", version="0.1.0"))
 ```
 
-The arena starts only its own projects' bots directly. Yours joins through a
-[remote seat](docs/remote-seats.md#try-it-on-one-machine), even on your own machine.
+For a private check on the hosted Pauper engine, run the example or replace the
+command after `--` with your bot. Your program runs on your machine.
+
+```
+uv run spellbench practice -- python examples/minimal_bot.py
+```
+
+See the [practice guide](docs/practice.md) to choose opponents, share results
+or request an official attempt. For an operator-run tournament, the arena starts
+only trusted projects' bots directly. Your bot can use a
+[remote seat](docs/remote-seats.md#try-it-on-one-machine).
 
 No dependencies are needed: `examples/minimal_bot.py` is a complete bot in
 15 lines of standard-library Python. Answers are strict JSON: integers only,
