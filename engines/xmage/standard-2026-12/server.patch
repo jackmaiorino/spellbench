@@ -1,0 +1,99 @@
+diff --git a/mage/player/spellbench/server/EngineProfile.java b/mage/player/spellbench/server/EngineProfile.java
+--- a/mage/player/spellbench/server/EngineProfile.java
++++ b/mage/player/spellbench/server/EngineProfile.java
+@@ -19,10 +19,11 @@
+  */
+ public final class EngineProfile {
+
+-    public static final String NAME = "xmage-spellbench";
+-    public static final String VERSION = "0.1.0";
+-
+-    static final List<String> FORMATS = Arrays.asList("fdn-limited-bo1", "standard-2022-25-bo1");
++    public static final String NAME = "xmage-spellbench-standard-2026-12";
++    public static final String VERSION = "0.1.0";
++
++    static final List<String> FORMATS = Collections.singletonList("standard-2026-12-bo1");
++    final StandardBoard board;
+
+     /**
+      * The kinds the decision mapper ({@code decide.SeatPlayer}) can emit (task X4). Not declared: the reserved kinds;
+@@ -64,5 +65,10 @@
+     private EngineProfile(String rulesSnapshotId, String cardPoolIdentity, String sourceRevision,
+-                          List<CatalogDeck> catalog, boolean priorityMana, boolean stackText) {
++                          List<CatalogDeck> catalog, boolean priorityMana, boolean stackText) throws IOException {
++        try (InputStream in = resource("standard-sources.json")) {
++            this.board = new StandardBoard(StrictJson.parseObject(readAll(in)));
++        } catch (StrictJson.Malformed e) {
++            throw new IOException("standard-sources.json: " + e.getMessage(), e);
++        }
+         this.rulesSnapshotId = rulesSnapshotId;
+         this.cardPoolIdentity = cardPoolIdentity;
+         this.sourceRevision = sourceRevision;
+@@ -149,5 +155,5 @@
+         m.put("engine", engine);
+         m.put("formats", new ArrayList<Object>(FORMATS));
+-        m.put("deck_sources", Arrays.<Object>asList("catalog", "decklist"));
++        m.put("deck_sources", Collections.singletonList("decklist"));
+         List<Object> decks = new ArrayList<>();
+         for (CatalogDeck d : catalog) {
+@@ -167,5 +173,5 @@
+         m.put("catalog", decks);
+         Map<String, Object> rules = new LinkedHashMap<>();
+-        rules.put("mulligan", Arrays.<Object>asList("london", "none"));
++        rules.put("mulligan", Collections.singletonList("london"));
+         rules.put("starting_player", Arrays.<Object>asList("host_assigned"));
+         m.put("rules_supported", rules);
+diff --git a/mage/player/spellbench/server/EngineServer.java b/mage/player/spellbench/server/EngineServer.java
+--- a/mage/player/spellbench/server/EngineServer.java
++++ b/mage/player/spellbench/server/EngineServer.java
+@@ -4,5 +4,5 @@
+ import mage.player.cabt.CabtDeckFactory;
+ import mage.player.cabt.CardResolver;
+-import mage.player.cabt.DeckValidation;
++import mage.player.cabt.StandardCards;
+ import mage.player.spellbench.Warmup;
+ import mage.player.spellbench.rng.GameRandom;
+@@ -62,5 +62,5 @@
+         System.err.println("xmage-spellbench: framework classes initialized " + warmed[0] + ", failed " + warmed[1]);
+         CardScanner.scan();
+-        EngineServer server = new EngineServer(EngineProfile.load(), new CardResolver());
++        EngineServer server = new EngineServer(EngineProfile.load(), StandardCards.resolver());
+         mage.player.spellbench.ManaCostCache.snapshot(); // every game starts from this cache state (X5)
+         server.serve(new BufferedInputStream(System.in, 1 << 16), protocolOut);
+@@ -270,16 +270,10 @@
+     /** Why the engine cannot play a deck (Section 9.2), or null. */
+     private String refusal(Requests.Deck deck) {
+         if (deck.catalogId != null) {
+-            return profile.deck(deck.catalogId) == null
+-                    ? "catalog_id " + deck.catalogId + " is not in this engine's catalog" : null;
+-        }
+-        DeckValidation validation = resolver.validateDeck(entries(deck.decklist));
+-        if (validation.isValid()) {
+-            return null;
+-        }
+-        List<String> names = new ArrayList<>();
+-        for (DeckValidation.Entry e : validation.failures()) {
+-            names.add(e.requestedName());
+-        }
+-        return "cards this engine cannot play: " + String.join(", ", names);
++            return "December Standard requires an inline main deck";
++        }
++        if (!profile.board.accepts(deck.decklist)) {
++            return "not one of the 65 tournament Standard main decks";
++        }
++        return StandardCards.refusal(resolver, entries(deck.decklist));
+     }
+@@ -288,8 +282,11 @@
+         return deck.catalogId != null ? profile.deck(deck.catalogId).decklist : deck.decklist;
+     }
+
+-    private static String unsupportedRule(Requests.Rules rules) {
+-        if (!Arrays.asList("london", "none").contains(rules.mulligan)) {
++    private String unsupportedRule(Requests.Rules rules) {
++        if (!"hidden".equals(rules.opponentDecklist) || !profile.board.matchesDomain(rules.cardNameDomain)) {
++            return "December Standard requires hidden opposing lists and the full public name domain";
++        }
++        if (!"london".equals(rules.mulligan)) {
+             return "rules.mulligan " + rules.mulligan + " is not supported";
+         }
+         if (!"host_assigned".equals(rules.startingPlayer)) {

@@ -1,0 +1,50 @@
+# December Standard XMage candidate
+
+This build targets only [the December board](../../../benchmarks/standard-metagame-v1/).
+It is unqualified for training or ratings. The historical build and stock control
+continue to use [their original pin](../pins.env).
+
+## Build and inspect imports
+
+Use a clean Spellbench commit, Bash, Python 3.11 or later, Temurin 23.0.1 and
+Maven 3.9.8. Run these commands from the repository root on Linux. Use a fresh
+output directory and a database scanned from these exact jars.
+
+```bash
+root=$(mktemp -d)
+build="$root/build"
+bash engines/xmage/scripts/build.sh --standard-2026-12 --out "$build"
+mkdir "$root/scan"
+(cd "$root/scan" && java -Xmx3g -cp "$build/lib/*" mage.player.spellbench.x1.DeterminismCheck --scan-only)
+db="$root/scan/db"
+python engines/xmage/standard-2026-12/check.py --build "$build" --db "$db"
+python python/tools/check_standard.py --engine bash engines/xmage/scripts/engine.sh --build "$build" --db "$db"
+```
+
+The regression check expects five missing card implementations at the
+[candidate pin](pins.env). Seasoned Cryomancer occurs in six decks. Dr. Leonard
+"Bones" McCoy, Gollum, Riddle Master, Q, Stacking the Deck, and Tasha Yar, Out
+of Time each occur in one. That predicts 55 imports and ten specific rejections.
+The separate board checker should therefore exit 1. Its acceptance gate stays
+at 65 accepted, zero rejected and zero unchecked. Neither check starts a game.
+
+## What the candidate checks
+
+The build stages the existing XMage patches outside the repository. It replaces
+six file diffs for random draws, object IDs and token ordering, and omits three
+card diffs whose random IDs disappeared upstream. It applies the resulting
+series in order, including the seven accented printing registrations. The manifest records the upstream and Spellbench
+commits, patch-derived identities and jar hashes. The server changes are
+applied only to the staged Java sources. The engine reports
+`xmage-spellbench-standard-2026-12`, accepts inline lists only and requires
+London mulligans, host-assigned starts, the full public card-name domain
+and hidden opposing lists.
+
+The offline pool check binds the exact lists to the dated tournament snapshot.
+This scope includes Leyline of Resonance despite the Arena-only restriction.
+Both validation and reset recompute each deck digest, reject any other list,
+then construct each copy using the repository factory and check both names on
+multi-face cards. There is no class-name fallback. These checks establish
+import coverage only. Card behavior, legal choices, timing, information
+boundaries, both seats, full preflight and deterministic replay still require
+separate qualification under [#407](https://github.com/jackmaiorino/spellbench/issues/407).

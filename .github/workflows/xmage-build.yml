@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'benchmarks/fdn-hidden-v1/deck-pool.json'
+      - 'benchmarks/standard-metagame-v1/**'
+      - 'python/tools/check_standard.py'
       - 'engines/xmage/**'
       - 'python/tools/xmage_verified_entry.py'
       - 'python/tools/xmage_*sources.py'
@@ -135,3 +137,51 @@ jobs:
             ${{ runner.temp }}/model-build/BUILD.json
           retention-days: 30
           if-no-files-found: error
+
+  standard-imports:
+    name: December Standard import regression
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version-file: .python-version
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '23.0.1'
+      - name: Install Maven 3.9.8 with its published checksum
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          base=https://archive.apache.org/dist/maven/maven-3/3.9.8/binaries
+          archive=apache-maven-3.9.8-bin.tar.gz
+          curl --fail --location --retry 2 "$base/$archive" -o "$archive"
+          curl --fail --location --retry 2 "$base/$archive.sha512" -o "$archive.sha512"
+          printf '%s  %s\n' "$(cat "$archive.sha512")" "$archive" | sha512sum --check
+          tar -xzf "$archive"
+          echo "$RUNNER_TEMP/apache-maven-3.9.8/bin" >> "$GITHUB_PATH"
+      - name: Build the isolated candidate and scan its card database
+        shell: bash
+        run: |
+          build="$RUNNER_TEMP/standard"
+          bash engines/xmage/scripts/build.sh --standard-2026-12 --out "$build"
+          mkdir "$RUNNER_TEMP/scan"
+          cd "$RUNNER_TEMP/scan"
+          java -Xmx3g -cp "$build/lib/*" mage.player.spellbench.x1.DeterminismCheck --scan-only
+      - name: Report every deck, including known rejections
+        shell: bash
+        run: |
+          report="$RUNNER_TEMP/standard-imports.json"
+          status=0
+          python python/tools/check_standard.py --engine bash engines/xmage/scripts/engine.sh \
+            --build "$RUNNER_TEMP/standard" --db "$RUNNER_TEMP/scan/db" > "$report" || status=$?
+          cat "$report"
+          # Exit 1 means the board still has rejections. Check the exact gaps below.
+          if [ "$status" -gt 1 ]; then exit "$status"; fi
+          python engines/xmage/standard-2026-12/check.py --build "$RUNNER_TEMP/standard" \
+            --db "$RUNNER_TEMP/scan/db" --report "$report"
