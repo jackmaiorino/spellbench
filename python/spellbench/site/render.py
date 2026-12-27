@@ -1183,6 +1183,8 @@ def _benchmark_card(card: Mapping[str, Any]) -> str:
         status = f'<p class="status live">Latest run {_e(card["run_name"])}</p>'
     else:
         status = '<p class="status">No published run yet</p>'
+        if card.get("pool_href"):
+            status += f'<p class="note"><a href="{_e(card["pool_href"])}" download>Download decklists (JSON)</a></p>'
     if card.get("other_runs"):
         listed = ", ".join(f"{_e(run['name'])} ({_e(run['status'])})" for run in card["other_runs"])
         status += f'<p class="note">Other runs: {listed}</p>'

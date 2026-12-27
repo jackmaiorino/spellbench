@@ -148,6 +148,13 @@ python -m spellbench.human.match --config soak-config.json \
 
 ## Benchmarks
 
+[Standard metagame v1](benchmarks/standard-metagame-v1/) covers all 65
+archetypes in the December 27, 2026 MTGGoldfish snapshot. It uses tournament
+Standard main decks, equal archetype weights and hidden opponent lists. The
+pool is available for engine checks. Ratings await a compatible engine. The
+[historical XMage mirror](benchmarks/standard-mirror-xmage/) keeps its own
+decks, games and ratings.
+
 For LLM entries, [reference panels](docs/reference-panels.md) support adding
 entrants without replaying compatible earlier evaluations. `bench prepare`
 selects missing targets; normal committed, guarded runs play them; `bench compose`
