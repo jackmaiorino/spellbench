@@ -11,7 +11,8 @@ names), builds the view-model dicts that ``render`` turns into pages
 (the contract in ``render``'s docstring), and writes ``index.html``,
 ``models.html``, ``join.html``, ``method.html``, ``b/<id>/index.html``, and
 byte copies of the board run's published files under ``b/<id>/run/`` for
-download.
+download. While an inline benchmark awaits its first run, the home page
+offers the complete public pool in the kit's deck format.
 
 - Every page and file is planned in memory before anything is written, so a
   refused build leaves ``out_dir`` as it was. The build replaces ``out_dir``
@@ -61,6 +62,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
+from .. import digests, wire
 from .._schema import OBSERVATION_FLAGS
 from ..arena import legacy_v1, registry, store
 from ..arena import snapshot
@@ -260,6 +262,14 @@ def build_site(benchmarks_dir: Path, out_dir: Path, *, workers: int = 1) -> list
     for benchmark in benchmarks:
         run = runs.get(benchmark.id)
         if run is None:
+            path = _inline_pool_path(benchmark)
+            if path is not None:
+                decks = []
+                for spec in benchmark.deck_pool:
+                    rows = digests.deck_rows(spec.to_json()["decklist"])
+                    decks.append({"deck_id": digests.deck_id(rows), "name": spec.name, "decklist": rows})
+                pool = {"schema": "spellbench-kit-deck-pool/v1", "decks": decks}
+                files[path] = wire.canonical_json_line(pool)
             continue
         page = render.render_benchmark({**_benchmark_view(benchmark, run, stale[benchmark.id]),
                                         "chart": f"../../charts/{benchmark.id}.svg"})
@@ -827,6 +837,13 @@ def _model_order(section: Mapping[str, Any]) -> tuple[bool, float, str]:
     return (section["kind"] == "builtin reference bot", -best, section["name"])
 
 
+def _inline_pool_path(benchmark: definition.Benchmark) -> str | None:
+    """Only a fully inline definition can supply a complete pool without a running engine or catalog."""
+    if all(deck.decklist is not None for deck in benchmark.deck_pool):
+        return f"pools/{benchmark.id}.json"
+    return None
+
+
 def _card(benchmark: definition.Benchmark, run: _Run | None, stale: frozenset[str] = frozenset()) -> dict[str, Any]:
     """A benchmark card: the board run's counts and its top-rated bots when there is one, the definition's
     counts otherwise. ``stale`` names the bots shown by registry identity, as on the benchmark page."""
@@ -838,7 +855,8 @@ def _card(benchmark: definition.Benchmark, run: _Run | None, stale: frozenset[st
     }
     if run is None:
         card.update(
-            deck_count=len(benchmark.deck_pool), bot_count=len(benchmark.bots), games=None, run_name=None, href=None
+            deck_count=len(benchmark.deck_pool), bot_count=len(benchmark.bots), games=None, run_name=None, href=None,
+            pool_href=_inline_pool_path(benchmark),
         )
     else:
         card.update(
