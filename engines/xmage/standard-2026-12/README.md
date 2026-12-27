@@ -20,13 +20,26 @@ db="$root/scan/db"
 python python/tools/check_standard.py --engine bash engines/xmage/scripts/engine.sh --build "$build" --db "$db" > "$root/imports.json"
 python engines/xmage/standard-2026-12/check.py --build "$build" --db "$db" --report "$root/imports.json"
 bash engines/xmage/standard-2026-12/test_cards.sh "$build" "$root/xmage-src"
+python engines/xmage/standard-2026-12/check_games.py --build "$build" --db "$db"
 ```
 
 The public checker and the independent import regression require 65 accepted,
 zero rejected and zero unchecked. The regression pauses an unrated fixture on
 the opening decision. It sends valid and invalid deck probes and compares the
-random streams before and after. The final command runs scoped card fixtures
-in XMage's two-player test harness on the same sources.
+random streams before and after. The card fixtures use XMage's two-player
+test harness on the same sources.
+
+The final command runs one arena preflight reset with the full public domain.
+It plays 4c Control and Dimir Midrange in each deck order under the board's
+clocks, using the built-in agents. Each seat receives its own exact list and
+a null opposing list. The host validates the decision stream, including
+hidden zones. A second fresh process must reproduce the entire game digest
+for each order. No tournament ledger or rating is written.
+
+The separate `--full-preflight` option on `check_games.py` uses the arena's
+normal preflight for all 2,145 unordered pairs including mirrors. It starts
+a fresh engine for every pair. Allow for this cost when scheduling it.
+The default CI job only runs the one reset and the two replay fixtures.
 
 ## Candidate card changes
 
@@ -62,7 +75,6 @@ Startup constructs one representative of every distinct name using the
 repository factory and checks both parts of multi-face cards. Validation and
 reset check the deck digest and cached import results. Only reset builds the
 actual decks, keeping validation independent of a running game.
-There is no class-name fallback. These tests cover specific interactions. Broader card behavior, legal choices,
-timing, information
-boundaries, both seats, full preflight and deterministic replay still require
-separate qualification under [#407](https://github.com/jackmaiorino/spellbench/issues/407).
+There is no class-name fallback. The two-deck replay fixture and individual
+card tests leave broader behavior, timing, information boundaries and the
+full preflight to qualify under [#407](https://github.com/jackmaiorino/spellbench/issues/407).

@@ -46,8 +46,9 @@ public final class SpellbenchTrekTest extends CardTestPlayerBase {
 
     @Test
     public void mccoyReturnsAnotherOwnersCardAtEndStep() {
-        addCard(Zone.BATTLEFIELD, playerA, "Forest", 3);
-        addCard(Zone.BATTLEFIELD, playerA, "Mountain");
+        // Leave red for Shock regardless of which land pays McCoy's generic cost.
+        addCard(Zone.BATTLEFIELD, playerA, "Forest", 2);
+        addCard(Zone.BATTLEFIELD, playerA, "Mountain", 2);
         addCard(Zone.HAND, playerA, MCCOY);
         addCard(Zone.HAND, playerA, "Shock");
         addCard(Zone.GRAVEYARD, playerA, "Island");
@@ -105,9 +106,12 @@ public final class SpellbenchTrekTest extends CardTestPlayerBase {
         addCard(Zone.HAND, playerA, Q);
         addCard(Zone.HAND, playerA, "Swamp");
         addCard(Zone.BATTLEFIELD, playerA, "Mountain", 4);
-        addCard(Zone.BATTLEFIELD, playerA, "Forest", 2);
+        // Keep a guaranteed green source for the copy after paying for Q.
+        addCard(Zone.BATTLEFIELD, playerA, "Forest");
+        addCard(Zone.HAND, playerA, "Forest");
         castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, Q);
         waitStackResolved(1, PhaseStep.PRECOMBAT_MAIN);
+        playLand(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Forest");
         activateAbility(1, PhaseStep.BEGIN_COMBAT, playerA, "Exile a card from your hand");
         setChoice(playerA, "Swamp");
         setChoice(playerA, true);
@@ -117,6 +121,7 @@ public final class SpellbenchTrekTest extends CardTestPlayerBase {
         assertExileCount(playerA, "Swamp", 1);
         assertExileCount(playerA, "Grizzly Bears", 1);
         assertPermanentCount(playerA, "Grizzly Bears", 1);
+        assertTappedCount("Mountain", true, 4);
         assertTappedCount("Forest", true, 2);
     }
 }
