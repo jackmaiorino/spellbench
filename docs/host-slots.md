@@ -4,6 +4,24 @@
 
 The v1 lock at `C:/mtg-node/host-lock/<HOST>.lock` keeps its exact meaning. This tool never writes it, and existing launchers, rated runs and CI pause hooks need no change. Slot records live beside it, in `<HOST>.slots/`.
 
+The scheduler supports native Windows and Linux. Other platforms cannot use its process accounting and are refused before any registry lookup.
+
+Run every command for a Windows host with **Windows Python**, including `status`. Status cleans up records of exited processes. Linux cannot verify a Windows process ID. Never point a Linux or WSL scheduler at a Windows registry.
+
+On an independent Linux host, use the **existing** whole-host registry and host name. Match `HOST_SLOTS_ROOT` to the location used by mtg-kernel's `host_reservation_v1.py` (`MTG_HOST_LOCK_ROOT`, default `/var/lib/mtg-node/host-lock`). Both tools derive the same host name from the machine by default. Leave `HOST_SLOTS_HOST` unset unless it exactly matches that name. A different directory or name can hide a whole-host reservation.
+
+For example, on a new dedicated Linux worker, set both variables together **before any launches**. Use the same environment for every user and service on the host. This example assumes the operator has prepared the directory on local storage.
+
+```sh
+export MTG_HOST_LOCK_ROOT="${MTG_HOST_LOCK_ROOT:-/var/lib/mtg-node/host-lock}"
+export HOST_SLOTS_ROOT="$MTG_HOST_LOCK_ROOT"
+python3 python/tools/host_slots_v1.py status
+```
+
+Keep the host's `.slots`, `.util` and `.lock` entries directly inside the registry. Linux requires a verified local filesystem. Supported types are ext2, ext3, ext4, XFS, tmpfs, ramfs, overlay, Btrfs, ZFS, F2FS, squashfs and rootfs. The registry must be writable and belong to this host. A private container overlay can serve its own independent scheduler. It does not reserve resources on the outer host.
+
+Shared and unknown filesystems are refused, including NFS, vboxsf, FUSE, fuseblk, DrvFS, 9p, virtiofs, CIFS and SMB3. These can present another host's files under different paths and device numbers. The tool also refuses redirected entries, separate mounts for those entries and paths whose identity cannot be verified. Use a separate temporary root for tests.
+
 ## Untimed work: claim cores
 
 ```
@@ -105,6 +123,6 @@ is unchanged; omitting this option preserves the existing allocation behavior.
 
 ## Limits
 
-- On Linux (WSL runners, tests), containment is a process group. A process that leaves the group escapes affinity bookkeeping and suspension.
+- On Linux (independent runners and tests), containment is a process group. A process that leaves the group escapes affinity bookkeeping and suspension.
 - Cores above 63 (a second Windows processor group) are not supported.
 - During a v1 reclaim the lock is briefly absent, so claims may resume for one poll interval (2 s).
