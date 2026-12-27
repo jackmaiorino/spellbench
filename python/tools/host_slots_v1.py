@@ -566,6 +566,30 @@ def _linux_mount_id(path: Path) -> int | None:
     return int(ids[0])
 
 
+def _linux_registry_mount(path: Path) -> int:
+    """A whole re-export can give the root and every child one new mount ID."""
+    # A new private registry inherits its nearest existing ancestor's mount.
+    while (mount := _linux_mount_id(path)) is None:
+        if path.parent == path:
+            raise Refused("cannot identify the mount for HOST_SLOTS_ROOT")
+        path = path.parent
+
+    # Match the descriptor's mount ID, not a path prefix or a device number.
+    prefix = f"{mount} ".encode("ascii")
+    rows = [row for row in Path("/proc/self/mountinfo").read_bytes().splitlines() if row.startswith(prefix)]
+    if len(rows) != 1:
+        raise Refused("cannot identify one mount for HOST_SLOTS_ROOT")
+    left, _, right = rows[0].partition(b" - ")
+    fields = right.split()
+    if len(left.split()) < 6 or len(fields) < 3:
+        raise Refused("cannot verify the filesystem for HOST_SLOTS_ROOT")
+    kind = fields[0].partition(b".")[0].lower()
+    if not kind or kind in (b"fuse", b"fuseblk", b"drvfs", b"9p", b"virtiofs", b"cifs", b"smb3"):
+        raise Refused("use a private Linux filesystem for HOST_SLOTS_ROOT. "
+                      "Windows reservations require the Windows scheduler")
+    return mount
+
+
 def root_dir() -> Path:
     """Only the Windows scheduler can establish liveness in the Windows registry.
 
@@ -596,7 +620,7 @@ def root_dir() -> Path:
             if tuple(part.casefold() for part in path.parts[:len(prefix)]) == prefix:
                 raise Refused(refusal)
         linux = sys.platform == "linux"
-        root_mount = _linux_mount_id(resolved) if linux else None
+        root_mount = _linux_registry_mount(resolved) if linux else None
         for suffix in ("", f"{name}.slots", f"{name}.util", f"{name}.lock"):
             candidate, shared = resolved / suffix, windows / suffix
             # An independent root may itself be a symlink. Its record directories

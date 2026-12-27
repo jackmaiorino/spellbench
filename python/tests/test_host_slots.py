@@ -156,6 +156,7 @@ def test_refuse_cross_host_bind_mount_before_cleanup(host, tmp_path, monkeypatch
         return 12 if path == mounted else 11
 
     with (patch.object(slots, "_linux_mount_id", side_effect=identity),
+          patch.object(Path, "read_bytes", return_value=b"11 1 8:1 / /private rw - ext4 disk rw\n"),
           patch.object(slots, "process_state") as state,
           patch.object(slots.Mutex, "__enter__", side_effect=AssertionError("touched the mutex"))):
         assert slots.main(["status"]) == slots.EXIT_REFUSED
@@ -172,6 +173,59 @@ def test_refuse_unverified_mount_id(host, tmp_path, monkeypatch, unreadable):
     monkeypatch.setattr(slots, "CANONICAL_ROOT", str(tmp_path / "windows"))
     with patch.object(Path, "read_bytes", side_effect=[unreadable]), pytest.raises(slots.Refused):
         slots._snapshot()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux mount information")
+@pytest.mark.parametrize("kind", [b"fuse.bindfs", b"fuse", b"fuseblk", b"drvfs", b"9p",
+                                  b"virtiofs", b"cifs", b"smb3"])
+@pytest.mark.parametrize("new_root", [False, True])
+def test_linux_refuses_whole_registry_reexport(host, tmp_path, monkeypatch, capsys, kind, new_root):
+    monkeypatch.setattr(slots, "CANONICAL_ROOT", str(tmp_path / "windows"))
+    root = host / "new" / "registry" if new_root else host
+    monkeypatch.setenv(slots.ROOT_ENV, str(root))
+    # The second view has a different path and device. Every entry shares mount 11.
+    table = (b"110 1 8:1 / /unrelated rw - ext4 /dev/disk rw\n"
+             b"11 1 0:98 / /elsewhere rw shared:2 - " + kind + b" source rw\n")
+    claim = host / "TESTHOST.slots/claim-one.json"
+    claim.write_bytes(b'{"id":"one","pid":123,"creation_time":134123456789012345}')
+    before = (claim.stat().st_ino, claim.read_bytes())
+
+    def identity(path):
+        return 11 if path.exists() else None
+
+    with (patch.object(slots, "_linux_mount_id", side_effect=identity),
+          patch.object(Path, "read_bytes", return_value=table),
+          patch.object(slots, "process_state") as state,
+          patch.object(slots.Mutex, "__enter__", side_effect=AssertionError("touched the mutex"))):
+        assert slots.main(["status"]) == slots.EXIT_REFUSED
+        assert "Windows scheduler" in capsys.readouterr().err
+        with pytest.raises(slots.Refused, match="Windows scheduler"):
+            slots._snapshot()
+        state.assert_not_called()
+    assert (claim.stat().st_ino, claim.read_bytes()) == before
+    if new_root:
+        assert not (host / "new").exists()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux mount information")
+@pytest.mark.parametrize("table", [PermissionError(), b"", b"11 malformed", b"11 1 8:1 / / rw - ext4",
+                                  b"11 1 8:1 / / rw - ext4 disk rw\n" * 2])
+def test_linux_refuses_uncertain_mount_information(host, tmp_path, monkeypatch, table):
+    monkeypatch.setattr(slots, "CANONICAL_ROOT", str(tmp_path / "windows"))
+    with (patch.object(slots, "_linux_mount_id", return_value=11),
+          patch.object(Path, "read_bytes", side_effect=[table]), pytest.raises(slots.Refused)):
+        slots._snapshot()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux mount information")
+@pytest.mark.parametrize("kind", [b"ext4", b"tmpfs", b"overlay", b"xfs"])
+def test_linux_allows_private_native_and_container_mounts(host, tmp_path, monkeypatch, kind):
+    monkeypatch.setattr(slots, "CANONICAL_ROOT", str(tmp_path / "windows"))
+    table = (b"110 1 0:98 / /elsewhere rw - fuse.bindfs source rw\n"
+             b"11 1 8:1 / /private rw - " + kind + b" disk rw\n")
+    with (patch.object(slots, "_linux_mount_id", return_value=11),
+          patch.object(Path, "read_bytes", return_value=table)):
+        assert slots.root_dir() == host
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows is the owner of its own live registry")

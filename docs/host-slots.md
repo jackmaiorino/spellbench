@@ -4,7 +4,17 @@
 
 The v1 lock at `C:/mtg-node/host-lock/<HOST>.lock` keeps its exact meaning. This tool never writes it, and existing launchers, rated runs and CI pause hooks need no change. Slot records live beside it, in `<HOST>.slots/`.
 
-Run all commands for a Windows host with **Windows Python**, including `status`. Status cleans up records of exited processes. Linux cannot verify a Windows process ID. Linux now refuses the shared Windows directory before inspecting any claims, even through WSL. On an independent Linux host or in tests, set `HOST_SLOTS_ROOT` to a separate directory used by that scheduler alone. Keep the host's `.slots`, `.util` and `.lock` entries directly inside that directory. Linux refuses symlinks and separate mounts for those entries. A separate directory does not reserve any Windows resources.
+Run every command for a Windows host with **Windows Python**, including `status`. Status cleans up records of exited processes. Linux cannot verify a Windows process ID. Never point a Linux or WSL scheduler at a Windows registry.
+
+An independent Linux host needs an explicit, local `HOST_SLOTS_ROOT` shared by all users of that scheduler. For example, on a single-user Linux worker with a local home directory, use the same setting for all launches.
+
+```sh
+export HOST_SLOTS_ROOT="$HOME/.local/state/host-slots"
+mkdir -p "$HOST_SLOTS_ROOT"
+python3 python/tools/host_slots_v1.py status
+```
+
+Local filesystems such as ext4, XFS and tmpfs and a container's private overlay work. Keep the host's `.slots`, `.util` and `.lock` entries directly inside the root. Linux refuses redirected entries, separate mounts for those entries, and unverified mount identities. It also refuses FUSE (including subtypes such as bindfs), fuseblk, DrvFS, 9p, virtiofs, CIFS and SMB3. These can present another host's files under different paths and device numbers. Use an independent registry only for its own host. It does not reserve any Windows resources.
 
 ## Untimed work: claim cores
 
