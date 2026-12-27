@@ -137,6 +137,43 @@ def test_linux_requires_proven_separation_before_looking_up_pids(host, tmp_path,
         slots.status()
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux mount IDs")
+@pytest.mark.parametrize("suffix", ["slots", "util", "lock"])
+def test_refuse_cross_host_bind_mount_before_cleanup(host, tmp_path, monkeypatch, capsys, suffix):
+    monkeypatch.setattr(slots, "CANONICAL_ROOT", str(host))
+    root = tmp_path / "private"
+    root.mkdir()
+    monkeypatch.setenv(slots.ROOT_ENV, str(root))
+    monkeypatch.setenv(slots.HOST_ENV, "OTHER")
+    mounted = root / f"OTHER.{suffix}"
+    if suffix == "lock":
+        mounted.touch()
+    else:
+        mounted.mkdir()
+    # A bind of TESTHOST.slots on OTHER.slots has a new mount ID even when
+    # st_dev is unchanged and canonical OTHER.slots doesn't exist. Never mount anything.
+    def identity(path):
+        return 12 if path == mounted else 11
+
+    with (patch.object(slots, "_linux_mount_id", side_effect=identity),
+          patch.object(slots, "process_state") as state,
+          patch.object(slots.Mutex, "__enter__", side_effect=AssertionError("touched the mutex"))):
+        assert slots.main(["status"]) == slots.EXIT_REFUSED
+        assert "Windows scheduler" in capsys.readouterr().err
+        with pytest.raises(slots.Refused, match="Windows scheduler"):
+            slots._snapshot()
+        state.assert_not_called()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux mount IDs")
+@pytest.mark.parametrize("unreadable", [FileNotFoundError(), PermissionError(), b"", b"mnt_id: ?\n",
+                                       b"mnt_id: 0\n", b"mnt_id: 1\nmnt_id: 2\n"])
+def test_refuse_unverified_mount_id(host, tmp_path, monkeypatch, unreadable):
+    monkeypatch.setattr(slots, "CANONICAL_ROOT", str(tmp_path / "windows"))
+    with patch.object(Path, "read_bytes", side_effect=[unreadable]), pytest.raises(slots.Refused):
+        slots._snapshot()
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Windows is the owner of its own live registry")
 def test_windows_default_registry_still_works_in_fixture(host, monkeypatch):
     monkeypatch.setattr(slots, "CANONICAL_ROOT", str(host))

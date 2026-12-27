@@ -550,6 +550,22 @@ def host() -> str:
     return os.environ.get(HOST_ENV) or re.sub(r"[^A-Za-z0-9-]", "-", platform.node()).upper()
 
 
+def _linux_mount_id(path: Path) -> int | None:
+    """Identify even same-device bind mounts. A missing directory has no mount yet."""
+    try:
+        fd = os.open(path, os.O_PATH | os.O_NOFOLLOW)  # metadata only
+    except FileNotFoundError:
+        return None
+    try:
+        info = Path(f"/proc/self/fdinfo/{fd}").read_bytes()
+    finally:
+        os.close(fd)
+    ids = [line.partition(b":")[2].strip() for line in info.splitlines() if line.startswith(b"mnt_id:")]
+    if len(ids) != 1 or not ids[0].isdigit() or int(ids[0]) <= 0:
+        raise Refused("cannot verify the Linux mount identity of HOST_SLOTS_ROOT")
+    return int(ids[0])
+
+
 def root_dir() -> Path:
     """Only the Windows scheduler can establish liveness in the Windows registry.
 
@@ -579,11 +595,15 @@ def root_dir() -> Path:
             prefix = tuple(part.casefold() for part in protected.parts)
             if tuple(part.casefold() for part in path.parts[:len(prefix)]) == prefix:
                 raise Refused(refusal)
+        linux = sys.platform == "linux"
+        root_mount = _linux_mount_id(resolved) if linux else None
         for suffix in ("", f"{name}.slots", f"{name}.util", f"{name}.lock"):
             candidate, shared = resolved / suffix, windows / suffix
             # An independent root may itself be a symlink. Its record directories
             # must stay there, including when a link changes the host label.
             if suffix and (candidate.is_symlink() or candidate.resolve() != candidate):
+                raise Refused(refusal)
+            if suffix and linux and _linux_mount_id(candidate) not in (None, root_mount):
                 raise Refused(refusal)
             try:
                 if candidate.samefile(shared):
