@@ -2,3 +2,5 @@
 * text=auto eol=lf
 *.jsonl text eol=lf
 *.json text eol=lf
+# Keep iCalendar CRLF lines intact in the raw download.
+docs/release-calendar.ics -text whitespace=cr-at-eol

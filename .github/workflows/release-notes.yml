@@ -1,0 +1,77 @@
+name: Release notes
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - .github/workflows/release-notes.yml
+      - .github/release.yml
+      - python/tools/release_notes.py
+      - python/tests/test_release_notes.py
+      - docs/releases.md
+      - docs/release-calendar.ics
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      spellbench_revision:
+        description: Full Spellbench commit containing this workflow and the generator
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Weekly changelog and monthly drafts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out only the release tool
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          repository: jackmaiorino/spellbench
+          ref: ${{ inputs.spellbench_revision || github.sha }}
+          sparse-checkout: |
+            python/tools/release_notes.py
+            .python-version
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version-file: .python-version
+
+      - name: Read public main history and software tags only
+        shell: bash
+        run: |
+          set -euo pipefail
+          for project in kernel spellbench; do
+            case "$project" in
+              kernel) repo=mtg-kernel/mtg-kernel ;;
+              spellbench) repo=jackmaiorino/spellbench ;;
+            esac
+            git init -q --bare "$project"
+            git -C "$project" remote add origin "https://github.com/$repo.git"
+            git -C "$project" fetch --quiet --filter=tree:0 --no-tags origin \
+              "refs/heads/main:refs/remotes/origin/main" \
+              "refs/tags/$project-v*:refs/tags/$project-v*"
+          done
+
+      - name: Prepare drafts without creating tags or releases
+        shell: bash
+        run: |
+          python python/tools/release_notes.py --kernel kernel --spellbench spellbench --out notes \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+          printf '\n' >> "$GITHUB_STEP_SUMMARY"
+          cat notes/weekly.md >> "$GITHUB_STEP_SUMMARY"
+          printf '\n' >> "$GITHUB_STEP_SUMMARY"
+          cat notes/week-to-date.md >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-notes
+          path: notes/*.md
+          if-no-files-found: error
+          retention-days: 45

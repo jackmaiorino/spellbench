@@ -3,7 +3,11 @@
   "tournament_dir": "out/mtg-kernel-burn",
   "format": "pauper-bo1",
   "decks": [{"catalog_id": "Burn"}, {"catalog_id": "Burn"}],
-  "engine": {"command": ["../mtg-kernel/target/release/agent_bridge_v2"]},
+  "engine": {"command": [
+    "python", "integrations/mtg_kernel/kernel_engine_v2.py",
+    "--bridge", "../mtg-kernel/target/release/agent_bridge_v1",
+    "--catalog", "out/kernel-catalog.json"
+  ]},
   "bots": [
     {"name": "uniform", "version": "2.0.0", "type": "builtin", "seed": 11, "training_style_tags": ["baseline"]},
     {"name": "heuristic", "version": "2.0.0", "type": "builtin", "training_style_tags": ["heuristic"]},
