@@ -369,8 +369,10 @@ def test_a_view_whose_legacy_flag_protocol_and_fairness_disagree_is_refused(base
 
 def test_method_and_join_describe_v2() -> None:
     method = render.render_method(INFO)
-    assert "swapping seats so each goes first once" in method
+    assert "The bots swap seats and the decks stay in place" in method
+    assert "With a fixed starting seat, each bot goes first once" in method
     assert "On mirror boards both seats use the same deck" in method
+    assert "one fixed deck pairing or cover every ordered deck pairing in a pool" in method
     assert "one game going first with Burn and one going second with Elves" in method
     assert "Protocol v2 gives each game its own secret" in method
     assert "shuffle independently" in method and "predict hidden cards" in method
@@ -1013,9 +1015,10 @@ def test_pair_counts_and_shuffle_rules_are_visible_before_the_chart() -> None:
     assert '<a href="../../method.html">91 complete pairs</a>' in above
     assert "Bots swap seats so each goes first once per pair" in above
     assert "independent shuffles" in above
-    legacy = render.render_benchmark(_legacy_view(complete_pairs=1))
+    legacy = render.render_benchmark(_legacy_view(complete_pairs=1, decks=["Burn vs Elves"]))
     assert "1 complete pair</a>" in legacy and "Both games in a pair shared one seed" in legacy
-    assert "independent shuffles" not in legacy
+    assert "1 deck pairing" in legacy and "same deck in both seats" not in legacy
+    assert "independent shuffles" not in legacy and "every deck pairing" not in legacy
     home = copy.deepcopy(HOME)
     home["hero"]["headline"] = {"id": "old", "title": "Old", "href": "b/old/index.html",
                                 "charted": True, "pending": [], "complete_pairs": 1, "legacy": True}

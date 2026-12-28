@@ -445,6 +445,7 @@ def _rating_facts(run: _Run) -> dict[str, Any]:
     return {
         "complete_pairs": sum(m["complete_pairs"] for m in run.board["matchups"] if m["a_bot_id"] != m["b_bot_id"]),
         "interval_kind": hero.bootstrap_unit(run.board),
+        "starting_player": run.manifest["information_rules"]["rules"]["starting_player"] if run.manifest else None,
     }
 
 

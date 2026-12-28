@@ -788,10 +788,11 @@ def test_the_headline_view_lists_the_snapshots_pending_bots() -> None:
         {"a_bot_id": "a", "b_bot_id": "c", "complete_pairs": 2, "games": 5},
         {"a_bot_id": "a", "b_bot_id": "a", "complete_pairs": 2, "games": 4},
     ]}
-    runs = {"alpha": Fake(manifest={"pending": ["searcher"]}, legacy=False, board=board), "beta": Fake(manifest=None)}
+    manifest = {"pending": ["searcher"], "information_rules": {"rules": {"starting_player": "host_assigned"}}}
+    runs = {"alpha": Fake(manifest=manifest, legacy=False, board=board), "beta": Fake(manifest=None)}
     assert build._headline_view("alpha", benchmarks, runs, True) == {
         "id": "alpha", "title": "Bench alpha", "href": "b/alpha/index.html", "charted": True, "pending": ["searcher"],
-        "complete_pairs": 5, "legacy": False, "interval_kind": "pair"}
+        "complete_pairs": 5, "legacy": False, "interval_kind": "pair", "starting_player": "host_assigned"}
     assert build._headline_view("beta", benchmarks, runs, False)["pending"] == []  # a v1 run has no manifest
     assert build._headline_view("alpha", benchmarks, {}, False) == {
         "id": "alpha", "title": "Bench alpha", "href": None, "charted": False, "pending": []}
@@ -1012,9 +1013,26 @@ def test_a_fixed_pair_run_shows_its_one_pairing(tmp_path: Path) -> None:
     build_site(tmp_path / "benchmarks", tmp_path / "site")
     page = (tmp_path / "site/b/fixed/index.html").read_text(encoding="utf-8")
     assert "<dt>Decks</dt><dd>Mountains vs Burn</dd>" in page
-    assert "<dt>Schedule</dt><dd>2 seat-swapped pairs per deck in each matchup</dd>" in page
+    assert "<dt>Schedule</dt><dd>2 seat-swapped pairs per matchup</dd>" in page
+    assert "1 deck pairing" in page and "same deck in both seats" not in page
+    assert "1 deck pairing" in (tmp_path / "site/index.html").read_text(encoding="utf-8")
     board = json.loads((run_dir / "leaderboard.json").read_text(encoding="utf-8"))
     assert board["slices"]["deck"] == []  # one pairing: the page's deck label is the ledger's
+
+
+def test_a_toss_swaps_seats_without_promising_alternating_starts(tree: Path) -> None:
+    # Exercise the site against an alternate starting rule without replaying or rewriting the fixture.
+    benchmark = definition.load_benchmark(tree / "alpha")
+    run = build._read_run(tree / "alpha/runs/2026-09-26", ())
+    run.manifest["information_rules"]["rules"].update(starting_player="toss_winner_chooses", starting_seat=None)
+    runs = {"alpha": run}
+    table = build._top_table(runs, "alpha")
+    home = build._home_view([benchmark], runs, {"alpha": frozenset()}, table, [], headline="alpha")
+    board = build._benchmark_view(benchmark, run, frozenset())
+    assert {"term": "Starting player", "value": "toss_winner_chooses"} in board["setup_rules"]
+    for page in (render.render_home(home), render.render_benchmark(board)):
+        assert "Bots swap seats. The toss winner chooses who goes first" in page
+        assert "independent shuffles" in page and "each goes first once" not in page
 
 
 def test_a_benchmark_whose_only_run_is_unfinished_shows_no_run(copy_tree: Path, tmp_path: Path) -> None:

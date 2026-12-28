@@ -109,11 +109,11 @@ _JOIN_INTRO = (
 _METHOD_SECTIONS = (
     (
         "Games",
-        "A benchmark uses a round robin or a fixed panel of local reference opponents. A bot never plays itself. "
-        "Bots play two games per pair, swapping seats so each goes first once. The decks stay in their seats. "
-        "On mirror boards both seats use the same deck. Other boards cover every ordered deck pairing. "
-        "For example, if Burn goes first against Elves, each bot gets one game going first with Burn and "
-        "one going second with Elves.",
+        "A benchmark uses a round robin or a fixed panel of local reference opponents. Each pair has two games. "
+        "The bots swap seats and the decks stay in place. With a fixed starting seat, each bot goes first once. "
+        "On mirror boards both seats use the same deck. A run can also use one fixed deck pairing or cover "
+        "every ordered deck pairing in a pool. For example, if Burn goes first against Elves in both games, "
+        "each bot gets one game going first with Burn and one going second with Elves.",
     ),
     (
         "Shuffles",
@@ -566,11 +566,13 @@ def render_benchmark(view: Mapping[str, Any]) -> str:
     """
     view = _protocol_gate(view)
     site, engine = view["site"], view["engine"]
+    decks = _deck_count(len(view["decks"]))
+    if len(view["decks"]) > 1:
+        decks += _SEP + ("every deck pairing" if view.get("deck_pairing") == "all_pairs" else "same deck in both seats")
     meta = _SEP.join(
         [
             f"engine {_e(engine['name'])} {_e(engine['version'])}",
-            _count(len(view["decks"]), "deck"),
-            "every deck pairing" if view.get("deck_pairing") == "all_pairs" else "same deck in both seats",
+            decks,
             _protocol_label(view["protocol"]),
         ]
     )
@@ -891,6 +893,11 @@ def _count(number: int, noun: str) -> str:
     return f"{number} {noun}" if number == 1 else f"{number} {noun}s"
 
 
+def _deck_count(count: int) -> str:
+    """A single recorded label can stand for a fixed pairing of two different decks."""
+    return "1 deck pairing" if count == 1 else _count(count, "deck")
+
+
 def _note(text: str) -> str:
     return f'<p class="note">{text}</p>'
 
@@ -909,6 +916,8 @@ def _pairing_note(board: Mapping[str, Any] | None, root: str) -> str:
         label = f"{count:,} complete pair" + ("" if count == 1 else "s")
         if board["legacy"]:
             text = "Bots swapped seats for the second game. Both games in a pair shared one seed."
+        elif board.get("starting_player") == "toss_winner_chooses":
+            text = "Bots swap seats. The toss winner chooses who goes first. The two games use independent shuffles."
         else:
             text = "Bots swap seats so each goes first once per pair. The two games use independent shuffles."
     return _note(f'<strong><a href="{root}method.html">{label}</a></strong>{_SEP}{text}')
@@ -1182,7 +1191,8 @@ def _benchmark_card(card: Mapping[str, Any]) -> str:
     title = _e(card["title"])
     linked = card["href"] is not None
     heading = f'<a href="{_e(card["href"])}">{title}</a>' if linked else title
-    facts = [_e(card["engine_name"]), _count(card["deck_count"], "deck"), _count(card["bot_count"], "bot")]
+    decks = _deck_count(card["deck_count"]) if linked else _count(card["deck_count"], "deck")
+    facts = [_e(card["engine_name"]), decks, _count(card["bot_count"], "bot")]
     if card["games"] is not None:
         facts.append(_count(card["games"], "game"))
     if card["run_name"] is not None:
@@ -1234,7 +1244,7 @@ def _tiles(view: Mapping[str, Any]) -> str:
     possible = len(cells) * (len(cells) - 1) // 2
     tiles = [
         ("Rated games", f"{games['rated']:,}", f"of {games['total']:,} played"),
-        ("Bots", str(len(view["overall"])), _count(len(view["decks"]), "deck")),
+        ("Bots", str(len(view["overall"])), _deck_count(len(view["decks"]))),
         ("Matchups measured", str(played), f"of {possible} possible"),
     ]
     top = next((row for row in view["overall"] if not row["anchor"] and row["elo_milli"] is not None), None)
@@ -1899,6 +1909,16 @@ def _deck_cell(row: str, col: str, cell: Mapping[str, Any] | None, self_cell: bo
     return f'<td {position} title="{title}"{tint}>{share}{_finished_mark(cell)}</td>'
 
 
+def _schedule_text(view: Mapping[str, Any]) -> str:
+    count = view["pairs_per_deck"]
+    if len(view["decks"]) == 1:
+        return f"{_count(count, 'seat-swapped pair')} per matchup"
+    if view.get("deck_pairing") == "all_pairs":
+        pairs = _count(count // len(view["decks"]), "seat-swapped pair")
+        return f"{pairs} per ordered deck pairing in each matchup"
+    return f"{_count(count, 'seat-swapped pair')} per deck in each matchup"
+
+
 def _details(view: Mapping[str, Any]) -> str:
     """The run's setup with the engine identity, and how to re-check the run."""
     engine, run = view["engine"], view["run"]
@@ -1907,9 +1927,7 @@ def _details(view: Mapping[str, Any]) -> str:
         ("Protocol", _protocol_id(view["protocol"])),
         ("Format", _e(view["format"])),
         ("Decks", ", ".join(_e(deck) for deck in view["decks"])),
-        ("Schedule", f"{_count(view['pairs_per_deck'] // len(view['decks']), 'seat-swapped pair')} per ordered deck "
-                     "pairing in each matchup" if view.get("deck_pairing") == "all_pairs"
-         else f"{_count(view['pairs_per_deck'], 'seat-swapped pair')} per deck in each matchup"),
+        ("Schedule", _schedule_text(view)),
         *[(_e(rule["term"]), _e(rule["value"])) for rule in view["setup_rules"]],
         ("Engine", _e(engine["name"])),
         ("Engine version", _e(engine["version"])),
