@@ -337,6 +337,30 @@ def test_published_fdn_models_keep_the_versions_that_earned_their_ratings() -> N
     for board, run in runs.items():
         line, = [item for item in lines if f"b/{board}/" in item]
         assert run.entries[name].version in line
+        unit = "deck" if board == "fdn-panel-v1" else "pair"
+        assert f"95% {unit}-resampled interval" in line
+
+
+def test_deck_resampling_keeps_the_games_paired() -> None:
+    root = REPO / "benchmarks/fdn-panel-v1"
+    benchmark = definition.load_benchmark(root)
+    run = build._read_snapshot(root / "snapshots/2026-12-06", ())
+    runs = {benchmark.id: run}
+    stale = {benchmark.id: build._board_run_check(benchmark, run)[1]}
+    table = build._top_table(runs, benchmark.id)
+    home = render.render_home(build._home_view([benchmark], runs, stale, table, [], headline=benchmark.id))
+    hero = _html(home, "section", "id", "hero")
+    assert "384 complete pairs" in hero and "independent shuffles" in hero
+    assert "resampling whole decks" in hero and "95% deck-resampled interval" in hero
+    assert "pair-resampled" not in hero
+    view = build._benchmark_view(benchmark, run, stale[benchmark.id])
+    page = render.render_benchmark({**view, "chart": "panel.svg"})
+    assert "384 complete pairs" in page and 'alt="Elo with 95% deck-resampled intervals' in page
+    for panel in ("overall", "style"):
+        content = _html(page, "div", "id", f"panel-{panel}")
+        assert "deck-resampled" in content and "pair-resampled" not in content
+    deck = _html(page, "div", "id", "panel-deck")
+    assert "pair-resampled" in deck and "deck-resampled" not in deck
 
 
 def test_the_models_page_shows_each_bots_rating_on_each_benchmark(tree: Path, tmp_path: Path) -> None:
@@ -759,9 +783,15 @@ def test_a_bad_headline_file_is_refused_and_nothing_is_written(copy_tree: Path, 
 def test_the_headline_view_lists_the_snapshots_pending_bots() -> None:
     from types import SimpleNamespace as Fake
     benchmarks = [Fake(id="alpha", title="Bench alpha"), Fake(id="beta", title="Bench beta")]
-    runs = {"alpha": Fake(manifest={"pending": ["searcher"]}), "beta": Fake(manifest=None)}
+    board = {"matchups": [
+        {"a_bot_id": "a", "b_bot_id": "b", "complete_pairs": 3, "games": 7},
+        {"a_bot_id": "a", "b_bot_id": "c", "complete_pairs": 2, "games": 5},
+        {"a_bot_id": "a", "b_bot_id": "a", "complete_pairs": 2, "games": 4},
+    ]}
+    runs = {"alpha": Fake(manifest={"pending": ["searcher"]}, legacy=False, board=board), "beta": Fake(manifest=None)}
     assert build._headline_view("alpha", benchmarks, runs, True) == {
-        "id": "alpha", "title": "Bench alpha", "href": "b/alpha/index.html", "charted": True, "pending": ["searcher"]}
+        "id": "alpha", "title": "Bench alpha", "href": "b/alpha/index.html", "charted": True, "pending": ["searcher"],
+        "complete_pairs": 5, "legacy": False, "interval_kind": "pair"}
     assert build._headline_view("beta", benchmarks, runs, False)["pending"] == []  # a v1 run has no manifest
     assert build._headline_view("alpha", benchmarks, {}, False) == {
         "id": "alpha", "title": "Bench alpha", "href": None, "charted": False, "pending": []}

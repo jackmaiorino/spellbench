@@ -440,6 +440,14 @@ def _top_table(runs: Mapping[str, _Run], headline: str | None) -> hero.HeroTable
     return replace(table, rows=tuple(sorted(table.rows, key=lambda row: rank[row.name])))
 
 
+def _rating_facts(run: _Run) -> dict[str, Any]:
+    """Count each matchup once. A rated game can have an unrated partner, and self-play is outside the fit."""
+    return {
+        "complete_pairs": sum(m["complete_pairs"] for m in run.board["matchups"] if m["a_bot_id"] != m["b_bot_id"]),
+        "interval_kind": hero.bootstrap_unit(run.board),
+    }
+
+
 def _headline_view(headline: str, benchmarks: Sequence[definition.Benchmark], runs: Mapping[str, _Run],
                    charted: bool) -> dict[str, Any]:
     """What the top table says about its one benchmark: its title, its page when it has a board run, whether
@@ -453,6 +461,7 @@ def _headline_view(headline: str, benchmarks: Sequence[definition.Benchmark], ru
         "href": None if run is None else f"b/{headline}/index.html",
         "charted": charted,
         "pending": list(manifest.get("pending", ())),
+        **({"legacy": run.legacy, **_rating_facts(run)} if charted and run is not None else {}),
     }
 
 
@@ -720,6 +729,7 @@ def _hero_row(
         "lower": row.lower,
         "upper": row.upper,
         "approximate": row.approximate,
+        "interval_kind": hero.bootstrap_unit(runs[row.chips[0].benchmark_id].board) if len(row.chips) == 1 else None,
         "reference": row.reference,
         "bound": row.bound,
         "chips": [
@@ -761,6 +771,7 @@ def _models_view(
                 bot = _published_bot(benchmark, run, name, stale)
                 sections[name] = _recorded_section(name, run) if bot is None else _definition_section(bot)
             rating = _model_rating(benchmark.id, row, anchor_id, run.legacy)
+            rating["interval_kind"] = hero.bootstrap_unit(run.board)
             rating["reference_panel"] = bool(run.config and run.config.opponent_panel)
             sections[name]["benchmarks"].append(rating)
     for benchmark in benchmarks:
@@ -912,6 +923,7 @@ def _benchmark_view(benchmark: definition.Benchmark, run: _Run, stale: frozenset
         "engine": run.engine,
         "decks": list(run.decks),
         "pairs_per_deck": run.pairs_per_deck,
+        **_rating_facts(run),
         "evaluation": board.get("evaluation") or (
             {"opponents": list(run.config.opponent_panel), "caveat": snapshot.CAVEAT, "sources": [run.name]}
             if run.config and run.config.opponent_panel else None),
