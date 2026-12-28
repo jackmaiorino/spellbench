@@ -1,0 +1,13 @@
+# GitHub's Generate release notes button. Select the previous Spellbench tag explicitly.
+changelog:
+  categories:
+    - title: Breaking changes
+      labels: [breaking-change]
+    - title: Fixes
+      labels: [bug]
+    - title: Features and accessibility
+      labels: [enhancement, accessibility]
+    - title: Documentation
+      labels: [documentation]
+    - title: Other changes
+      labels: ["*"]

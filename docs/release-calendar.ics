@@ -1,0 +1,24 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Spellbench//Software review calendar//EN
+CALSCALE:GREGORIAN
+BEGIN:VEVENT
+UID:weekly-changelog@spellbench.jackmaiorino.github.io
+DTSTAMP:20261228T000000Z
+DTSTART;VALUE=DATE:20270104
+RRULE:FREQ=WEEKLY;BYDAY=MO
+SUMMARY:Review mtg-kernel and Spellbench weekly changelog
+URL:https://github.com/jackmaiorino/spellbench/actions/workflows/release-
+ notes.yml
+TRANSP:TRANSPARENT
+END:VEVENT
+BEGIN:VEVENT
+UID:monthly-review@spellbench.jackmaiorino.github.io
+DTSTAMP:20261228T000000Z
+DTSTART;VALUE=DATE:20270105
+RRULE:FREQ=MONTHLY;BYDAY=1TU
+SUMMARY:Review mtg-kernel and Spellbench release candidates
+URL:https://github.com/jackmaiorino/spellbench/blob/main/docs/releases.md
+TRANSP:TRANSPARENT
+END:VEVENT
+END:VCALENDAR

@@ -4,8 +4,13 @@ A cross-engine Magic: The Gathering agent protocol and tournament arena.
 
 **Leaderboard:** [jackmaiorino.github.io/spellbench](https://jackmaiorino.github.io/spellbench/) rates
 Magic: The Gathering AI bots, with every Elo re-derived from committed match ledgers. The
-[mtg-kernel](https://github.com/jackmaiorino/mtg-kernel) rules engine and its reinforcement-learning stack are
+[mtg-kernel](https://github.com/mtg-kernel/mtg-kernel) rules engine and its reinforcement-learning stack are
 developed alongside Spellbench.
+
+**[Software releases and compatibility](docs/releases.md)** · [Weekly changelog and drafts](https://github.com/jackmaiorino/spellbench/actions/workflows/release-notes.yml)
+
+We review stable `spellbench-v` releases on the first Tuesday of each month.
+The Windows player, protocol and rated benchmarks have their own versions.
 
 **[Play against Basilisk](https://jackmaiorino.github.io/spellbench/play/)** in Manabrew.
 The Windows x64 player includes Basilisk 1–4 and Fast search for 3 and 4.
@@ -50,7 +55,8 @@ Any executable that serves the environment role works. Check it first:
 `uv run spellbench conformance engine --format pauper-bo1 --deck Burn -- path/to/engine`.
 To play real Foundations decks on XMage at home, against a neural bot if you
 have Docker, follow [these steps](benchmarks/fdn-draftzero-v1/LOCAL.md).
-The mtg-kernel example expects `agent_bridge_v2` in a sibling checkout.
+For [mtg-kernel](docs/releases.md#check-a-pair), use Spellbench's v2 adapter with
+the kernel's `agent_bridge_v1` binary and the catalog built from the same commit.
 The XMage bridge and hosted Luna integration have their own build and
 verification instructions under `engines/xmage/` and `docs/llm-rated-entry.md`.
 
@@ -181,7 +187,7 @@ The run plays the whole round robin into
 of the repo: `${NAME}` placeholders in engine
 and bot commands resolve from the environment or from the git-ignored
 `benchmarks/local.json`, for example
-`{"MTG_KERNEL_BRIDGE": "C:/path/to/agent_bridge_v2.exe"}`.
+`{"MTG_KERNEL_BRIDGE": "C:/path/to/agent_bridge_v1.exe"}`.
 Placeholders have no escape, so a literal `${` in a command or checkpoint
 path is an error.
 
