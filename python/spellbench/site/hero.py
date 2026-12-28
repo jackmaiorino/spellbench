@@ -54,6 +54,11 @@ class HeroTable:
     warnings: tuple[str, ...]
 
 
+def bootstrap_unit(board: Mapping[str, Any]) -> str:
+    """Read the published fit. Only deck-resampled leaderboards record a unit."""
+    return board.get("bt", {}).get("bootstrap_unit", "pair")
+
+
 def _elo_above_anchor(elo_milli: int) -> float:
     return (elo_milli - _ANCHOR_ELO_MILLI) / 1000
 

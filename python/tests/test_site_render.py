@@ -84,6 +84,7 @@ BENCH: dict[str, Any] = {
     "engine": {"name": "mtg-kernel", "version": "0.4.0", "source_revision": "abc123", "rules_snapshot_id": "rules-1", "card_pool_identity": "pool-1"},
     "decks": ["Burn", "Elves"],
     "pairs_per_deck": 4,
+    "complete_pairs": 91,
     **copy.deepcopy(V2_EXTRA),
     "run": {
         "name": "2026-09-26",
@@ -368,14 +369,15 @@ def test_a_view_whose_legacy_flag_protocol_and_fairness_disagree_is_refused(base
 
 def test_method_and_join_describe_v2() -> None:
     method = render.render_method(INFO)
-    assert (
-        "<section>\n<h2>Games</h2>\n<p>A benchmark uses a round robin or a fixed panel of local reference opponents. Every scheduled matchup "
-        "is played as pairs of games with "
-        "the seats swapped, each pair using the next deck of the benchmark's pool in both seats; a bot never plays "
-        "itself. Every game has its own secret, so the two games of a pair shuffle independently, and ratings still "
-        "count them as a pair. The run publishes a commitment to its secret before the first game and reveals the "
-        "secret afterwards, so anyone can recompute every game's randomness.</p>\n</section>"
-    ) in method
+    assert "The bots swap seats and the decks stay in place" in method
+    assert "With a fixed starting seat, each bot goes first once" in method
+    assert "On mirror boards both seats use the same deck" in method
+    assert "one fixed deck pairing or cover every ordered deck pairing in a pool" in method
+    assert "one game going first with Burn and one going second with Elves" in method
+    assert "Protocol v2 gives each game its own secret" in method
+    assert "shuffle independently" in method and "predict hidden cards" in method
+    assert "commitment" in method and "reveals the secret afterwards" in method
+    assert "Older protocol v1 pairs shared one seed" in method
     assert (                                                                                                 # R3-21
         "<section>\n<h2>Fairness</h2>\n<p>Engines must never show a bot the other player's hand or either library, "
         "beyond what the rules let it know. The host checks what it can see in every decision before forwarding it, "
@@ -528,7 +530,8 @@ def test_an_unrated_deck_gives_a_reason_for_readers_and_keeps_the_fit_error_on_h
 def test_the_hero_subtitle_names_the_whiskers() -> None:
     hero = _pages()["home"]
     hero = hero[hero.index('id="hero"'):hero.index("</section>")]
-    assert "Whiskers show 95% intervals, approximated from pair-resampled intervals when combining benchmarks." in hero
+    assert "Whiskers show 95% intervals, which are approximate when combining benchmarks." in hero
+    assert "Bots swap seats for the second game of each pair" in hero
 
 
 def test_the_method_page_says_which_matchups_get_the_virtual_draw() -> None:
@@ -642,11 +645,15 @@ def test_an_empty_hero_says_so() -> None:
 def test_a_headline_table_names_its_board_and_its_pending_bots() -> None:
     view = copy.deepcopy(HOME)
     view["hero"]["headline"] = {"id": "pauper-kernel", "title": "Pauper <kernel>", "href": "b/pauper-kernel/index.html",
-                                "charted": True, "pending": ["searcher", "other"]}
+                                "charted": True, "pending": ["searcher", "other"], "complete_pairs": 2304, "legacy": False}
     hero = _html(render.render_home(view), "section", "id", "hero")
     assert ('Each bot\'s Elo minus the random bot\'s on <a href="b/pauper-kernel/index.html">Pauper &lt;kernel&gt;</a>, '
             "the current rated board.") in hero
     assert "averaged over the benchmarks" not in hero and "in the chart" not in hero
+    assert '<a href="method.html">2,304 complete pairs</a>' in hero
+    assert "resampling whole game pairs" in hero
+    assert hero.index("Bots swap seats so each goes first once per pair") < hero.index('<ol class="hero">')
+    assert "independent shuffles" in hero
     note = ("This table shows pauper-kernel only. Other benchmarks are listed below; each published one has its own "
             "page and its own scale. Pending on this board, no results yet: searcher, other.")
     assert note in hero
@@ -665,6 +672,8 @@ def test_a_headline_table_names_its_board_and_its_pending_bots() -> None:
     assert ('The rated results of pauper-kernel cannot be charted here; they are on '
             '<a href="b/pauper-kernel/index.html">its page</a>.') in left_out
     assert "Pending on this board, no results yet: searcher." in left_out
+    assert "complete pairs" not in left_out and "Bots swap seats" not in left_out
+    assert "Whiskers" not in left_out
     assert "averaged over the benchmarks" in render.render_home(HOME)  # without a headline, the chart of every board
 
 
@@ -1000,6 +1009,23 @@ def test_the_benchmark_page_opens_with_tiles_then_the_leaderboards_then_the_run(
     assert order == sorted(order)
 
 
+def test_pair_counts_and_shuffle_rules_are_visible_before_the_chart() -> None:
+    page = _v2_page(chart="rating.svg", deck_pairing="all_pairs")
+    above = page.split('<figure class="chart">')[0]
+    assert '<a href="../../method.html">91 complete pairs</a>' in above
+    assert "Bots swap seats so each goes first once per pair" in above
+    assert "independent shuffles" in above
+    legacy = render.render_benchmark(_legacy_view(complete_pairs=1, decks=["Burn vs Elves"]))
+    assert "1 complete pair</a>" in legacy and "Both games in a pair shared one seed" in legacy
+    assert "1 deck pairing" in legacy and "same deck in both seats" not in legacy
+    assert "independent shuffles" not in legacy and "every deck pairing" not in legacy
+    home = copy.deepcopy(HOME)
+    home["hero"]["headline"] = {"id": "old", "title": "Old", "href": "b/old/index.html",
+                                "charted": True, "pending": [], "complete_pairs": 1, "legacy": True}
+    hero = _html(render.render_home(home), "section", "id", "hero")
+    assert "shared one seed" in hero and "independent shuffles" not in hero
+
+
 def test_the_top_rated_tile_skips_the_anchor_and_marks_a_bound() -> None:
     bench = copy.deepcopy(BENCH)
     bench["overall"] = [bench["overall"][1], {**bench["overall"][0], "bound": "lower"}, bench["overall"][2]]
@@ -1237,15 +1263,15 @@ def test_the_page_labels_its_intervals_by_what_they_resample() -> None:
     overall = _html(page, "div", "id", "panel-overall")
     assert '95% interval <span class="sub">pair-resampled</span>' in overall
     assert "95% pair-resampled intervals" in overall
-    assert "pooling this board's decks, so they do not include deck-to-deck variation beyond these decks" in overall
+    assert "draws whole pairs within each matchup" in overall and "describe only these decks" in overall
     assert "Elo counts each forfeit as a loss, so a bot cannot escape a lost game by crashing." in overall
     assert "pair-resampled interval resamples that deck's pairs only" in _html(page, "div", "id", "panel-deck")
 
 
 def test_the_method_page_says_what_intervals_resample_and_where_forfeits_are_shown() -> None:
     text = " ".join(re.sub(r"<[^>]+>", " ", render.render_method(INFO)).split())
-    assert ("The 95% intervals are pair-resampled: a bootstrap resamples whole seat-swapped pairs within each matchup, "
-            "pooling the board's own decks. They describe results on these decks and do not include deck-to-deck "
-            "variation beyond them.") in text
+    assert "leaves out a pair if either game is unrated" in text
+    assert "Pair-resampled intervals draw whole pairs within each matchup, keeping the two games together" in text
+    assert "Deck-resampled intervals draw whole decks from the pool" in text
     assert "so a bot cannot escape a lost game by crashing" in text
     assert "Forfeits are also shown apart from finished-game results" in text
