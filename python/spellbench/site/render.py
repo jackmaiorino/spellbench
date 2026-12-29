@@ -92,15 +92,12 @@ _INTRO = (
 )
 _HERO_SUBTITLE = (
     "Each bot's Elo minus the random bot's, averaged over the benchmarks it entered. "
-    "Whiskers show 95% intervals, approximated from pair-resampled intervals when combining benchmarks. "
+    "Whiskers show 95% intervals, which are approximate when combining benchmarks. "
     "The score compares skill above random across formats, not head-to-head results."
 )
 
 # The top table when the home view names one benchmark (``hero["headline"]``): {board} is its linked title.
-_HEADLINE_SUBTITLE = (
-    "Each bot's Elo minus the random bot's on {board}, the current rated board. "
-    "Whiskers show 95% pair-resampled intervals."
-)
+_HEADLINE_SUBTITLE = "Each bot's Elo minus the random bot's on {board}, the current rated board."
 
 # How a benchmark pairs the decks of its pool, as the Hero note says it.
 _PAIRING_NOTES = {"mirror": "Mirror-only (both seats play the same deck)", "all_pairs": "Every ordered deck pairing"}
@@ -114,12 +111,18 @@ _JOIN_INTRO = (
 _METHOD_SECTIONS = (
     (
         "Games",
-        "A benchmark uses a round robin or a fixed panel of local reference opponents. Every scheduled matchup "
-        "is played as pairs of games with the seats swapped, "
-        "each pair using the next deck of the benchmark's pool in both seats; a bot never plays itself. "
-        "Every game has its own secret, so the two games of a pair shuffle independently, and ratings still "
-        "count them as a pair. The run publishes a commitment to its secret before the first game and "
-        "reveals the secret afterwards, so anyone can recompute every game's randomness.",
+        "A benchmark uses a round robin or a fixed panel of local reference opponents. Each pair has two games. "
+        "The bots swap seats and the decks stay in place. With a fixed starting seat, each bot goes first once. "
+        "On mirror boards both seats use the same deck. A run can also use one fixed deck pairing or cover "
+        "every ordered deck pairing in a pool. For example, if Burn goes first against Elves in both games, "
+        "each bot gets one game going first with Burn and one going second with Elves.",
+    ),
+    (
+        "Shuffles",
+        "Protocol v2 gives each game its own secret. The two games shuffle independently so a bot cannot use "
+        "cards it saw in one game to predict hidden cards in the other. The run publishes a commitment to its "
+        "secret before play and reveals the secret afterwards, so anyone can recompute the shuffles. "
+        "Older protocol v1 pairs shared one seed.",
     ),
     (
         "Reference panels and reused results",
@@ -153,9 +156,14 @@ _METHOD_SECTIONS = (
         "Ratings come from a Bradley-Terry fit over complete seat-swapped pairs. A draw counts as half a "
         "win, and every matchup with a complete pair gets one extra virtual draw so a perfect record still has a "
         "finite rating. "
-        "The random bot is the anchor: its Elo is fixed at 1000. The 95% intervals are pair-resampled: a "
-        "bootstrap resamples whole seat-swapped pairs within each matchup, pooling the board's own decks. "
-        "They describe results on these decks and do not include deck-to-deck variation beyond them.",
+        "The random bot anchors the scale at 1000 Elo. The fit leaves out a pair if either game is unrated.",
+    ),
+    (
+        "95% intervals",
+        "The bootstrap refits the ratings on repeated samples of the results. Pair-resampled intervals draw "
+        "whole pairs within each matchup, keeping the two games together. They describe results on the decks "
+        "played. Deck-resampled intervals draw whole decks from the pool, using the same draw across matchups "
+        "to show how sensitive the ratings are to the mix of decks. Individual deck tables always resample pairs.",
     ),
     (
         "Bots that won or lost every game",
@@ -177,13 +185,17 @@ _METHOD_SECTIONS = (
     ),
 )
 
-# What a board's interval resamples, by the kind a view names (``interval_kind``, "pairs" when it names none). The
-# published interval resamples seat-swapped pairs within each matchup, pooling the board's decks.
+# The bootstrap unit in the published fit. Per-deck tables always resample pairs.
 _INTERVAL_KINDS = {
-    "pairs": (
+    "pair": (
         "pair-resampled",
-        "Lines show 95% pair-resampled intervals: they resample seat-swapped pairs within each matchup, pooling this "
-        "board's decks, so they do not include deck-to-deck variation beyond these decks.",
+        "Lines show 95% pair-resampled intervals. The bootstrap draws whole pairs within each matchup, "
+        "pooling this board's decks, so the intervals describe only these decks.",
+    ),
+    "deck": (
+        "deck-resampled",
+        "Lines show 95% deck-resampled intervals. The bootstrap draws whole decks across matchups to show "
+        "how much the ratings depend on the deck mix.",
     ),
 }
 
@@ -323,7 +335,7 @@ ol.hero > li.axis { position: sticky; top: 0; z-index: 1; padding: 8px 0 4px; ba
 .chips { grid-area: chips; display: flex; flex-wrap: wrap; gap: 4px; }
 ol.hero .chips .chip { background: none; box-shadow: inset 0 0 0 1px var(--border); color: var(--muted); font-size: 12px; line-height: 18px; }
 .intro { margin-bottom: 32px; }
-#hero .note { margin-top: 12px; }
+#hero .note, .tiles + .note { margin-top: 12px; }
 svg { display: block; overflow: visible; }
 svg.bar { grid-area: bar; width: 100%; height: 24px; }
 svg.ci { width: 100%; min-width: 96px; height: 16px; }
@@ -534,7 +546,7 @@ def render_home(view: Mapping[str, Any]) -> str:
     if view.get("tracks"):
         main += ['<section id="tracks">', "<h2>Tracks</h2>"]
         main += [f'<figure class="chart"><img src="{_e(track["chart"])}" alt="{_e(track["title"])}: Elo above random '
-                 f'with 95% intervals based on pair-resampled results"></figure>' for track in view["tracks"]]
+                 f'with 95% intervals from the contributing boards"></figure>' for track in view["tracks"]]
         main.append("</section>")
     return _page(
         site,
@@ -556,11 +568,13 @@ def render_benchmark(view: Mapping[str, Any]) -> str:
     """
     view = _protocol_gate(view)
     site, engine = view["site"], view["engine"]
+    decks = _deck_count(len(view["decks"]))
+    if len(view["decks"]) > 1:
+        decks += _SEP + ("every deck pairing" if view.get("deck_pairing") == "all_pairs" else "same deck in both seats")
     meta = _SEP.join(
         [
             f"engine {_e(engine['name'])} {_e(engine['version'])}",
-            _count(len(view["decks"]), "deck"),
-            "every deck pairing" if view.get("deck_pairing") == "all_pairs" else "same deck in both seats",
+            decks,
             _protocol_label(view["protocol"]),
         ]
     )
@@ -569,8 +583,9 @@ def render_benchmark(view: Mapping[str, Any]) -> str:
         f'<p class="lead">{_e(view["summary"])}</p>',
         f'<p class="meta">{meta}</p>',
         _tiles(view),
+        _pairing_note(view, "../../"),
         *([f'<figure class="chart"><img src="{_e(view["chart"])}" '
-           'alt="Elo with 95% pair-resampled intervals for every rated bot">'
+           f'alt="Elo with 95% {_interval_label(view)} intervals for every rated bot">'
            "</figure>"] if view.get("chart") else []),
         _leaderboards(view),
         _grid(view["grid"], _panel_opponents(view)),
@@ -797,7 +812,7 @@ def _model_rating(row: Mapping[str, Any], *, identify: bool = False) -> str:
     elif lower == upper:
         detail = "interval not estimable"
     else:
-        detail = f"95% pair-resampled interval {format_margin(lower)} to {format_margin(upper)}"
+        detail = f"95% {_interval_label(row)} interval {format_margin(lower)} to {format_margin(upper)}"
     return f"<li>{link}: {rating} ({detail})</li>"
 
 
@@ -907,8 +922,34 @@ def _count(number: int, noun: str) -> str:
     return f"{number} {noun}" if number == 1 else f"{number} {noun}s"
 
 
+def _deck_count(count: int) -> str:
+    """A single recorded label can stand for a fixed pairing of two different decks."""
+    return "1 deck pairing" if count == 1 else _count(count, "deck")
+
+
 def _note(text: str) -> str:
     return f'<p class="note">{text}</p>'
+
+
+def _interval_label(view: Mapping[str, Any]) -> str:
+    return _INTERVAL_KINDS[view.get("interval_kind", "pair")][0]
+
+
+def _pairing_note(board: Mapping[str, Any] | None, root: str) -> str:
+    """Put the two-game design next to the chart, including the actual sample for a single board."""
+    if board is None:
+        label = "Paired games"
+        text = "Bots swap seats for the second game of each pair. Protocol v2 shuffles each game independently."
+    else:
+        count = board["complete_pairs"]
+        label = f"{count:,} complete pair" + ("" if count == 1 else "s")
+        if board["legacy"]:
+            text = "Bots swapped seats for the second game. Both games in a pair shared one seed."
+        elif board.get("starting_player") == "toss_winner_chooses":
+            text = "Bots swap seats. The toss winner chooses who goes first. The two games use independent shuffles."
+        else:
+            text = "Bots swap seats so each goes first once per pair. The two games use independent shuffles."
+    return _note(f'<strong><a href="{root}method.html">{label}</a></strong>{_SEP}{text}')
 
 
 def _file_size(size: int) -> str:
@@ -1006,12 +1047,16 @@ def _hero(hero: Mapping[str, Any]) -> str:
         if headline["href"]:
             board = f'<a href="{_e(headline["href"])}">{board}</a>'
         subtitle = _HEADLINE_SUBTITLE.format(board=board)
+        if rows:
+            unit = "whole decks" if headline.get("interval_kind") == "deck" else "whole game pairs"
+            subtitle += f" Whiskers show 95% intervals calculated by resampling {unit}."
     parts = [
         '<section id="hero">',
         "<h2>Elo above the random bot</h2>",
         f'<p class="lead">{subtitle}</p>',
     ]
     if rows:
+        parts.append(_pairing_note(headline, ""))
         values = [0.0]
         for row in rows:
             values.append(row["score"])
@@ -1163,8 +1208,7 @@ def _hero_bar(row: Mapping[str, Any], scale: tuple[float, float], ticks: Sequenc
                 f'<line x1="{low:.1f}%" y1="8" x2="{low:.1f}%" y2="16"/>'
                 f'<line x1="{high:.1f}%" y1="8" x2="{high:.1f}%" y2="16"/></g>'
             )
-            interval = ("approximate 95% interval from pair-resampled results" if row["approximate"]
-                        else "95% pair-resampled interval")
+            interval = "approximate 95% interval" if row["approximate"] else f"95% {_interval_label(row)} interval"
             label += f", {interval} {format_margin(lower)} to {format_margin(upper)}"
     return (
         f'<svg class="bar" width="100%" height="24" role="img" aria-label="{_e(label)}">'
@@ -1176,7 +1220,8 @@ def _benchmark_card(card: Mapping[str, Any]) -> str:
     title = _e(card["title"])
     linked = card["href"] is not None
     heading = f'<a href="{_e(card["href"])}">{title}</a>' if linked else title
-    facts = [_e(card["engine_name"]), _count(card["deck_count"], "deck"), _count(card["bot_count"], "bot")]
+    decks = _deck_count(card["deck_count"]) if linked else _count(card["deck_count"], "deck")
+    facts = [_e(card["engine_name"]), decks, _count(card["bot_count"], "bot")]
     if card["games"] is not None:
         facts.append(_count(card["games"], "game"))
     if card["run_name"] is not None:
@@ -1228,7 +1273,7 @@ def _tiles(view: Mapping[str, Any]) -> str:
     possible = len(cells) * (len(cells) - 1) // 2
     tiles = [
         ("Rated games", f"{games['rated']:,}", f"of {games['total']:,} played"),
-        ("Bots", str(len(view["overall"])), _count(len(view["decks"]), "deck")),
+        ("Bots", str(len(view["overall"])), _deck_count(len(view["decks"]))),
         ("Matchups measured", str(played), f"of {possible} possible"),
     ]
     top = next((row for row in view["overall"] if not row["anchor"] and row["elo_milli"] is not None), None)
@@ -1428,8 +1473,8 @@ def _leaderboards(view: Mapping[str, Any]) -> str:
     table's scale and each bot keeps its position across those tabs. Each deck
     table is its own fit and gets its own scale.
     """
-    kind = view.get("interval_kind", "pairs")
-    interval_label, interval_note = _INTERVAL_KINDS[kind]
+    kind = view.get("interval_kind", "pair")
+    interval_note = _INTERVAL_KINDS[kind][1]
     overall_scale = _elo_scale(view["overall"])
     overall = [
         '<section data-panel="overall">',
@@ -1447,11 +1492,11 @@ def _leaderboards(view: Mapping[str, Any]) -> str:
                                  "Off-mirror games are under Deck matchups."))
         else:
             by_deck.append(_note(f"Each deck is rated on its own games ({pairs} per matchup), still anchored on the random bot."))
-        by_deck.append(_note(f"Each {interval_label} interval resamples that deck's pairs only."))
+        by_deck.append(_note("Each pair-resampled interval resamples that deck's pairs only."))
         deck_rows = [row for table in view["deck_tables"] if table["status"] == "ok" for row in table["rows"]]
         if _has_forfeits(deck_rows):
             by_deck.append(_note(_forfeit_note(deck_rows)))
-        by_deck += [_deck_section(table, kind) for table in view["deck_tables"]]
+        by_deck += [_deck_section(table) for table in view["deck_tables"]]
     elif view.get("deck_slices") is False:
         by_deck.append(_note("This board publishes no per-deck bot ratings: its matchups play too few pairs of one "
                              "deck pairing to rate a deck's games on their own. Scores by deck are under Deck "
@@ -1481,9 +1526,9 @@ def _leaderboards(view: Mapping[str, Any]) -> str:
     return "\n".join(parts)
 
 
-def _deck_section(table: Mapping[str, Any], kind: str = "pairs") -> str:
+def _deck_section(table: Mapping[str, Any]) -> str:
     if table["status"] == "ok":
-        content = _leader_table(table["rows"], _elo_scale(table["rows"]), kind)
+        content = _leader_table(table["rows"], _elo_scale(table["rows"]))
     else:
         reason = _e(table["reason"] or table["status"])
         if table["fit_error"]:  # the fit's own words, on hover
@@ -1493,7 +1538,7 @@ def _deck_section(table: Mapping[str, Any], kind: str = "pairs") -> str:
     return f'<section data-panel="deck" data-deck="{label}">\n<h3>{label}</h3>\n{content}\n</section>'
 
 
-def _style_section(table: Mapping[str, Any], scale: tuple[float, float], kind: str = "pairs") -> str:
+def _style_section(table: Mapping[str, Any], scale: tuple[float, float], kind: str = "pair") -> str:
     tag = _e(table["tag"])
     return f'<section data-panel="style" data-tag="{tag}">\n<h3>{tag}</h3>\n{_leader_table(table["rows"], scale, kind)}\n</section>'
 
@@ -1545,7 +1590,7 @@ def _finished_cell(row: Mapping[str, Any]) -> str:
             f'{finished["wins"]}-{finished["draws"]}-{finished["losses"]} of {finished["games"]}{accessible}</td>')
 
 
-def _leader_table(rows: Sequence[Mapping[str, Any]], scale: tuple[float, float], kind: str = "pairs") -> str:
+def _leader_table(rows: Sequence[Mapping[str, Any]], scale: tuple[float, float], kind: str = "pair") -> str:
     """One leaderboard; every row's interval bar is drawn on ``scale``, under an Elo axis in the header.
 
     A table with a forfeit among its rows adds the Finished W-D-L column: the record over finished games, with its
@@ -1893,6 +1938,16 @@ def _deck_cell(row: str, col: str, cell: Mapping[str, Any] | None, self_cell: bo
     return f'<td {position} title="{title}"{tint}>{share}{_finished_mark(cell)}</td>'
 
 
+def _schedule_text(view: Mapping[str, Any]) -> str:
+    count = view["pairs_per_deck"]
+    if len(view["decks"]) == 1:
+        return f"{_count(count, 'seat-swapped pair')} per matchup"
+    if view.get("deck_pairing") == "all_pairs":
+        pairs = _count(count // len(view["decks"]), "seat-swapped pair")
+        return f"{pairs} per ordered deck pairing in each matchup"
+    return f"{_count(count, 'seat-swapped pair')} per deck in each matchup"
+
+
 def _details(view: Mapping[str, Any]) -> str:
     """The run's setup with the engine identity, and how to re-check the run."""
     engine, run = view["engine"], view["run"]
@@ -1901,9 +1956,7 @@ def _details(view: Mapping[str, Any]) -> str:
         ("Protocol", _protocol_id(view["protocol"])),
         ("Format", _e(view["format"])),
         ("Decks", ", ".join(_e(deck) for deck in view["decks"])),
-        ("Schedule", f"{_count(view['pairs_per_deck'] // len(view['decks']), 'seat-swapped pair')} per ordered deck "
-                     "pairing in each matchup" if view.get("deck_pairing") == "all_pairs"
-         else f"{_count(view['pairs_per_deck'], 'seat-swapped pair')} per deck in each matchup"),
+        ("Schedule", _schedule_text(view)),
         *[(_e(rule["term"]), _e(rule["value"])) for rule in view["setup_rules"]],
         ("Engine", _e(engine["name"])),
         ("Engine version", _e(engine["version"])),

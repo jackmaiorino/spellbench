@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Run only the candidate card fixtures against the same patched sources as the build.
+set -euo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
+. "$HERE/pins.env"
+BUILD=$(cd "${1:?pass the December build directory}" && pwd)
+XMAGE_REPO=$(cd "${2:?pass the XMage source clone used to build it}" && pwd)
+python3 - "$BUILD/BUILD-MANIFEST.json" "$XMAGE_COMMIT" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+manifest = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+if manifest["xmage_commit"] != sys.argv[2] or manifest["patch_series"] != "applied":
+    sys.exit("expected the December candidate build")
+PY
+SRC="$BUILD/src"
+# The regular engine build exports only the four runtime modules. Keep the
+# patched player, engine and set files when adding XMage's test dependencies.
+git -C "$XMAGE_REPO" -c core.autocrlf=false archive --format=tar "$XMAGE_COMMIT" -- \
+    Mage.Server Mage.Tests Mage.Server.Plugins ':(exclude)Mage.Server.Plugins/Mage.Player.AI' | tar -x -C "$SRC"
+TESTS="$SRC/Mage.Tests/src/test/java/org/mage/test/cards/single/spellbench"
+mkdir -p "$TESTS"
+cp "$HERE"/tests/Spellbench*Test.java "$TESTS/"
+export MAVEN_OPTS=${MAVEN_OPTS:--Xmx5g}
+mvn -B -q -f "$SRC/pom.xml" -pl Mage.Tests -am test \
+    -Djacoco.skip=true -Dtest='Spellbench*Test' -Dsurefire.failIfNoSpecifiedTests=false
+# The reactor also includes modules without our tests. Check results explicitly.
+python3 - "$TESTS" "$SRC/Mage.Tests/target/surefire-reports" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+sources, reports = map(Path, sys.argv[1:])
+for source in sorted(sources.glob("Spellbench*Test.java")):
+    root = ET.parse(reports / f"TEST-org.mage.test.cards.single.spellbench.{source.stem}.xml").getroot()
+    cases = root.findall("testcase")
+    if not cases or any(case.find(tag) is not None for case in cases for tag in ("skipped", "failure", "error")):
+        sys.exit(f"{source.stem} did not pass completely")
+    print(f"{source.stem} passed {len(cases)} tests")
+PY

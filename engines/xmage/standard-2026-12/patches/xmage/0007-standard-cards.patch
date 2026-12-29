@@ -1,0 +1,702 @@
+diff --git a/Mage.Sets/src/mage/sets/RealityFracture.java b/Mage.Sets/src/mage/sets/RealityFracture.java
+--- a/Mage.Sets/src/mage/sets/RealityFracture.java
++++ b/Mage.Sets/src/mage/sets/RealityFracture.java
+@@ -341,6 +341,7 @@
+         cards.add(new SetCardInfo("Sanctum Lurker", 342, Rarity.RARE, mage.cards.s.SanctumLurker.class, NON_FULL_USE_VARIOUS));
+         cards.add(new SetCardInfo("Sanctum Lurker", 64, Rarity.RARE, mage.cards.s.SanctumLurker.class, NON_FULL_USE_VARIOUS));
+         cards.add(new SetCardInfo("Screeching Soulbreaker", 65, Rarity.COMMON, mage.cards.s.ScreechingSoulbreaker.class));
++        cards.add(new SetCardInfo("Seasoned Cryomancer", 38, Rarity.MYTHIC, mage.cards.s.SeasonedCryomancer.class));
+         cards.add(new SetCardInfo("Semester Foreseer", 39, Rarity.COMMON, mage.cards.s.SemesterForeseer.class));
+         cards.add(new SetCardInfo("Shatterwing Pegasus", 21, Rarity.COMMON, mage.cards.s.ShatterwingPegasus.class));
+         cards.add(new SetCardInfo("Shipwreck Marsh", 189, Rarity.RARE, mage.cards.s.ShipwreckMarsh.class, NON_FULL_USE_VARIOUS));
+diff --git a/Mage.Sets/src/mage/sets/StarTrek.java b/Mage.Sets/src/mage/sets/StarTrek.java
+--- a/Mage.Sets/src/mage/sets/StarTrek.java
++++ b/Mage.Sets/src/mage/sets/StarTrek.java
+@@ -145,6 +145,7 @@
+         cards.add(new SetCardInfo("Dr. Beverly Crusher", 500, Rarity.MYTHIC, mage.cards.d.DrBeverlyCrusher.class, NON_FULL_USE_VARIOUS));
+         cards.add(new SetCardInfo("Dr. Joseph M'Benga", 196, Rarity.MYTHIC, mage.cards.d.DrJosephMBenga.class, NON_FULL_USE_VARIOUS));
+         cards.add(new SetCardInfo("Dr. Joseph M'Benga", 469, Rarity.MYTHIC, mage.cards.d.DrJosephMBenga.class, NON_FULL_USE_VARIOUS));
++        cards.add(new SetCardInfo("Dr. Leonard \"Bones\" McCoy", 197, Rarity.RARE, mage.cards.d.DrLeonardBonesMcCoy.class));
+         cards.add(new SetCardInfo("Earth, Sector 001", 281, Rarity.COMMON, mage.cards.e.EarthSector001.class, NON_FULL_USE_VARIOUS));
+         cards.add(new SetCardInfo("Earth, Sector 001", 577, Rarity.COMMON, mage.cards.e.EarthSector001.class, NON_FULL_USE_VARIOUS));
+         cards.add(new SetCardInfo("Eject the Warp Core", 105, Rarity.COMMON, mage.cards.e.EjectTheWarpCore.class));
+@@ -323,6 +324,7 @@
+         cards.add(new SetCardInfo("Primary Unimatrix Adjunct", 368, Rarity.RARE, mage.cards.p.PrimaryUnimatrixAdjunct.class, NON_FULL_USE_VARIOUS));
+         cards.add(new SetCardInfo("Primary Unimatrix Adjunct", 502, Rarity.RARE, mage.cards.p.PrimaryUnimatrixAdjunct.class, NON_FULL_USE_VARIOUS));
+         cards.add(new SetCardInfo("Pure Energy", 31, Rarity.COMMON, mage.cards.p.PureEnergy.class));
++        cards.add(new SetCardInfo("Q, Stacking the Deck", 165, Rarity.MYTHIC, mage.cards.q.QStackingTheDeck.class));
+         cards.add(new SetCardInfo("Q Continuum", 290, Rarity.RARE, mage.cards.q.QContinuum.class, NON_FULL_USE_VARIOUS));
+         cards.add(new SetCardInfo("Q Continuum", 334, Rarity.RARE, mage.cards.q.QContinuum.class, NON_FULL_USE_VARIOUS));
+         cards.add(new SetCardInfo("Qo'noS", 291, Rarity.COMMON, mage.cards.q.QonoS.class));
+@@ -418,6 +420,7 @@
+         cards.add(new SetCardInfo("Tal Shiar Analyst", 174, Rarity.COMMON, mage.cards.t.TalShiarAnalyst.class));
+         cards.add(new SetCardInfo("Tal Shiar Operative", 131, Rarity.COMMON, mage.cards.t.TalShiarOperative.class));
+         cards.add(new SetCardInfo("Targ Wrangler", 175, Rarity.UNCOMMON, mage.cards.t.TargWrangler.class));
++        cards.add(new SetCardInfo("Tasha Yar, Out of Time", 176, Rarity.RARE, mage.cards.t.TashaYarOutOfTime.class));
+         cards.add(new SetCardInfo("Tea, Earl Grey, Hot", 269, Rarity.COMMON, mage.cards.t.TeaEarlGreyHot.class));
+         cards.add(new SetCardInfo("Tell Me What You See", 132, Rarity.UNCOMMON, mage.cards.t.TellMeWhatYouSee.class));
+         cards.add(new SetCardInfo("Temple Garden", 301, Rarity.RARE, mage.cards.t.TempleGarden.class, NON_FULL_USE_VARIOUS));
+diff --git a/Mage.Sets/src/mage/sets/TheHobbit.java b/Mage.Sets/src/mage/sets/TheHobbit.java
+--- a/Mage.Sets/src/mage/sets/TheHobbit.java
++++ b/Mage.Sets/src/mage/sets/TheHobbit.java
+@@ -148,6 +148,7 @@
+         cards.add(new SetCardInfo("Goblin Plate Mail", 157, Rarity.COMMON, mage.cards.g.GoblinPlateMail.class));
+         cards.add(new SetCardInfo("Goblin-town", 183, Rarity.COMMON, mage.cards.g.GoblinTown.class));
+         cards.add(new SetCardInfo("Goblin-town Flunkies", 100, Rarity.COMMON, mage.cards.g.GoblinTownFlunkies.class));
++        cards.add(new SetCardInfo("Gollum, Riddle Master", 70, Rarity.MYTHIC, mage.cards.g.GollumRiddleMaster.class));
+         cards.add(new SetCardInfo("Gollum, Silent Slinker", 71, Rarity.COMMON, mage.cards.g.GollumSilentSlinker.class));
+         cards.add(new SetCardInfo("Gollum the Abandoned", 72, Rarity.UNCOMMON, mage.cards.g.GollumTheAbandoned.class));
+         cards.add(new SetCardInfo("Great Fierce Bee", 73, Rarity.COMMON, mage.cards.g.GreatFierceBee.class));
+diff --git a/Mage.Sets/src/mage/cards/s/SeasonedCryomancer.java b/Mage.Sets/src/mage/cards/s/SeasonedCryomancer.java
+new file mode 100644
+--- /dev/null
++++ b/Mage.Sets/src/mage/cards/s/SeasonedCryomancer.java
+@@ -0,0 +1,90 @@
++package mage.cards.s;
++
++import mage.MageInt;
++import mage.abilities.Ability;
++import mage.abilities.common.EntersBattlefieldTriggeredAbility;
++import mage.abilities.common.SimpleActivatedAbility;
++import mage.abilities.common.delayed.ReflexiveTriggeredAbility;
++import mage.abilities.costs.common.ExileSourceFromGraveCost;
++import mage.abilities.costs.mana.ManaCostsImpl;
++import mage.abilities.effects.OneShotEffect;
++import mage.abilities.effects.common.DrawCardSourceControllerEffect;
++import mage.abilities.effects.common.TapTargetEffect;
++import mage.abilities.effects.common.counter.AddCountersTargetEffect;
++import mage.cards.CardImpl;
++import mage.cards.CardSetInfo;
++import mage.constants.CardType;
++import mage.constants.Outcome;
++import mage.constants.SubType;
++import mage.constants.Zone;
++import mage.counters.CounterType;
++import mage.filter.StaticFilters;
++import mage.game.Game;
++import mage.players.Player;
++import mage.target.common.TargetCreaturePermanent;
++
++import java.util.UUID;
++
++public final class SeasonedCryomancer extends CardImpl {
++    public SeasonedCryomancer(UUID ownerId, CardSetInfo setInfo) {
++        super(ownerId, setInfo, new CardType[]{CardType.CREATURE}, "{1}{U}{U}");
++        subtype.add(SubType.HUMAN);
++        subtype.add(SubType.WIZARD);
++        power = new MageInt(2);
++        toughness = new MageInt(2);
++
++        addAbility(new EntersBattlefieldTriggeredAbility(new CryomancerLootEffect()));
++        Ability draw = new SimpleActivatedAbility(Zone.GRAVEYARD,
++                new DrawCardSourceControllerEffect(2), new ManaCostsImpl<>("{3}{U}{U}"));
++        draw.addCost(new ExileSourceFromGraveCost());
++        addAbility(draw);
++    }
++
++    private SeasonedCryomancer(SeasonedCryomancer other) {
++        super(other);
++    }
++
++    @Override
++    public SeasonedCryomancer copy() {
++        return new SeasonedCryomancer(this);
++    }
++}
++
++final class CryomancerLootEffect extends OneShotEffect {
++    CryomancerLootEffect() {
++        super(Outcome.Benefit);
++        staticText = "draw two cards, then discard two cards. When you discard any nonlands this way, "
++                + "tap up to that many target creatures and give each a stun counter";
++    }
++
++    private CryomancerLootEffect(CryomancerLootEffect other) {
++        super(other);
++    }
++
++    @Override
++    public CryomancerLootEffect copy() {
++        return new CryomancerLootEffect(this);
++    }
++
++    @Override
++    public boolean apply(Game game, Ability source) {
++        Player player = game.getPlayer(source.getControllerId());
++        if (player == null) {
++            return false;
++        }
++        player.drawCards(2, source, game);
++        int count = player.discard(2, false, false, source, game)
++                .count(StaticFilters.FILTER_CARD_NON_LAND, game);
++        // Only the cards actually discarded by this instruction set the limit.
++        // Targets are chosen when the separate trigger goes onto the stack.
++        if (count > 0) {
++            ReflexiveTriggeredAbility freeze = new ReflexiveTriggeredAbility(
++                    new TapTargetEffect(), false, "Tap up to " + count
++                            + " target creatures and put a stun counter on each");
++            freeze.addTarget(new TargetCreaturePermanent(0, count));
++            freeze.addEffect(new AddCountersTargetEffect(CounterType.STUN.createInstance()));
++            game.fireReflexiveTriggeredAbility(freeze, source);
++        }
++        return true;
++    }
++}
+diff --git a/Mage.Sets/src/mage/cards/t/TashaYarOutOfTime.java b/Mage.Sets/src/mage/cards/t/TashaYarOutOfTime.java
+new file mode 100644
+--- /dev/null
++++ b/Mage.Sets/src/mage/cards/t/TashaYarOutOfTime.java
+@@ -0,0 +1,95 @@
++package mage.cards.t;
++
++import mage.MageInt;
++import mage.abilities.Ability;
++import mage.abilities.common.ActivateAsSorceryActivatedAbility;
++import mage.abilities.common.DiesSourceTriggeredAbility;
++import mage.abilities.common.delayed.AtTheBeginOfNextEndStepDelayedTriggeredAbility;
++import mage.abilities.costs.common.ExileSourceFromGraveCost;
++import mage.abilities.costs.mana.ManaCostsImpl;
++import mage.abilities.effects.OneShotEffect;
++import mage.abilities.effects.common.ExileTopXMayPlayUntilEffect;
++import mage.abilities.effects.common.SacrificeTargetEffect;
++import mage.abilities.keyword.HasteAbility;
++import mage.cards.Card;
++import mage.cards.CardImpl;
++import mage.cards.CardSetInfo;
++import mage.constants.CardType;
++import mage.constants.Duration;
++import mage.constants.Outcome;
++import mage.constants.SubType;
++import mage.constants.SuperType;
++import mage.constants.Zone;
++import mage.game.Game;
++import mage.game.permanent.token.Token;
++import mage.target.targetpointer.FixedTargets;
++import mage.util.functions.CopyTokenFunction;
++
++import java.util.UUID;
++
++public final class TashaYarOutOfTime extends CardImpl {
++
++    public TashaYarOutOfTime(UUID ownerId, CardSetInfo setInfo) {
++        super(ownerId, setInfo, new CardType[]{CardType.CREATURE}, "{1}{R}");
++        this.supertype.add(SuperType.LEGENDARY);
++        this.subtype.add(SubType.HUMAN);
++        this.subtype.add(SubType.OFFICER);
++        this.power = new MageInt(2);
++        this.toughness = new MageInt(1);
++
++        this.addAbility(HasteAbility.getInstance());
++        this.addAbility(new DiesSourceTriggeredAbility(
++                new ExileTopXMayPlayUntilEffect(1, Duration.UntilEndOfYourNextTurn)
++        ));
++
++        Ability ability = new ActivateAsSorceryActivatedAbility(
++                Zone.GRAVEYARD, new TashaYarOutOfTimeEffect(), new ManaCostsImpl<>("{2}{R}")
++        );
++        ability.addCost(new ExileSourceFromGraveCost());
++        this.addAbility(ability);
++    }
++
++    private TashaYarOutOfTime(final TashaYarOutOfTime card) {
++        super(card);
++    }
++
++    @Override
++    public TashaYarOutOfTime copy() {
++        return new TashaYarOutOfTime(this);
++    }
++}
++
++final class TashaYarOutOfTimeEffect extends OneShotEffect {
++
++    TashaYarOutOfTimeEffect() {
++        super(Outcome.PutCreatureInPlay);
++        this.staticText = "create a token that's a copy of this card. Sacrifice it at the beginning of the next end step";
++    }
++
++    private TashaYarOutOfTimeEffect(final TashaYarOutOfTimeEffect effect) {
++        super(effect);
++    }
++
++    @Override
++    public TashaYarOutOfTimeEffect copy() {
++        return new TashaYarOutOfTimeEffect(this);
++    }
++
++    @Override
++    public boolean apply(Game game, Ability source) {
++        // Copy the card itself, even if the former permanent had different characteristics.
++        Card card = game.getCard(source.getSourceId());
++        if (card == null) {
++            return false;
++        }
++        Token token = CopyTokenFunction.createTokenCopy(card, game);
++        if (!token.putOntoBattlefield(1, game, source)) {
++            return false;
++        }
++        // Track all tokens made by this activation, including any extra copies.
++        SacrificeTargetEffect sacrifice = new SacrificeTargetEffect("sacrifice it", source.getControllerId());
++        sacrifice.setTargetPointer(new FixedTargets(token, game));
++        game.addDelayedTriggeredAbility(new AtTheBeginOfNextEndStepDelayedTriggeredAbility(sacrifice), source);
++        return true;
++    }
++}
+diff --git a/Mage.Sets/src/mage/cards/d/DrLeonardBonesMcCoy.java b/Mage.Sets/src/mage/cards/d/DrLeonardBonesMcCoy.java
+new file mode 100644
+--- /dev/null
++++ b/Mage.Sets/src/mage/cards/d/DrLeonardBonesMcCoy.java
+@@ -0,0 +1,79 @@
++package mage.cards.d;
++
++import mage.MageInt;
++import mage.abilities.Ability;
++import mage.abilities.Mode;
++import mage.abilities.common.EntersBattlefieldTriggeredAbility;
++import mage.abilities.common.delayed.AtTheBeginOfNextEndStepDelayedTriggeredAbility;
++import mage.abilities.common.delayed.WhenTargetDiesDelayedTriggeredAbility;
++import mage.abilities.decorator.ConditionalOneShotEffect;
++import mage.abilities.effects.common.CreateDelayedTriggeredAbilityEffect;
++import mage.abilities.effects.common.ReturnFromGraveyardToHandTargetEffect;
++import mage.abilities.effects.common.ReturnToBattlefieldUnderOwnerControlWithCounterTargetEffect;
++import mage.abilities.keyword.FlashAbility;
++import mage.cards.CardImpl;
++import mage.cards.CardSetInfo;
++import mage.constants.CardType;
++import mage.constants.SetTargetPointer;
++import mage.constants.SubType;
++import mage.constants.SuperType;
++import mage.counters.CounterType;
++import mage.filter.StaticFilters;
++import mage.filter.common.FilterPermanentCard;
++import mage.filter.predicate.Predicates;
++import mage.target.TargetPermanent;
++import mage.target.common.TargetCardInYourGraveyard;
++
++import java.util.UUID;
++
++public final class DrLeonardBonesMcCoy extends CardImpl {
++
++    private static final FilterPermanentCard filter =
++            new FilterPermanentCard("non-Doctor permanent card from your graveyard");
++
++    static {
++        filter.add(Predicates.not(SubType.DOCTOR.getPredicate()));
++    }
++
++    public DrLeonardBonesMcCoy(UUID ownerId, CardSetInfo setInfo) {
++        super(ownerId, setInfo, new CardType[]{CardType.CREATURE}, "{1}{G}{G}");
++
++        this.supertype.add(SuperType.LEGENDARY);
++        this.subtype.add(SubType.HUMAN);
++        this.subtype.add(SubType.DOCTOR);
++        this.power = new MageInt(3);
++        this.toughness = new MageInt(2);
++        this.addAbility(FlashAbility.getInstance());
++
++        Ability enters = new EntersBattlefieldTriggeredAbility(new ReturnFromGraveyardToHandTargetEffect());
++        enters.addTarget(new TargetCardInYourGraveyard(filter));
++
++        // Only the death must happen this turn. Its trigger schedules the next end step
++        // and passes the graveyard object's zone-change counter to the return effect.
++        AtTheBeginOfNextEndStepDelayedTriggeredAbility returnAtEndStep =
++                new AtTheBeginOfNextEndStepDelayedTriggeredAbility(
++                        new ReturnToBattlefieldUnderOwnerControlWithCounterTargetEffect(CounterType.P1P1.createInstance())
++                );
++        WhenTargetDiesDelayedTriggeredAbility onDeath = new WhenTargetDiesDelayedTriggeredAbility(
++                new CreateDelayedTriggeredAbilityEffect(returnAtEndStep), SetTargetPointer.CARD
++        );
++        Mode rescue = new Mode(new ConditionalOneShotEffect(
++                new CreateDelayedTriggeredAbilityEffect(onDeath),
++                (game, source) -> source.getFirstTarget() != null,
++                "choose up to one other target creature. When it dies this turn, return that card to the battlefield "
++                        + "under its owner's control with a +1/+1 counter on it at the beginning of the next end step"
++        ));
++        rescue.addTarget(new TargetPermanent(0, 1, StaticFilters.FILTER_ANOTHER_TARGET_CREATURE));
++        enters.addMode(rescue);
++        this.addAbility(enters);
++    }
++
++    private DrLeonardBonesMcCoy(final DrLeonardBonesMcCoy card) {
++        super(card);
++    }
++
++    @Override
++    public DrLeonardBonesMcCoy copy() {
++        return new DrLeonardBonesMcCoy(this);
++    }
++}
+diff --git a/Mage.Sets/src/mage/cards/g/GollumRiddleMaster.java b/Mage.Sets/src/mage/cards/g/GollumRiddleMaster.java
+new file mode 100644
+--- /dev/null
++++ b/Mage.Sets/src/mage/cards/g/GollumRiddleMaster.java
+@@ -0,0 +1,138 @@
++package mage.cards.g;
++
++import mage.MageInt;
++import mage.abilities.Ability;
++import mage.abilities.Mode;
++import mage.abilities.common.AsEntersBattlefieldAbility;
++import mage.abilities.common.SpellCastOpponentTriggeredAbility;
++import mage.abilities.effects.OneShotEffect;
++import mage.abilities.effects.common.DrawCardSourceControllerEffect;
++import mage.abilities.effects.common.GainLifeEffect;
++import mage.abilities.effects.common.LoseLifeOpponentsEffect;
++import mage.abilities.effects.common.counter.AddCountersSourceEffect;
++import mage.abilities.hint.common.ModesAlreadyUsedHint;
++import mage.cards.CardImpl;
++import mage.cards.CardSetInfo;
++import mage.choices.Choice;
++import mage.choices.ChoiceImpl;
++import mage.constants.CardType;
++import mage.constants.ModeChoice;
++import mage.constants.Outcome;
++import mage.constants.SubType;
++import mage.constants.SuperType;
++import mage.counters.CounterType;
++import mage.filter.FilterSpell;
++import mage.filter.predicate.ObjectSourcePlayer;
++import mage.filter.predicate.ObjectSourcePlayerPredicate;
++import mage.game.Game;
++import mage.game.permanent.Permanent;
++import mage.game.permanent.PermanentToken;
++import mage.game.stack.StackObject;
++import mage.players.Player;
++import mage.util.CardUtil;
++
++import java.util.UUID;
++
++public final class GollumRiddleMaster extends CardImpl {
++
++    private static final FilterSpell filter = new FilterSpell("a spell with mana value of the chosen quality");
++
++    static {
++        filter.add(GollumRiddleMasterPredicate.instance);
++    }
++
++    public GollumRiddleMaster(UUID ownerId, CardSetInfo setInfo) {
++        super(ownerId, setInfo, new CardType[]{CardType.CREATURE}, "{1}{B}");
++        this.supertype.add(SuperType.LEGENDARY);
++        this.subtype.add(SubType.HALFLING);
++        this.subtype.add(SubType.HORROR);
++        this.power = new MageInt(3);
++        this.toughness = new MageInt(1);
++
++        this.addAbility(new AsEntersBattlefieldAbility(new GollumRiddleMasterChoiceEffect()));
++
++        Ability ability = new SpellCastOpponentTriggeredAbility(
++                new AddCountersSourceEffect(CounterType.P1P1.createInstance()), filter, false
++        );
++        ability.setModeTag("+1/+1 counter");
++        // Record the choice as the trigger goes on the stack, even if it is countered.
++        ability.getModes().setLimitUsageByOnce(false);
++        ability.addMode(new Mode(new LoseLifeOpponentsEffect(2))
++                .addEffect(new GainLifeEffect(2).concatBy("and"))
++                .setModeTag("drain 2"));
++        ability.addMode(new Mode(new DrawCardSourceControllerEffect(1)).setModeTag("draw"));
++        ability.addHint(ModesAlreadyUsedHint.instance);
++        this.addAbility(ability);
++    }
++
++    private GollumRiddleMaster(final GollumRiddleMaster card) {
++        super(card);
++    }
++
++    @Override
++    public GollumRiddleMaster copy() {
++        return new GollumRiddleMaster(this);
++    }
++
++    public static String chosenQuality(Permanent permanent, Game game) {
++        String key = choiceKey(permanent.getId(), permanent.getZoneChangeCounter(game));
++        return (String) game.getState().getValue(key);
++    }
++
++    static String choiceKey(UUID id, int zcc) {
++        return "GollumRiddleMaster_" + id + "_" + zcc;
++    }
++}
++
++final class GollumRiddleMasterChoiceEffect extends OneShotEffect {
++
++    GollumRiddleMasterChoiceEffect() {
++        super(Outcome.Neutral);
++        this.staticText = "choose odd or even. <i>(Zero is even.)</i>";
++    }
++
++    private GollumRiddleMasterChoiceEffect(final GollumRiddleMasterChoiceEffect effect) {
++        super(effect);
++    }
++
++    @Override
++    public GollumRiddleMasterChoiceEffect copy() {
++        return new GollumRiddleMasterChoiceEffect(this);
++    }
++
++    @Override
++    public boolean apply(Game game, Ability source) {
++        Permanent entering = game.getPermanentEntering(source.getSourceId());
++        Player controller = game.getPlayer(source.getControllerId());
++        if (entering == null || controller == null) {
++            return false;
++        }
++        Choice choice = new ChoiceImpl(true);
++        choice.setMessage("Choose odd or even for " + entering.getName());
++        choice.getChoices().add(ModeChoice.ODD.toString());
++        choice.getChoices().add(ModeChoice.EVEN.toString());
++        if (!controller.choose(outcome, choice, game)) {
++            return false;
++        }
++
++        // ZonesHandler increments after as-enters effects. TokenImpl increments before them.
++        int zcc = game.getState().getZoneChangeCounter(entering.getId()) + (entering instanceof PermanentToken ? 0 : 1);
++        String key = GollumRiddleMaster.choiceKey(entering.getId(), zcc);
++        game.getState().setValue(key, choice.getChoice());
++        entering.addInfo(key, CardUtil.addToolTipMarkTags("Chosen quality: " + choice.getChoice()), game);
++        game.informPlayers(entering.getLogName() + ": " + controller.getLogName() + " chose " + choice.getChoice());
++        return true;
++    }
++}
++
++enum GollumRiddleMasterPredicate implements ObjectSourcePlayerPredicate<StackObject> {
++    instance;
++
++    @Override
++    public boolean apply(ObjectSourcePlayer<StackObject> input, Game game) {
++        UUID id = input.getSourceId();
++        String key = GollumRiddleMaster.choiceKey(id, game.getState().getZoneChangeCounter(id));
++        ModeChoice parity = input.getObject().getManaValue() % 2 == 0 ? ModeChoice.EVEN : ModeChoice.ODD;
++        return parity.toString().equals(game.getState().getValue(key));
++    }
++}
+diff --git a/Mage.Sets/src/mage/cards/q/QStackingTheDeck.java b/Mage.Sets/src/mage/cards/q/QStackingTheDeck.java
+new file mode 100644
+--- /dev/null
++++ b/Mage.Sets/src/mage/cards/q/QStackingTheDeck.java
+@@ -0,0 +1,176 @@
++package mage.cards.q;
++
++import mage.MageInt;
++import mage.MageObjectReference;
++import mage.abilities.Ability;
++import mage.abilities.common.EntersBattlefieldTriggeredAbility;
++import mage.abilities.common.SimpleActivatedAbility;
++import mage.abilities.condition.CompoundCondition;
++import mage.abilities.condition.common.MyTurnCondition;
++import mage.abilities.condition.common.SourceInExileCondition;
++import mage.abilities.costs.common.ExileFromHandCost;
++import mage.abilities.effects.ContinuousEffectImpl;
++import mage.abilities.effects.OneShotEffect;
++import mage.cards.Card;
++import mage.cards.CardImpl;
++import mage.cards.CardSetInfo;
++import mage.cards.CardsImpl;
++import mage.cards.DoubleFacedCard;
++import mage.constants.CardType;
++import mage.constants.Duration;
++import mage.constants.Layer;
++import mage.constants.Outcome;
++import mage.constants.SubLayer;
++import mage.constants.SubType;
++import mage.constants.SuperType;
++import mage.constants.Zone;
++import mage.game.Game;
++import mage.players.Player;
++import mage.players.SpellbenchPaidCast;
++import mage.target.common.TargetCardInHand;
++import mage.util.CardUtil;
++
++import java.util.UUID;
++
++public final class QStackingTheDeck extends CardImpl {
++
++    public QStackingTheDeck(UUID ownerId, CardSetInfo setInfo) {
++        super(ownerId, setInfo, new CardType[]{CardType.CREATURE}, "{2}{R}{R}");
++
++        this.supertype.add(SuperType.LEGENDARY);
++        this.subtype.add(SubType.Q);
++        this.power = new MageInt(4);
++        this.toughness = new MageInt(4);
++        this.addAbility(new EntersBattlefieldTriggeredAbility(new QStackingTheDeckExileEffect()));
++    }
++
++    private QStackingTheDeck(final QStackingTheDeck card) {
++        super(card);
++    }
++
++    @Override
++    public QStackingTheDeck copy() {
++        return new QStackingTheDeck(this);
++    }
++}
++
++class QStackingTheDeckExileEffect extends OneShotEffect {
++
++    QStackingTheDeckExileEffect() {
++        super(Outcome.Benefit);
++        staticText = "shuffle your library, then exile cards from the top of your library until you exile a nonland card. "
++                + "That nonland card gains \"Exile a card from your hand: " + QStackingTheDeckCopyEffect.RULE + ".\"";
++    }
++
++    private QStackingTheDeckExileEffect(final QStackingTheDeckExileEffect effect) {
++        super(effect);
++    }
++
++    @Override
++    public QStackingTheDeckExileEffect copy() {
++        return new QStackingTheDeckExileEffect(this);
++    }
++
++    @Override
++    public boolean apply(Game game, Ability source) {
++        Player player = game.getPlayer(source.getControllerId());
++        if (player == null) {
++            return false;
++        }
++        player.shuffleLibrary(source, game);
++        game.processAction();
++        Card card;
++        while ((card = player.getLibrary().getFromTop(game)) != null) {
++            player.moveCards(card, Zone.EXILED, source, game);
++            game.processAction();
++            Zone zone = game.getState().getZone(card.getId());
++            if (zone == Zone.EXILED && !card.isLand(game)) {
++                game.addEffect(new QStackingTheDeckGrantEffect(card, game), source);
++                break;
++            }
++            // A prevented move must not repeatedly attempt to exile the same top card.
++            if (zone == Zone.LIBRARY && card == player.getLibrary().getFromTop(game)) {
++                break;
++            }
++        }
++        return true;
++    }
++}
++
++class QStackingTheDeckGrantEffect extends ContinuousEffectImpl {
++
++    private final MageObjectReference exiled;
++    private final Ability granted;
++
++    QStackingTheDeckGrantEffect(Card card, Game game) {
++        super(Duration.Custom, Layer.AbilityAddingRemovingEffects_6, SubLayer.NA, Outcome.AddAbility);
++        this.exiled = new MageObjectReference(card, game);
++        this.granted = new SimpleActivatedAbility(
++                Zone.EXILED, new QStackingTheDeckCopyEffect(card), new ExileFromHandCost(new TargetCardInHand())
++        ).setCondition(new CompoundCondition(MyTurnCondition.instance, SourceInExileCondition.instance));
++    }
++
++    private QStackingTheDeckGrantEffect(final QStackingTheDeckGrantEffect effect) {
++        super(effect);
++        this.exiled = effect.exiled;
++        this.granted = effect.granted.copy();
++    }
++
++    @Override
++    public QStackingTheDeckGrantEffect copy() {
++        return new QStackingTheDeckGrantEffect(this);
++    }
++
++    @Override
++    public boolean apply(Game game, Ability source) {
++        Card card = exiled.getCard(game);
++        if (card == null || game.getState().getZone(card.getId()) != Zone.EXILED) {
++            discard();
++            return false;
++        }
++        // PlayerImpl enumerates DFC activations on the faces, with no shared abilities.
++        Card recipient = card instanceof DoubleFacedCard ? ((DoubleFacedCard) card).getLeftHalfCard() : card;
++        game.getState().addOtherAbility(recipient, granted);
++        return true;
++    }
++}
++
++class QStackingTheDeckCopyEffect extends OneShotEffect {
++
++    static final String RULE = "Create a copy of this card. You may cast the copy. "
++            + "Activate only during your turn and only if this card is exiled";
++
++    private final Card template;
++
++    QStackingTheDeckCopyEffect(Card card) {
++        super(Outcome.Copy);
++        staticText = RULE;
++        // Keep the public main card's copiable values for an activation already on the stack.
++        // The granted ability is in CardState, so it isn't among the template's abilities.
++        this.template = card.getMainCard().copy();
++    }
++
++    private QStackingTheDeckCopyEffect(final QStackingTheDeckCopyEffect effect) {
++        super(effect);
++        this.template = effect.template;
++    }
++
++    @Override
++    public QStackingTheDeckCopyEffect copy() {
++        return new QStackingTheDeckCopyEffect(this);
++    }
++
++    @Override
++    public boolean apply(Game game, Ability source) {
++        Player player = game.getPlayer(source.getControllerId());
++        if (player == null) {
++            return false;
++        }
++        Card copy = game.copyCard(template, source, player.getId(), Zone.EXILED);
++        game.processAction();
++        // Offer an immediate cast, paying costs. An uncast copy ceases to exist at the next SBA.
++        CardUtil.castSpellWithAttributes(player, source, game, new CardsImpl(copy),
++                SpellbenchPaidCast.playableParts(copy, player, source, game), null, false, false);
++        return true;
++    }
++}
+diff --git a/Mage/src/main/java/mage/players/SpellbenchPaidCast.java b/Mage/src/main/java/mage/players/SpellbenchPaidCast.java
+new file mode 100644
+--- /dev/null
++++ b/Mage/src/main/java/mage/players/SpellbenchPaidCast.java
+@@ -0,0 +1,45 @@
++package mage.players;
++
++import mage.abilities.Ability;
++import mage.abilities.SpellAbility;
++import mage.abilities.mana.ManaOptions;
++import mage.cards.Card;
++import mage.constants.Zone;
++import mage.filter.FilterCard;
++import mage.filter.predicate.Predicate;
++import mage.game.Game;
++import mage.util.CardUtil;
++
++import java.util.HashSet;
++import java.util.Set;
++import java.util.UUID;
++
++/** Use the same target, cost and timing checks as priority before offering a paid copy. */
++public final class SpellbenchPaidCast {
++    private SpellbenchPaidCast() {
++    }
++
++    public static FilterCard playableParts(Card card, Player controller, Ability source, Game game) {
++        // The permission exists only while the effect resolves. Keep both that permission
++        // and any per-approval pricing changes out of the live state until a cast is chosen.
++        Game probe = game.createSimulationForPlayableCalc();
++        PlayerImpl player = (PlayerImpl) probe.getPlayer(controller.getId()).getRealPlayer();
++        ManaOptions mana = player.getManaAvailable(probe);
++        Set<UUID> payable = new HashSet<>();
++        for (Card part : CardUtil.getCastableComponents(card, null, source, controller, game, null, false)) {
++            String key = "PlayFromNotOwnHandZone" + part.getId();
++            probe.getState().setValue(key, true);
++            for (SpellAbility spell : PlayerImpl.getCastableSpellAbilities(
++                    probe, controller.getId(), part, Zone.EXILED, false).values()) {
++                if (part.getId().equals(spell.getSourceId()) && player.canPlay(spell, mana, part, probe)) {
++                    payable.add(part.getId());
++                    break;
++                }
++            }
++            probe.getState().setValue(key, null);
++        }
++        FilterCard filter = new FilterCard("castable copy");
++        filter.add((Predicate<Card>) (part, ignored) -> payable.contains(part.getId()));
++        return filter;
++    }
++}

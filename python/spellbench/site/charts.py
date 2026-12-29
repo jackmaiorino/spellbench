@@ -341,7 +341,8 @@ def benchmark_chart(benchmark_id: str, title: str, board: Mapping[str, Any], *, 
         return plot_left + (min(max(value, low), high) - low) / (high - low) * (plot_right - plot_left)
 
     top, bottom = _TOP, _TOP + lines * _ROW_H
-    body = _axis(low, high, step, x, top - 6, bottom, "Elo (random = 1000), 95% pair-resampled intervals for bots")
+    unit = hero.bootstrap_unit(board)
+    body = _axis(low, high, step, x, top - 6, bottom, f"Elo (random = 1000), 95% {unit}-resampled intervals for bots")
     body.append(f'<line class="anchor" x1="{_num(x(ANCHOR_ELO))}" y1="{top - 6}" x2="{_num(x(ANCHOR_ELO))}" '
                 f'y2="{bottom}"/>')
     heuristic = next((row for row in rows if row["name"] == HEURISTIC), None)

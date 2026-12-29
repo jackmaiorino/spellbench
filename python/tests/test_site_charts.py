@@ -36,6 +36,11 @@ def session(rows, name="s1"):
     return charts.HumanSession(name, "human", "fixture clock: bank 30 min", tuple(rows))
 
 
+def test_chart_labels_the_recorded_deck_bootstrap():
+    svg = charts.benchmark_chart("fixture", "Fixture board", {**BOARD, "bt": {"bootstrap_unit": "deck"}}, label="x")
+    assert "95% deck-resampled intervals for bots" in svg and "pair-resampled" not in svg
+
+
 def test_benchmark_chart_draws_every_rated_row_with_bounds_and_the_heuristic_line():
     svg = charts.benchmark_chart("fixture", "Fixture board", BOARD, label="snapshots/2026-10-01",
                                  references=("uniform", "heuristic"))
