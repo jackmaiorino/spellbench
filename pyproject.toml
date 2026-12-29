@@ -24,6 +24,7 @@ where = ["python"]
 include = ["spellbench*"]
 
 [tool.setuptools.package-data]
+"spellbench.practice" = ["planner.js"]
 "spellbench.site" = ["og-image.png"]
 "spellbench.human" = ["page.html", "player.html", "graveyard_order_cards_v1.json"]
 "spellbench.human.manabrew" = ["cards.json", "pauper_decks.json", "NOTICE.md"]

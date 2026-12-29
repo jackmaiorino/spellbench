@@ -1,0 +1,88 @@
+name: Practice on Linux
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/practice-linux.yml'
+      - 'deploy/practice/prepare.py'
+      - 'deploy/practice/check.py'
+      - 'deploy/practice/notices.py'
+      - 'python/spellbench/practice/**'
+      - 'python/spellbench/practice_client.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: practice-linux-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  practice-linux:
+    if: github.actor == 'jackmaiorino' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.user.login == 'jackmaiorino')
+    name: Practice with the pinned public engine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - name: Check out Spellbench
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version-file: .python-version
+
+      - name: Build the two public engine programs
+        env:
+          REVISION: d11d986d9db790425584512de1757d240a8553ff
+          CARGO_PROFILE_RELEASE_LTO: 'false'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '64'
+          CARGO_PROFILE_RELEASE_INCREMENTAL: 'false'
+        run: |
+          set -euo pipefail
+          mkdir bin
+          git init --quiet kernel
+          cd kernel
+          git fetch --quiet --depth 1 https://github.com/mtg-kernel/mtg-kernel "$REVISION"
+          git checkout --quiet --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$REVISION"
+          rustc --version
+          nice -n 10 cargo build --release --locked -j 4 -p mtg-kernel --bin agent_bridge_v1 --bin spellbench_scorer_v1
+          cp target/release/{agent_bridge_v1,spellbench_scorer_v1} LICENSE.txt ../bin/
+          python ../deploy/practice/notices.py
+          cd ../bin
+          echo "$REVISION" > revision
+          sha256sum agent_bridge_v1 spellbench_scorer_v1 | tee SHA256SUMS
+          tar -czf ../practice-linux.tar.gz agent_bridge_v1 spellbench_scorer_v1 LICENSE.txt licenses revision SHA256SUMS
+          sha256sum ../practice-linux.tar.gz
+
+      - name: Check every opponent and both seats on loopback
+        env:
+          PYTHONPATH: ${{ github.workspace }}/python
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 2 -o player.zip https://github.com/jackmaiorino/spellbench/releases/download/play-v1.4.0/Basilisk-Windows-x64.zip
+          python deploy/practice/prepare.py player.zip bin "$RUNNER_TEMP/practice"
+          # Cap the whole check at a quarter CPU to include slow starts and scoring.
+          # The downloaded client and games run as the unprivileged runner on loopback.
+          sudo -n systemd-run --wait --pipe --collect --unit=spellbench-practice \
+            --uid="$(id -u)" --gid="$(id -g)" --working-directory="$GITHUB_WORKSPACE" \
+            --property=NoNewPrivileges=yes --property=PrivateNetwork=yes \
+            --property='Delegate=memory pids' --property=DelegateSubgroup=manager \
+            --property=MemoryMax=820M --property=MemorySwapMax=0 --property=TasksMax=128 \
+            --property=CPUQuota=25% \
+            --setenv="PYTHONPATH=$PYTHONPATH" --setenv="LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}" \
+            --setenv=RAYON_NUM_THREADS=1 --setenv=OMP_NUM_THREADS=1 \
+            "$(command -v python)" deploy/practice/check.py --local "$RUNNER_TEMP/practice" --guarded
+
+      - name: Save only the checked Linux executables and provenance
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: practice-linux
+          path: practice-linux.tar.gz
+          retention-days: 3
+          if-no-files-found: error
+          compression-level: 0

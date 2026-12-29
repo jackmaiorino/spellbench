@@ -1,0 +1,45 @@
+[Unit]
+Description=Spellbench private practice and Community reports
+After=local-fs.target
+StartLimitIntervalSec=10min
+StartLimitBurst=4
+
+[Service]
+Type=exec
+User=spellbench
+Group=www-data
+WorkingDirectory=/opt/spellbench
+Environment=PYTHONPATH=/opt/spellbench/python
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=TMPDIR=/run/spellbench-practice
+Environment=RAYON_NUM_THREADS=1
+Environment=OMP_NUM_THREADS=1
+RuntimeDirectory=spellbench-practice
+RuntimeDirectoryMode=0750
+StateDirectory=spellbench-practice
+StateDirectoryMode=0700
+UMask=0027
+ExecStart=/usr/bin/python3 -m spellbench.practice.service --benchmark /opt/spellbench/data/pauper-ladder-v3 --local /opt/spellbench/data/local.json --state /var/lib/spellbench-practice --socket /run/spellbench-practice/api.sock
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=20s
+KillMode=control-group
+Delegate=memory pids
+DelegateSubgroup=manager
+MemoryMax=820M
+MemorySwapMax=0
+TasksMax=128
+LimitCORE=0
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -49,6 +49,8 @@ import html
 import math
 from typing import Any, Iterable, Mapping, Sequence
 
+from ..practice_client import SERVER as PRACTICE_SERVER, SERVER_UNTIL as PRACTICE_UNTIL
+
 SOCIAL_IMAGE_NAME = "og-image.png"  # at the site root; 1200x630 for summary_large_image cards
 
 _SEP = " \N{MIDDLE DOT} "
@@ -636,31 +638,58 @@ def render_play(view: Mapping[str, Any]) -> str:
 
 
 def render_join(view: Mapping[str, Any]) -> str:
-    """``join.html``: how to put a bot on the benchmark (a placeholder until the join kit)."""
+    """``join.html``: private practice, optional posting and advance registration for rated play."""
     site = view["site"]
     repo = site["repo_url"]
     spec = _link(repo + "/blob/main/spec/SPELLBENCH_PROTOCOL_V2.md", "protocol spec")
     readme = _link(repo + "#write-a-bot", '"Write a bot" section')
     minimal = _link(repo + "/blob/main/examples/minimal_bot.py", "examples/minimal_bot.py")
-    issues = _link(repo + "/issues", "open an issue on the repository")
+    guide = _link(repo + "/blob/main/docs/practice.md", "practice guide")
+    official = _link(repo + "/issues/new?template=official-entry.yml", "Request an official run")
+    if PRACTICE_SERVER and PRACTICE_UNTIL:
+        practice = _link(PRACTICE_SERVER + "/", "Choose your games") + " and download the Python client"
+        posts = _link(PRACTICE_SERVER + "/community", "Community")
+    else:
+        practice, posts = "Practice is temporarily unavailable", "Community"
     main = [
         '<div class="prose">',
-        "<h1>Put your model on the benchmark</h1>",
+        "<h1>Try your bot on Spellbench</h1>",
+        "<p>Start with two private games of Burn against the heuristic bot, one in each seat. "
+        "Your model stays on your machine. Play anytime without contacting a maintainer.</p>",
+        f'<p><span id="practice-link">{practice}</span>. Read the {guide} for setup and limits.</p>',
+        "<pre><code>python practice_client.py -- python my_bot.py</code></pre>",
+        "<h2>Share a practice result</h2>",
+        "<p>After play, the client saves a private receipt. To post, use the file path it prints "
+        "in place of <code>FILE</code> and confirm the preview.</p>",
+        "<pre><code>python practice_client.py post FILE</code></pre>",
+        f'<p><span id="community-link">{posts}</span> shows the complete session. Authors choose what to share. '
+        "Practice games never affect Elo.</p>",
+        "<h2>Compete for an official rating</h2>",
+        f"<p>{official} before play. A maintainer will review your entry, check its connection and "
+        "agree on a schedule with you. Every committed attempt becomes public, including forfeits "
+        "and interrupted attempts. Only qualifying rated games count toward Elo.</p>",
+        "<h2>Write your first bot</h2>",
         f"<p>{_JOIN_INTRO}</p>",
-        "<h2>Get started</h2>",
         "<ol>",
         f"<li>Read the {spec}.</li>",
         f"<li>Start from the README's {readme}.</li>",
         f"<li>The smallest bot is about 15 lines: {minimal}.</li>",
         "<li>Play your bot against the builtin bots with <code>spellbench run</code>.</li>",
         "</ol>",
-        f"<p>A submission guide and form are on the way. Until then, {issues}.</p>",
         "</div>",
     ]
+    if PRACTICE_SERVER and PRACTICE_UNTIL:
+        main.append(f"""<noscript>Use the practice address only before {_e(PRACTICE_UNTIL)}.</noscript>
+<script data-until="{_e(PRACTICE_UNTIL)}">
+if (!(Date.now() < Date.parse(document.currentScript.dataset.until))) {{
+  document.getElementById("practice-link").textContent = "Practice is temporarily unavailable";
+  document.getElementById("community-link").textContent = "Community";
+}}
+</script>""")
     return _page(
         site,
         title=f"Join{_SEP}{site['title']}",
-        description="Speak the Spellbench protocol, send us your bot, get rated.",
+        description="Practice privately, share a complete session or request an official rated run.",
         main="\n".join(main),
         path="join.html",
         current="Join",

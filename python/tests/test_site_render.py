@@ -388,11 +388,27 @@ def test_method_and_join_describe_v2() -> None:
         "verified sandbox.</p>\n</section>"
     ) in method
     join = render.render_join(INFO)
+    assert "two private games" in join and "Practice games never affect Elo" in join
+    assert "practice_client.py post FILE" in join
+    assert f'href="{REPO}/issues/new?template=official-entry.yml"' in join
+    assert "Every committed attempt becomes public" in join
     assert f'<li>Read the <a href="{REPO}/blob/main/spec/SPELLBENCH_PROTOCOL_V2.md">protocol spec</a>.</li>' in join
     assert (
         f'<li>The smallest bot is about 15 lines: <a href="{REPO}/blob/main/examples/minimal_bot.py">'
         "examples/minimal_bot.py</a>.</li>"
     ) in join
+
+
+def test_join_links_to_the_practice_server(monkeypatch) -> None:
+    monkeypatch.setattr(render, "PRACTICE_SERVER", "https://practice.example.org")
+    monkeypatch.setattr(render, "PRACTICE_UNTIL", "2028-01-01T00:00:00Z")
+    page = render.render_join(INFO)
+    assert 'data-until="2028-01-01T00:00:00Z"' in page
+    assert 'href="https://practice.example.org/"' in page
+    assert 'href="https://practice.example.org/community"' in page
+    monkeypatch.setattr(render, "PRACTICE_UNTIL", "")
+    offline = render.render_join(INFO)
+    assert "temporarily unavailable" in offline and "practice.example.org" not in offline
 
 
 def test_a_legacy_hero_chip_is_labelled() -> None:

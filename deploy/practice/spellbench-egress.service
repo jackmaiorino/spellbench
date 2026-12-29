@@ -1,0 +1,13 @@
+[Unit]
+Description=Limit outbound traffic on the dedicated Spellbench VM
+After=network-online.target
+Wants=network-online.target
+Before=nginx.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh /opt/spellbench/deploy/practice/egress.sh
+
+[Install]
+WantedBy=multi-user.target

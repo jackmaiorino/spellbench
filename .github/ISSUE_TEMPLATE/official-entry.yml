@@ -1,0 +1,73 @@
+name: Request an official Spellbench run
+description: Commit to a new official attempt before play. Every committed attempt will be public.
+title: "[Official entry] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A maintainer will review your entry, qualify it and agree on a schedule
+        with you. The operator must publish a separate benchmark commitment
+        before the first game. Practice results never enter Elo.
+
+        This form is public. Keep tokens, private endpoints, paths and practice
+        receipts out of the issue. See the
+        [remote seat guide](https://github.com/jackmaiorino/spellbench/blob/main/docs/remote-seats.md)
+        for a model that stays on your machine.
+  - type: input
+    id: bot
+    attributes:
+      label: Bot name and version
+      description: Use the name and version from your protocol v2 handshake.
+      placeholder: ExampleBot 1.0.0
+    validations:
+      required: true
+  - type: input
+    id: owner
+    attributes:
+      label: Public author or team name
+    validations:
+      required: true
+  - type: input
+    id: board
+    attributes:
+      label: Requested benchmark
+      placeholder: pauper-ladder-v3
+    validations:
+      required: true
+  - type: textarea
+    id: identity
+    attributes:
+      label: Fixed entry and play settings
+      description: |
+        Identify the model or release and settings for this attempt. Include a
+        public revision or digest if available. Describe search, tools and
+        external inference. This entry must stay fixed once committed.
+    validations:
+      required: true
+  - type: dropdown
+    id: connection
+    attributes:
+      label: How will you provide the bot?
+      options:
+        - I will serve a protocol v2 remote seat for a scheduled run
+        - I have a public release for the maintainers to review
+    validations:
+      required: true
+  - type: textarea
+    id: capacity
+    attributes:
+      label: Availability and capacity
+      description: Give your time zone, possible windows and number of concurrent games. Include public setup instructions if applicable.
+    validations:
+      required: true
+  - type: checkboxes
+    id: consent
+    attributes:
+      label: Commitment before play
+      options:
+        - label: I can submit this entry and will keep its version and play settings fixed during the official attempt.
+          required: true
+        - label: I agree to publication of every committed attempt, including losses, forfeits and incomplete runs. I cannot choose whether to post after play.
+          required: true
+        - label: I understand that review, qualification and a public benchmark commitment must happen before official play.
+          required: true
