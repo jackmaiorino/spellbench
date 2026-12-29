@@ -20,8 +20,8 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-SERVER = ""
-SERVER_UNTIL = ""  # UTC cutoff before the host can release its ephemeral address.
+SERVER = "https://35.211.86.61"
+SERVER_UNTIL = "2027-04-28T02:49:19Z"  # UTC cutoff before the host can release its ephemeral address.
 OFFICIAL_URL = "https://github.com/jackmaiorino/spellbench/issues/new?template=official-entry.yml"
 PROG = "spellbench practice" if __package__ else "python practice_client.py"
 ANSWER_LIMIT = 256 * 1024
