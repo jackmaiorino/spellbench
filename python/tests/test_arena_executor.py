@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import signal
+import threading
 import time
 
 import pytest
@@ -82,6 +84,52 @@ def test_an_interrupt_in_the_parent_aborts_and_keeps_what_was_recorded() -> None
     result = execute([0, 1, 2], play_one, workers=1, on_outcome=interrupt)
     assert result.stopped == "aborted" and isinstance(result.error, KeyboardInterrupt)
     assert [o.row.game_index for o in result.outcomes] == [0, 1]
+
+
+@pytest.fixture
+def ctrl_c():
+    """Python's own Ctrl+C handler, whatever the shell passed on; put back afterwards."""
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield
+    signal.signal(signal.SIGINT, previous)
+
+
+@pytest.mark.parametrize("costs", [None, [1, 1, 1]], ids=["one cost", "budgeted"])
+@pytest.mark.parametrize("call", ["submit", "wait"])
+def test_a_ctrl_c_inside_a_call_into_the_pool_is_raised_after_it(ctrl_c, monkeypatch, call: str, costs) -> None:
+    """Raised inside, it can leave a future's lock held. The pool's thread then waits for that lock for ever, and Python
+    waits for that thread when it exits: a run that has published everything would never end."""
+    seen: list[str] = []
+    owner = executor if call == "wait" else executor.ProcessPoolExecutor
+    real = getattr(owner, call)
+
+    def interrupted(*args, **keywords):
+        if not seen:
+            seen.append("arrived")
+            signal.raise_signal(signal.SIGINT)
+            seen.append("the call went on")
+        return real(*args, **keywords)
+
+    monkeypatch.setattr(owner, call, interrupted)
+    result = execute([0, 1, 2], play_one, workers=2, costs=costs, budget=None if costs is None else 2)
+    assert seen == ["arrived", "the call went on"]
+    assert result.stopped == "aborted" and isinstance(result.error, KeyboardInterrupt)
+
+
+def test_a_ctrl_c_during_a_long_game_is_raised_soon(ctrl_c, monkeypatch) -> None:
+    """A wait is not woken by the signal on every system, so it has to be short, whatever the monitor's interval is."""
+    monkeypatch.setattr(executor, "WAIT_SLICE_S", 25.0)
+    sent: list[float] = []
+
+    def press() -> None:
+        sent.append(time.monotonic())
+        signal.raise_signal(signal.SIGINT)
+
+    timer = threading.Timer(2, press)
+    timer.start()
+    result = execute([1, 2], slow_or_failing, workers=2)
+    assert result.stopped == "aborted" and isinstance(result.error, KeyboardInterrupt)
+    assert time.monotonic() - sent[0] < 10
 
 
 def test_an_abort_does_not_wait_for_running_games() -> None:
