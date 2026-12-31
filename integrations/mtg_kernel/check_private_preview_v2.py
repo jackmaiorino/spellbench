@@ -74,7 +74,7 @@ def check(executable, catalog, deck, seed):
         while current["response_type"] == "decision":
             raw = json.loads(current["extensions"]["x_kernel_v5"]["observation_json"])
             support = current["extensions"]["x_kernel_v2_support"]
-            neutral = projector.project(raw, support)
+            neutral = projector.project(raw, support, native_kind=current["candidates"][0]["semantic"]["kind"])
             assert all(player["hand"] is None for player in neutral["players"] if player["seat"] != neutral["viewer"])
             transcript.update(json.dumps(current, sort_keys=True, separators=(",", ":")).encode() + b"\n")
             binder = None

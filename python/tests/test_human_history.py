@@ -136,6 +136,23 @@ def test_exports_eval_outcomes_and_closed_attempts_without_live_or_practice_game
         assert lines(archive, "manifest.json")[0]["player_id"] == manifest["player_id"]
 
 
+def test_the_export_tells_games_in_the_protocols_terms_from_older_ones(tmp_path):
+    history = History(tmp_path)
+    games = []
+    for _ in range(2):
+        attempt = start(history)
+        history.record(attempt, decision(), candidate_id=2, how="human", elapsed_ms=1)
+        history.finish(attempt, classification="natural", reason="game_over", winner="p0")
+        games.append(attempt)
+    path = history.games / f"{games[1]}.json"  # a game saved before boards had a format number
+    row = json.loads(path.read_bytes())
+    del row["board_format"]
+    path.write_text(json.dumps(row), encoding="utf-8")
+    with ZipFile(history.export(tmp_path / "Share.zip")) as archive:
+        new, older = (lines(archive, f"games/{attempt}.jsonl")[0] for attempt in games)
+    assert new["board_format"] == 2 and "board_format" not in older
+
+
 def test_exported_frames_only_depend_on_visible_knowledge(tmp_path):
     history = History(tmp_path)
     attempts = []

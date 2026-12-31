@@ -207,7 +207,7 @@ class KernelFlatBot:
         if self._fast:
             # The bridge checks the scorer against its card registry when loading the policy.
             self._card_db = str(engine.get("card_pool_identity", "")).rpartition("carddb-")[2]
-            if not self._card_db or engine.get("version") != "pauper-london-human-v1":
+            if not self._card_db or engine.get("version") != "pauper-london-human-v1.1":
                 raise self._fail("Fast needs the London human engine and its card registry")
         if engine.get("name") != "mtg-kernel" or not str(engine.get("card_pool_identity", "")).endswith(f"carddb-{self._card_db}"):
             raise self._fail("engine identity lacks the required card registry")

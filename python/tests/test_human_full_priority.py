@@ -223,8 +223,7 @@ def test_the_advisor_shows_no_numbers_at_a_window_its_model_never_trained_on(ste
 def test_the_advisor_shows_no_numbers_while_the_persons_own_object_is_on_top_of_the_stack(opposing_below: bool) -> None:
     from spellbench.human import text
 
-    stack = [MY_SPELL] if not opposing_below else (
-        [MY_SPELL, SPELL_ON_STACK] if text.STACK_TOP_FIRST else [SPELL_ON_STACK, MY_SPELL])
+    stack = [SPELL_ON_STACK, MY_SPELL] if opposing_below else [MY_SPELL]
     hub = full_hub(advisor=Reader())
     hub._queue_read = lambda *args, **kwargs: pytest.fail("an own-stack window was sent to the advisor")
     request = at([PASS, BOLT], phase="precombat_main", stack=stack)

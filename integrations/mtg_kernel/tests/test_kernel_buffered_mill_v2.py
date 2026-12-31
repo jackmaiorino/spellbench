@@ -121,6 +121,32 @@ def unpack(extension):
              for step in proposal] for proposal in table["proposals"]]
 
 
+def test_a_resolving_ability_asks_its_controller_while_nobody_has_priority():
+    engine = engine_for(MillPeer(3))
+    engine.rules = {"extensions": []}
+    decision = engine.pose("mill-order")["seat_decision"]
+    assert (decision["context"]["kind"], decision["acting_seat"]) == ("choice", "p0")
+    assert decision["observation"]["priority_seat"] is None
+
+
+def test_a_priority_decision_names_its_seat_with_the_same_stack():
+    peer = MillPeer(3)
+    value = peer.view([])
+    observation = json.loads(value["extensions"]["x_kernel_v5"]["observation_json"])
+    observation["projection"]["engine_context"]["pending_effect"] = None
+    observation["known_library_cards"] = [[], []]
+    value["extensions"].update({"x_kernel_v5": {"observation_json": json.dumps(observation)},
+                                "x_kernel_v2_support": {"stack_instances": ["91"]},
+                                FLAT: {"row_candidate_ids": [0]}})
+    value["candidates"] = [{"candidate_id": 0, "semantic": {"kind": "pass"}}]
+    value["group"] = {"substep_index": 0, "substep_count": 1}
+    engine = engine_for(peer)
+    engine.current, engine.rules = value, {"extensions": []}
+    decision = engine.pose("respond")["seat_decision"]
+    assert decision["context"]["kind"] == "priority" and len(decision["observation"]["stack"]) == 1
+    assert decision["observation"]["priority_seat"] == decision["acting_seat"] == "p0"
+
+
 def test_whole_library_mill_projects_previews_and_commits_without_changing_root():
     peer = MillPeer(60)
     engine = engine_for(peer)

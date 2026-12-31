@@ -261,7 +261,6 @@ class Bridge:
         self.fallback_seq: int | None = None
         self.resent_seq: int | None = None  # the decision whose block declaration was already asked again
         self._fresh_ids = itertools.count(2_000_000)  # prompt ids of prompts sent again (apart from decision numbers)
-        self.starter: str | None = None  # the seat that took the first turn
         # Deck picks: the person's table pick (a board deck, or None), the bot's deck for it, and each started game.
         self.bot_deck_for = bot_deck_for or (lambda deck: deck)
         self.human_pick: str | None = None
@@ -599,7 +598,7 @@ class Bridge:
                      f"player-{bot_index}": f"{self.bot_name} ({dealt.get('bot', '?')})"}
             self.seats = view.Seats(game.get("seat"), f"player-{human_index}", f"player-{bot_index}", names)
             self._name_base = dict(names)
-            self.sent_log, self.sent_view, self.prompt, self.starter = 0, None, None, None
+            self.sent_log, self.sent_view, self.prompt = 0, None, None
             self.sent_advice = self.sent_pass_mode = None
             self.sent_frames, self.sent_frames_game, self.rejoins = 0, None, 0
             self.sent_positions = 0
@@ -777,10 +776,8 @@ class Bridge:
         winner = None
         if over and over.get("winner"):
             winner = self.seats.pid(over.get("winner"))
-        # the seat that took the first turn is the game's own setting, not the first turn this seat saw
-        self.starter = (game.get("rules") or {}).get("starting_seat") or "p0"
         gv = view.game_view(observation, self.seats, self._view_game_id(game),
-                            game_over=bool(over), winner=winner, starter=self.starter, terminal=over)
+                            game_over=bool(over), winner=winner, terminal=over)
         raw = json.dumps(gv, sort_keys=True)
         if raw == self.sent_view:
             return False
