@@ -53,6 +53,27 @@ def test_an_error_aborts_with_the_prefix(workers: int, bounded: bool) -> None:
     assert "vanished" in str(result.error)
 
 
+def timing_out(index: int) -> GameOutcome:
+    """Game 1 fails with the exception that waiting for an unfinished game raises too."""
+    if index == 1:
+        raise TimeoutError("the disk did not answer")
+    return play_one(index)
+
+
+@pytest.mark.parametrize("window", [None, 2])
+def test_a_games_own_timeout_error_ends_the_run(window: int | None) -> None:
+    checks: list[None] = []
+
+    def guard() -> None:
+        checks.append(None)
+        if len(checks) > 100:
+            raise AssertionError("still waiting for a game that is over")
+
+    result = execute([0, 1, 2], timing_out, workers=2, submission_window=window, guard=guard)
+    assert result.stopped == "aborted" and [o.row.game_index for o in result.outcomes] == [0]
+    assert isinstance(result.error, TimeoutError) and "disk" in str(result.error)
+
+
 def test_an_interrupt_in_the_parent_aborts_and_keeps_what_was_recorded() -> None:
     def interrupt(outcome):
         if outcome.row.game_index == 1:

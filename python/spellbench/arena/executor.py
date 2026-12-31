@@ -211,13 +211,9 @@ def execute(
         while futures:  # schedule order, whatever the completion order
             future = futures.popleft()
             tick()
-            while True:
-                try:
-                    outcome = future.result(timeout=WAIT_SLICE_S)
-                    break
-                except TimeoutError:
-                    tick()
-            if record(outcome):
+            while not wait([future], timeout=WAIT_SLICE_S).done:  # result() would mix up a game's own TimeoutError
+                tick()
+            if record(future.result()):
                 stopped = "violation"
                 break
             if submission_window is not None:
