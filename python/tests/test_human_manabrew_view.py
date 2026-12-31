@@ -439,7 +439,8 @@ def numbers(decision: dict) -> tuple[int, int]:
     return decision["observation"]["turn"], events[0]["turn"]
 
 
-@pytest.mark.parametrize("version", ["pauper-v2.0.0", "pauper-london-human-v1"])
+@pytest.mark.parametrize("version", ["pauper-v2.0.0", "pauper-london-human-v1", "pauper-reveal-v3.0.0",
+                                     "pauper-reveal-search-v4.0.0"])
 def test_an_older_engines_decision_is_read_in_the_protocols_terms(version: str) -> None:
     engine = {"name": "mtg-kernel", "version": version}
     sequence = [(1, ME), (1, OPP), (2, ME), (2, OPP), (3, ME)]
@@ -457,8 +458,9 @@ def test_an_older_engines_decision_is_read_in_the_protocols_terms(version: str) 
 def test_the_engines_of_this_version_already_speak_the_protocol() -> None:
     """Their public history still numbers rounds: trained networks read it."""
     versions = {re.search(r'^ENGINE_VERSION = "([^"]+)"', path.read_text(encoding="utf-8"), re.M).group(1) for path in (
-        KERNEL / "kernel_engine_v2.py", KERNEL / "london_human" / "kernel_engine_london_human_v1.py")}
-    assert len(versions) == 2
+        KERNEL / "kernel_engine_v2.py", KERNEL / "london_human" / "kernel_engine_london_human_v1.py",
+        KERNEL / "kernel_engine_reveal_v3.py", KERNEL / "kernel_engine_reveal_search_v4.py")}
+    assert len(versions) == 4
     for version in versions:
         sent = older_decision(6, OPP, [CHRYSALIS, TRIGGER, ELDER])
         read = text.in_protocol_terms(sent, {"name": "mtg-kernel", "version": version}, ME)

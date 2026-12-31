@@ -131,7 +131,7 @@ def check(executable, catalog, deck, first, extensions, *, script="random", seed
                 "steps": current["step_count"], "groups": current["decision_count"], "outcome": current["outcome"],
                 "mulligan_decisions": {seat: len(rows) for seat, rows in pregame.items()},
                 "bottom_substeps": len(groups), "pregame_decisions_leak_scanned": pregame_scanned[0], "decision_kinds": sorted(kinds), "replay_equal": True,
-                "exact_retry_equal": True, "views_follow_protocol": True, "trace_sha256": digest.hexdigest(), "model_requests": 0}
+                "exact_retry_equal": True, "views_checked": views.count, "trace_sha256": digest.hexdigest(), "model_requests": 0}
     finally:
         for peer in peers:
             peer.close()

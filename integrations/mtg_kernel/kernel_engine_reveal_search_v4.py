@@ -18,6 +18,7 @@ from spellbench import wire
 from spellbench.errors import MalformedJsonError
 from spellbench.messages import EnvHelloOk
 
+ENGINE_VERSION = "pauper-reveal-search-v4.1.0"  # 4.1: the view of kernel_engine_v2.py 2.1.0
 INFOSET = "x_kernel_infoset_reveal_v4"
 WIRE_SCHEMA = "mtg-kernel-spellbench-infoset-reveal/v4"
 BRIDGE_FLAG = "--x-kernel-infoset-reveal-v4"
@@ -94,7 +95,7 @@ class KernelRevealSearchEngineV4(KernelRevealEngineV3):
     def __init__(self, peer, catalog, **options):
         super().__init__(peer, catalog, **options)
         identity = self.hello["engine"]
-        identity["version"] = "pauper-reveal-search-v4.0.0"
+        identity["version"] = ENGINE_VERSION
         identity["rules_snapshot_id"] += ":canonical-search-v4"
         self.provenance.update(engine_version=identity["version"],
                                rules_snapshot_id=identity["rules_snapshot_id"])

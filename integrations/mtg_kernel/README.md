@@ -82,8 +82,10 @@ departs from it in four places:
   `pauper-v2.0.0`.
 
 The London engine for human play has the same change at
-`pauper-london-human-v1.1`. `turn_began` events of `x_public_history_v1` still
-count rounds, because trained networks read them.
+`pauper-london-human-v1.1`, and the two opt-in reveal engines at
+`pauper-reveal-v3.1.0` and `pauper-reveal-search-v4.1.0`. `turn_began` events
+of `x_public_history_v1` still count rounds, because trained networks read
+them.
 
 ## Engine pins
 
@@ -185,5 +187,8 @@ follow the original order, infer when a card was drawn (mtg-kernel
 per-viewer ids instead and never forwards `x_kernel_v5`. `check_engine_v2`
 fails if `obj-`, `arena_id` or `x_kernel_v5` appears in any bot-facing
 message; `--extension x_kernel_flat_v4 --extension x_public_history_v1`
-also exercises the extensions board bots can request. It also compares every
-view with protocol v2: turn numbers, stack order, priority, modes and X.
+also exercises the extensions board bots can request. It also holds every
+view to what the messages alone can show of protocol v2, sections 6.2 and 6.5:
+turn numbers, stack order, who can have priority, and that both seats see the
+modes and the X that were picked. `ViewCheck` lists the rules and the one
+question they leave open.

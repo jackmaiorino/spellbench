@@ -67,18 +67,25 @@ def test_check_fails_on_a_leaking_engine(monkeypatch):
 CARDS = {name: {"x_count": x, "spell_forms": {}} for name, x in (("Charm", 0), ("Bolt", 0), ("Fireball", 1))}
 
 
-def on_stack(object_id, name="Bolt", *, modes=None, x_value=None, types=("instant",)):
-    return {"object_id": object_id, "card_name": name, "stack_kind": "spell", "characteristics": {"types": list(types)},
-            "modes": modes, "x_value": x_value}
+def on_stack(object_id, name="Bolt", *, modes=None, x_value=None, types=("instant",), stack_kind="spell", copy=False):
+    return {"object_id": object_id, "card_name": name, "stack_kind": stack_kind, "copy": copy,
+            "characteristics": {"types": list(types)}, "modes": modes, "x_value": x_value}
 
 
-def seen(*stack, turn=1, active="p0", viewer="p0", holder="p0", passed=(), kind="priority", asks=None):
-    """One decision, cut down to what the check reads. `asks` is the object whose mode is being chosen."""
-    semantic = ({"kind": "choose_spell_mode", "source": {"object_id": asks, "card_name": "Charm"}, "mode_index": 2}
-                if asks else {"kind": "pass"})
+def seen(*stack, turn=1, active="p0", viewer="p0", holder="p0", passed=(), picks="pass", of=None, **semantic):
+    """One decision, cut down to what the check reads. `picks` is the kind of its only candidate, for the object `of`."""
+    priority = picks in ("pass", "cast_spell", "activate_ability")
+    source = {"object_id": of or "card", "card_name": "Bolt"}
     return {"observation": {"turn": turn, "active_seat": active, "viewer": viewer, "priority_seat": holder,
                             "passed_seats": list(passed), "stack": list(stack)},
-            "context": {"kind": kind}, "candidates": [{"semantic": semantic}]}
+            "context": {"kind": "priority" if priority else "choice"},
+            "candidates": [{"semantic": {"kind": picks, "source": source, **semantic}}]}
+
+
+MODE = {"picks": "choose_spell_mode", "mode_index": 2}
+NUMBER = {"picks": "choose_number", "purpose": "x_value", "value": 3}
+CAST = seen(picks="cast_spell")
+OTHER = {"viewer": "p1", "holder": "p1"}
 
 
 def watch(*decisions, starter="p0"):
@@ -90,13 +97,39 @@ def watch(*decisions, starter="p0"):
 
 def test_views_that_follow_the_protocol_pass():
     watch(seen(turn=2, active="p1"), seen(turn=3), seen(turn=5), starter="p0")  # a turn may pass without a decision
-    watch(seen(turn=0, active=None, holder=None, kind="choice"), seen(active="p1", viewer="p1", holder="p1"), starter="p1")
+    watch(seen(turn=0, active=None, holder=None, picks="mulligan"), seen(active="p1", **OTHER), starter="p1")
     watch(seen(on_stack("a")), seen(on_stack("a"), on_stack("b")), seen(on_stack("a"), on_stack("b"), on_stack("c")), seen())
     watch(seen(on_stack("a"), on_stack("b"), on_stack("c")), seen(on_stack("b")))  # c counters a
-    watch(seen(on_stack("a", "Charm", modes=[]), kind="choice", asks="a"),
-          seen(on_stack("a", "Charm", modes=[2])), seen(on_stack("z", "Charm", modes=[2]), viewer="p1", holder="p1"))
-    watch(seen(on_stack("a", "Fireball", x_value=3)))
-    watch(seen(on_stack("a", modes=None, types=("creature",)), kind="choice", asks="a"), seen(on_stack("a")))
+    watch(seen(on_stack("a", "Charm", modes=[]), of="a", **MODE), seen(on_stack("a", "Charm", modes=[2])),
+          seen(on_stack("z", "Charm", modes=[2]), **OTHER), seen(on_stack("z", "Charm", modes=[2]), **OTHER))
+    watch(seen(on_stack("a", "Fireball"), of="a", **NUMBER), seen(on_stack("a", "Fireball", x_value=3)),
+          seen(on_stack("z", "Fireball", x_value=3), **OTHER))
+    watch(CAST, seen(on_stack("a", "Fireball"), picks="choose_cost_target", of="a"),  # its X is still to come
+          seen(on_stack("a", "Fireball"), of="a", **NUMBER), seen(on_stack("a", "Fireball", x_value=3)))
+    watch(CAST, seen(on_stack("a", "Fireball", x_value=0), picks="choose_target", of="a"))  # its only possible X
+    watch(seen(on_stack("a", types=("creature",)), of="a", **MODE), seen(on_stack("a")))  # two forms, no modes
+
+
+def test_who_has_priority_during_a_choice():
+    bolt, copied = on_stack("a"), on_stack("a", copy=True)
+    trigger = on_stack("t", stack_kind="triggered_ability")
+    target = {"picks": "choose_target", "of": "a"}
+    watch(CAST, seen(bolt, **target), seen(bolt, picks="choose_cost_target", of="a"), seen(bolt, **target))
+    for nobody in ([seen(picks="declare_attack", holder=None)], [seen(picks="declare_block", holder=None, **{"viewer": "p1"})],
+                   [seen(picks="arrange_card", holder=None)], [seen(trigger, picks="choose_target", of="t", holder=None)],
+                   [CAST, seen(copied, **target, holder=None)],
+                   [seen(picks="optional_cast", cast_it=True, holder=None), seen(bolt, **target, holder=None)],
+                   [seen(picks="select_object", viewer="p1", holder=None)]):
+        watch(*nobody)
+        *before, last = nobody
+        for seat in ("p0", "p1"):
+            if seat == last["observation"]["viewer"] and last["candidates"][0]["semantic"]["kind"] == "select_object":
+                continue  # the messages alone do not say whether a cost or an effect asks for it
+            wrong = {**last, "observation": {**last["observation"], "priority_seat": seat}}
+            with pytest.raises(AssertionError, match="priority"):
+                watch(*before, wrong)
+    with pytest.raises(AssertionError, match="priority"):
+        watch(CAST, seen(bolt, **target, holder=None))  # the seat keeps priority while it announces its spell
 
 
 @pytest.mark.parametrize("decisions, fault", [
@@ -106,10 +139,18 @@ def test_views_that_follow_the_protocol_pass():
     ([seen(on_stack("a"), on_stack("b")), seen(on_stack("b"), on_stack("a"))], "stack"),
     ([seen(holder="p1")], "priority"),
     ([seen(holder=None)], "priority"),
-    ([seen(holder="p1", passed=("p0", "p1"), kind="choice")], "priority"),
+    ([seen(holder="p0", passed=("p0", "p1"), picks="select_object")], "priority"),
     ([seen(on_stack("a", modes=[0]))], "modes"),
-    ([seen(on_stack("a", "Charm", modes=[]), kind="choice", asks="a"), seen(on_stack("a", "Charm", modes=[0]))], "modes"),
-    ([seen(on_stack("a", x_value=0))], "X"),
+    ([seen(on_stack("a", "Charm", modes=[]), of="a", **MODE), seen(on_stack("a", "Charm", modes=[0]))], "modes"),
+    ([seen(on_stack("a", "Charm", modes=[0]), of="a", **MODE)], "modes"),  # shown before it is picked
+    ([seen(on_stack("a", "Charm", modes=[]), of="a", **MODE), seen(on_stack("z", "Charm", modes=[0]), **OTHER)], "modes"),
+    ([seen(on_stack("a", "Charm", modes=[]), of="a", **MODE), seen(on_stack("z", "Charm", modes=[2]), **OTHER),
+      seen(on_stack("z", "Charm", modes=[0]), **OTHER)], "modes"),
+    ([seen(on_stack("a", x_value=0))], "x_value"),
+    ([seen(on_stack("a", "Fireball", x_value=0), of="a", **NUMBER)], "x_value"),  # shown before it is announced
+    ([seen(on_stack("a", "Fireball"), of="a", **NUMBER), seen(on_stack("a", "Fireball"))], "x_value"),
+    ([seen(on_stack("a", "Fireball"), of="a", **NUMBER), seen(on_stack("z", "Fireball", x_value=2), **OTHER)], "x_value"),
+    ([seen(on_stack("a", "Fireball"))], "x_value"),
 ])
 def test_each_departure_from_the_protocol_trips(decisions, fault):
     with pytest.raises(AssertionError, match=fault):

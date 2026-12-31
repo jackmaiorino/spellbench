@@ -1,9 +1,10 @@
 # Pauper ladder v4
 
-This definition has no results yet. It keeps v3's eight decks, ten bots,
-validity thresholds, clocks and one seat-swapped pair per ordered deck
-pairing. The new engine identities include the graveyard-order optimization
-from [#344](https://github.com/jackmaiorino/spellbench/pull/344) and the
+This definition has no results yet. It keeps v3's eight decks, its first ten
+bots, validity thresholds, clocks and one seat-swapped pair per ordered deck
+pairing. The four bots that joined v3 later are not in it. The new engine
+identities include the graveyard-order optimization from
+[#344](https://github.com/jackmaiorino/spellbench/pull/344) and the
 [corrected view of the game](../../integrations/mtg_kernel/README.md#what-a-bot-sees-by-engine-version),
 which `gorge-ar8` reads. No v3 results carry over. Each matchup has too few
 pairs for per-deck bot ratings.

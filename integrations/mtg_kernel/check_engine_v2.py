@@ -28,21 +28,36 @@ def assert_no_native_identity(message):
         raise AssertionError(f"bot-facing message carries native identity: {', '.join(found)}")
 
 
+# Choices for which nobody has priority, whoever makes them: turn-based actions, the opening hand, and what only
+# happens while something resolves.
+NO_PRIORITY = {"mulligan", "declare_attack", "declare_block", "arrange_card", "optional_cast"}
+# Choices that announce a spell or an ability. A cost can belong to an announcement or to an effect.
+ANNOUNCEMENT = {"choose_cast_method", "choose_spell_mode", "choose_number", "choose_target", "finish_target_selection"}
+COSTS = {"choose_cost_target", "choose_cost_option", "optional_cost"}
+
+
 class ViewCheck:
     """The views of one game against protocol v2, sections 6.2 and 6.5, from what the seats are sent and nothing else.
 
-    The turn number is odd exactly on the starting seat's turns (the catalog has no extra turns) and never falls. From
-    one view of a seat to its next, what stays on the stack keeps its order and what is new comes after it. A seat with
-    a priority decision holds priority, and no holder has passed. A spell shows the mode its caster picked. No other
-    object shows modes, and X only appears on a spell whose cost has it."""
+    - Turn: odd exactly on the starting seat's turns (the catalog has no extra turns), and it never falls.
+    - Stack: from one view of a seat to its next, what stays keeps its order and what is new comes after it.
+    - Priority: no holder has passed. A seat has it at its priority decisions and while it announces what it chose
+      there. Nobody has it for a choice in NO_PRIORITY, a choice of a triggered ability or a copy, or while a madness
+      cast is announced. In any other choice it is with the seat that chooses or with nobody, and the messages do not
+      say which, so both pass.
+    - Modes and X: nothing until they are picked, then what was picked, for both seats. No other object shows any.
+    """
 
     def __init__(self, starting_seat, catalog):
         self.starting_seat, self.cards = starting_seat, catalog["cards"]
-        self.turn, self.stacks, self.modal, self.picked = 0, {}, set(), {}
+        self.count, self.turn, self.stacks, self.modal = 0, 0, {}, set()
+        self.announcing = None              # (seat, who has priority while that seat announces what it chose)
+        self.picked = {}                    # (seat, object, field) -> what this seat must see there
+        self.unseen = {"p0": [], "p1": []}  # what the other seat picked since this seat's last view
 
     def check(self, decision):
-        view = decision["observation"]
-        turn, active, viewer, holder = (view[key] for key in ("turn", "active_seat", "viewer", "priority_seat"))
+        view, item = decision["observation"], self.item(decision)
+        turn, active, viewer = view["turn"], view["active_seat"], view["viewer"]
         assert turn >= self.turn and (turn % 2 == 1) == (active == self.starting_seat), (
             f"turn {turn} of {active} after turn {self.turn}, and {self.starting_seat} started")
         self.turn = turn
@@ -50,32 +65,69 @@ class ViewCheck:
         stayed = [key for key in self.stacks.get(viewer, ()) if key in stack]
         assert stack[:len(stayed)] == stayed, f"the stack {self.stacks[viewer]} became {stack}"
         self.stacks[viewer] = stack
-        assert holder not in view["passed_seats"], f"{holder} holds priority after passing"
-        assert decision["context"]["kind"] != "priority" or holder == viewer, f"{viewer} acts while priority is with {holder}"
+        self.check_priority(decision, item)
         for entry in view["stack"]:
-            name, modes = entry["card_name"], entry["modes"]
-            asked = self.asked(decision) == entry["object_id"]
-            if asked and {"instant", "sorcery"} & set(entry["characteristics"]["types"]):
-                self.modal.add(name)  # the two forms of a permanent card are asked for in the same way, but are not modes
-            if name not in self.modal:
-                assert modes is None, f"{name} has no modes and shows modes {modes}"
-            elif not asked and (viewer, entry["object_id"]) in self.picked:
-                mode = self.picked[viewer, entry["object_id"]]
-                assert modes == [mode], f"{name} shows modes {modes} after mode {mode} was picked"
-            card = self.cards.get(name)
-            assert entry["x_value"] is None or entry["stack_kind"] == "spell" and (
-                card["x_count"] or any(form["x_count"] for form in card["spell_forms"].values())), f"{name} shows an X"
+            self.check_picks(decision, item, entry)
+        self.unseen[viewer] = []
+        self.count += 1
+
+    def check_priority(self, decision, item):
+        view = decision["observation"]
+        viewer, holder = view["viewer"], view["priority_seat"]
+        kinds = {candidate["semantic"]["kind"] for candidate in decision["candidates"]}
+        if decision["context"]["kind"] == "priority":
+            allowed = [viewer]
+        elif kinds & NO_PRIORITY or item and (item["copy"] or item["stack_kind"] == "triggered_ability"):
+            allowed = [None]
+        elif item and kinds <= ANNOUNCEMENT and self.announcing and self.announcing[0] == viewer:
+            allowed = [self.announcing[1]]
+        else:
+            allowed = [None, viewer]
+        assert holder in allowed and holder not in view["passed_seats"], (
+            f"{holder} has priority while {viewer} answers {sorted(kinds)}, and {view['passed_seats']} passed")
+
+    def check_picks(self, decision, item, entry):
+        viewer, name, spell = decision["observation"]["viewer"], entry["card_name"], entry["stack_kind"] == "spell"
+        asks = decision["candidates"][0]["semantic"]["kind"] if entry is item else None
+        if asks == "choose_spell_mode" and {"instant", "sorcery"} & set(entry["characteristics"]["types"]):
+            self.modal.add(name)  # the two forms of a permanent card are asked for in the same way, but are not modes
+        announces = decision["context"]["kind"] == "choice" and self.announcing and self.announcing[0] == viewer
+        for field, has, question in (("modes", spell and name in self.modal, "choose_spell_mode"),
+                                     ("x_value", spell and self.cards[name]["x_count"], "choose_number")):
+            shown, key = entry[field], (viewer, entry["object_id"], field)
+            unpicked = [] if has and field == "modes" else None
+            if not has or asks == question:
+                good = shown == unpicked
+            elif key in self.picked:
+                good = shown == self.picked[key]
+            elif announces and shown == unpicked:
+                continue  # its question is still to come
+            else:  # this seat's first view of the other's spell, or an X that had only one possible value
+                options = [value for what, value in self.unseen[viewer] if what == (name, field)]
+                good = shown in options if options or field == "modes" else type(shown) is int
+                self.picked[key] = shown
+            assert good, f"{name} shows {field} {shown}"
 
     def answered(self, decision, candidate):
-        if self.asked(decision) is not None:
-            semantic = decision["candidates"][candidate]["semantic"]
-            self.picked[decision["observation"]["viewer"], self.asked(decision)] = semantic["mode_index"]
+        semantic, item, viewer = decision["candidates"][candidate]["semantic"], self.item(decision), decision["observation"]["viewer"]
+        kind = semantic["kind"]
+        if decision["context"]["kind"] == "priority":
+            self.announcing = (viewer, viewer) if kind in ("cast_spell", "activate_ability") else None
+        elif kind == "optional_cast":
+            self.announcing = (viewer, None) if semantic["cast_it"] else None
+        elif self.announcing and (self.announcing[0] != viewer or kind not in ANNOUNCEMENT | COSTS):
+            self.announcing = None
+        field = {"choose_spell_mode": "modes", "choose_number": "x_value"}.get(kind)
+        if item and field and (field == "x_value" or item["card_name"] in self.modal):
+            value = [semantic["mode_index"]] if field == "modes" else semantic["value"]
+            self.picked[viewer, item["object_id"], field] = value
+            self.unseen["p1" if viewer == "p0" else "p0"].append(((item["card_name"], field), value))
 
     @staticmethod
-    def asked(decision):
-        """The object whose mode this decision asks for."""
-        semantic = decision["candidates"][0]["semantic"]
-        return semantic["source"]["object_id"] if semantic["kind"] == "choose_spell_mode" else None
+    def item(decision):
+        """The stack object this decision is about, if there is one."""
+        source = decision["candidates"][0]["semantic"].get("source") or {}
+        return next((entry for entry in decision["observation"]["stack"] if entry["object_id"] == source.get("object_id")), None)
 
 
 def check(executable, catalog, deck, first, extensions, *, diagnostics=None):
@@ -133,7 +185,7 @@ def check(executable, catalog, deck, first, extensions, *, diagnostics=None):
         return {"deck": deck, "first_seat": first, "extensions": extensions,
             "steps": current["step_count"], "groups": current["decision_count"], "outcome": current["outcome"],
             "decision_kinds": sorted(kinds), "replay_equal": True, "exact_retry_equal": True,
-            "views_follow_protocol": True, "trace_sha256": digest.hexdigest(), "model_requests": 0}
+            "views_checked": views.count, "trace_sha256": digest.hexdigest(), "model_requests": 0}
     finally:
         for peer in peers:
             peer.close()

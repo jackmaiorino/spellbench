@@ -33,7 +33,8 @@ ABILITY_KINDS = ("activated_ability", "triggered_ability")
 
 # mtg-kernel engines of these versions listed the stack top first and gave both turns of a round one number. Recorded
 # games and the frozen adapters of older rated boards still do.
-OLDER_KERNEL_ENGINES = frozenset(("pauper-v2.0.0", "pauper-london-human-v1"))
+OLDER_KERNEL_ENGINES = frozenset(("pauper-v2.0.0", "pauper-london-human-v1", "pauper-reveal-v3.0.0",
+                                  "pauper-reveal-search-v4.0.0"))
 
 
 def in_protocol_terms(decision: Mapping[str, Any], engine: Mapping[str, Any],
