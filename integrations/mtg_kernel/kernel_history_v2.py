@@ -196,9 +196,9 @@ class PublicHistory:
             self._emit(NATIVE_SEATS, {"kind": "token_created", "card": self._ref(native, named=True),
                                       "controller": _seat(body["controller"])})
         elif kind == "UpkeepBegan":
-            # The observation's turn number counts rounds: it advances when
-            # the game's starting player, the first to have an upkeep, begins
-            # a turn again.
+            # Unlike the observation's turn number, this one counts rounds, as
+            # trained networks read it: it advances when the game's starting
+            # player, the first to have an upkeep, begins a turn again.
             player = _seat(body["player"])
             if self.starter is None:
                 self.starter = player

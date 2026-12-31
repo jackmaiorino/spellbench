@@ -24,6 +24,7 @@ SEATS = view.Seats(ME, "player-0", "player-1", {"player-0": "human", "player-1":
 
 ROOT = Path(os.environ.get("SPELLBENCH_HUMAN_RECORDS", "E:/artifacts/chains-20261107-human-interim/engine-records/cold"))
 RECORDS = sorted(ROOT.glob("game-*/engine.jsonl.gz"))
+KERNEL = Path(__file__).resolve().parents[2] / "integrations" / "mtg_kernel"
 recorded = pytest.mark.skipif(not RECORDS, reason="the recorded human games are not on this machine")
 
 
@@ -63,18 +64,18 @@ def ability(oid: str, kind: str, source: dict, seat: str) -> dict:
             "text": None, "modes": [0], "x_value": 0, "divided": None, "characteristics": None}
 
 
-# The stack of a recorded game (turn 5 of the Wildfire against Faeries game), top first as the engine lists it: the
+# The stack of a recorded game (the Wildfire against Faeries game), bottom first as the protocol lists it: the
 # opponent flashed in Humbling Elder in response to the Writhing Chrysalis cast trigger, which sits on the Chrysalis.
 CHRYSALIS = spell("795a9cf5a8ba2d843dfc61ce445d4d0b", "Writhing Chrysalis", ME)
 TRIGGER = ability("743cab39a6605fe4a30dce83ed2b6f02", "triggered_ability", CHRYSALIS, ME)
 ELDER = spell("dfca3fb36afd53de0dbbfcd4f102833b", "Humbling Elder", OPP)
-ENGINE_STACK = [ELDER, TRIGGER, CHRYSALIS]
+ENGINE_STACK = [CHRYSALIS, TRIGGER, ELDER]
 
 
 # -- item 9: the stack order, settled by the engine's own records ---------------------------------------------------------
 
 
-def test_the_client_gets_the_stack_bottom_first_so_its_last_entry_is_the_engines_top() -> None:
+def test_the_last_stack_entry_is_the_top_for_the_client_too() -> None:
     gv = view.game_view(board(ENGINE_STACK), SEATS, "g1")
     assert [s["id"] for s in gv["stack"]] == [CHRYSALIS["object_id"], TRIGGER["object_id"], ELDER["object_id"]]
     assert gv["stack"][-1]["identity"]["name"] == "Humbling Elder"  # the client draws the last entry as the top
@@ -83,14 +84,13 @@ def test_the_client_gets_the_stack_bottom_first_so_its_last_entry_is_the_engines
 def test_every_reader_names_the_same_top_of_the_stack() -> None:
     observation = board(ENGINE_STACK)
     assert text.stack_top(observation["stack"]) is ELDER and text.stack_top([]) is None
-    assert text.stack_bottom_first(observation["stack"]) == [CHRYSALIS, TRIGGER, ELDER]
     decision = {"context": {"kind": "priority"}, "candidates": [], "group": {}, "observation": observation}
     assert text.prompt(decision, ME) == "Opp: Humbling Elder on the stack. Respond?"
     hub = Hub(opponent="Basilisk 2")
     hub.game = {"seat": ME}
     hub.stops = {"opp_stack": True, "own_stack": False}
     assert hub._stops_here(decision) is True  # the top is the opponent's Humbling Elder
-    own_top = board([TRIGGER, CHRYSALIS, ELDER])
+    own_top = board([ELDER, CHRYSALIS, TRIGGER])
     assert hub._stops_here({**decision, "observation": own_top}) is False  # the top is our own trigger
 
 
@@ -113,9 +113,9 @@ def walk_records() -> Iterator[tuple[Path, list[dict]]]:
 
 
 @recorded
-def test_recorded_stacks_are_top_first_at_every_hop() -> None:
-    """Between two consecutive decisions of a recorded game, a stack that loses one object loses index 0 (the one that
-    resolves first) and one that gains an object gains it at index 0, in every game with a stack of two or more."""
+def test_recorded_stacks_are_read_bottom_first_at_every_hop() -> None:
+    """Between two consecutive decisions of a recorded game, a stack that loses one object loses the last entry (the
+    one that resolves first) and one that gains an object gains it there, in every game with a stack of two or more."""
     pops, pushes, multi = 0, 0, 0
     for _, decisions in walk_records():
         previous: list[str] | None = None
@@ -125,12 +125,12 @@ def test_recorded_stacks_are_top_first_at_every_hop() -> None:
             if previous is not None and len(previous) >= 2 and len(ids) == len(previous) - 1:
                 gone = [i for i, oid in enumerate(previous) if oid not in ids]
                 if len(gone) == 1 and [o for o in previous if o != previous[gone[0]]] == ids:
-                    assert gone == [0], (previous, ids)
+                    assert gone == [len(previous) - 1], (previous, ids)
                     pops += 1
             if previous is not None and len(ids) >= 2 and len(ids) == len(previous) + 1:
                 new = [i for i, oid in enumerate(ids) if oid not in previous]
                 if len(new) == 1 and [o for o in ids if o != ids[new[0]]] == previous:
-                    assert new == [0], (previous, ids)
+                    assert new == [len(ids) - 1], (previous, ids)
                     pushes += 1
             previous = ids
     assert multi >= 40 and pops >= 5 and pushes >= 2
@@ -147,7 +147,7 @@ def test_recorded_stack_views_put_a_trigger_above_the_spell_it_came_from_and_the
             seats = view.Seats(sd["acting_seat"], "player-0", "player-1", {})
             gv = view.game_view(sd["observation"], seats, "g")
             ids = [s["id"] for s in gv["stack"]]
-            assert ids[-1] == stack[0]["object_id"]  # the client's top is the engine's index 0
+            assert ids == [entry["object_id"] for entry in stack]
             for entry in stack:
                 src = (entry.get("source") or {}).get("object_id")
                 if src in ids:  # an ability on its source spell: it is above it (resolves first)
@@ -281,7 +281,7 @@ def test_recorded_hasty_creatures_are_never_summoning_sick_in_the_view() -> None
 def test_stack_objects_carry_their_card_and_an_ability_names_the_line_it_is() -> None:
     gv = view.game_view(board(ENGINE_STACK), SEATS, "g1")
     by_id = {s["id"]: s for s in gv["stack"]}
-    elder, trigger, chrysalis = (by_id[e["object_id"]] for e in ENGINE_STACK)
+    chrysalis, trigger, elder = (by_id[e["object_id"]] for e in ENGINE_STACK)
     assert elder["sourceCard"]["identity"]["name"] == "Humbling Elder" and "Creature" in elder["sourceCard"]["types"]
     assert chrysalis["sourceCard"]["identity"]["name"] == "Writhing Chrysalis"
     # the trigger shows the Chrysalis (still on the stack) and highlights its cast trigger, not every line
@@ -425,21 +425,57 @@ def test_monarch_and_initiative_are_shown() -> None:
 # -- item 29: the turn number ----------------------------------------------------------------------------------------------
 
 
-def numbered(turn: int, active: str, starter: str | None) -> int:
-    return view.turn_number({"turn": turn, "active_seat": active}, starter)
+def older_decision(turn: int, active: str, stack=()) -> dict:
+    """A decision of an engine that numbers rounds and lists the stack top first."""
+    observation = board(stack)
+    observation.update(turn=turn, active_seat=active)
+    events = [{"kind": "turn_began", "turn": turn, "active_seat": active}, {"kind": "draw", "seat": OPP, "card": None}]
+    return {"observation": observation,
+            "extensions": {"x_public_history_v1": {"schema": "x_public_history_v1", "events": events}}}
 
 
-def test_the_turn_number_counts_every_players_turn_from_the_seat_that_started() -> None:
+def numbers(decision: dict) -> tuple[int, int]:
+    events = decision["extensions"]["x_public_history_v1"]["events"]
+    return decision["observation"]["turn"], events[0]["turn"]
+
+
+@pytest.mark.parametrize("version", ["pauper-v2.0.0", "pauper-london-human-v1"])
+def test_an_older_engines_decision_is_read_in_the_protocols_terms(version: str) -> None:
+    engine = {"name": "mtg-kernel", "version": version}
     sequence = [(1, ME), (1, OPP), (2, ME), (2, OPP), (3, ME)]
-    assert [numbered(t, a, ME) for t, a in sequence] == [1, 2, 3, 4, 5]
-    assert [numbered(t, a, None) for t, a in sequence] == [1, 2, 3, 4, 5]  # p0 starts unless told
+    for starter, wanted in ((ME, [1, 2, 3, 4, 5]), (None, [1, 2, 3, 4, 5]), (OPP, [2, 1, 4, 3, 6])):  # p0 unless told
+        read = [text.in_protocol_terms(older_decision(turn, active), engine, starter) for turn, active in sequence]
+        assert [numbers(decision) for decision in read] == [(n, n) for n in wanted]
+    raw = older_decision(3, ME, [ELDER, TRIGGER, CHRYSALIS])
+    kept = json.dumps(raw)
+    assert text.in_protocol_terms(raw, engine, ME)["observation"]["stack"] == [CHRYSALIS, TRIGGER, ELDER]
+    assert json.dumps(raw) == kept  # the caller's copy stays as it was sent
+    pregame = older_decision(0, ME)
+    assert numbers(text.in_protocol_terms(pregame, engine, ME)) == (0, 0)
+
+
+def test_the_engines_of_this_version_already_speak_the_protocol() -> None:
+    """Their public history still numbers rounds: trained networks read it."""
+    versions = {re.search(r'^ENGINE_VERSION = "([^"]+)"', path.read_text(encoding="utf-8"), re.M).group(1) for path in (
+        KERNEL / "kernel_engine_v2.py", KERNEL / "london_human" / "kernel_engine_london_human_v1.py")}
+    assert len(versions) == 2
+    for version in versions:
+        sent = older_decision(6, OPP, [CHRYSALIS, TRIGGER, ELDER])
+        read = text.in_protocol_terms(sent, {"name": "mtg-kernel", "version": version}, ME)
+        assert read["observation"] == sent["observation"]
+        assert numbers(read) == (6, 12)
+
+
+def test_another_engines_decision_is_left_alone() -> None:
+    sent = older_decision(6, OPP, [CHRYSALIS, TRIGGER, ELDER])
+    assert text.in_protocol_terms(sent, {"name": "xmage", "version": "1.4.61"}, ME) is sent
+    assert text.in_protocol_terms(sent, {}, ME) is sent
 
 
 @recorded
 def test_when_the_first_decision_a_seat_sees_is_the_opponents_turn_the_number_is_still_right() -> None:
-    """Games start with p0 (rules.starting_seat) and the engine's turn counter is the round. The first observation a
-    seat sees can be p1's turn 1 (nothing was asked of it on p0's), which the old 'first seen' rule took for the
-    starting seat and doubled the turn numbers of the whole game."""
+    """Games start with p0 (rules.starting_seat). The first observation a seat sees can be on p1's first turn
+    (nothing was asked of it on p0's), which must read as turn 2."""
     first_seen_p1 = 0
     for path, decisions in walk_records():
         reset = next(r["message"] for r in replay.read_record(path) if r["message"].get("request_type") == "reset")
@@ -447,28 +483,34 @@ def test_when_the_first_decision_a_seat_sees_is_the_opponents_turn_the_number_is
         first = decisions[0]["observation"]
         if first["active_seat"] == OPP:
             first_seen_p1 += 1
-            assert numbered(first["turn"], OPP, ME) == 2  # p0's turn 1 came first
-            assert numbered(first["turn"], OPP, OPP) == 1  # what the old rule gave
-        numbers = [numbered(sd["observation"]["turn"], sd["observation"]["active_seat"], ME) for sd in decisions]
-        assert numbers == sorted(numbers)
-        assert all(b - a <= 2 for a, b in zip(numbers, numbers[1:]))
+            assert first["turn"] == 2  # p0's turn 1 came first
+        turns = [sd["observation"]["turn"] for sd in decisions]
+        assert turns == sorted(turns)
+        assert all(b - a <= 2 for a, b in zip(turns, turns[1:]))
     assert first_seen_p1 >= 1
 
 
-def test_the_host_takes_the_starting_seat_from_the_games_rules() -> None:
+def test_the_session_takes_the_engine_and_the_starting_seat_from_the_games_start() -> None:
     hub = Hub(opponent="Basilisk 2")
     hub.game_start({"game_id": "g-1", "seat": OPP, "own_deck": {"name": "Wildfire"}, "opponent_deck": {"name": "Rally"},
-                    "rules": {"starting_seat": ME}})
+                    "rules": {"starting_seat": ME}, "engine": {"name": "mtg-kernel", "version": "pauper-v2.0.0"}})
     bridge = Bridge(hub, relay_url="ws://127.0.0.1:1", relay_key="k", room_name="Room", bot_name="Basilisk 2",
                     bot_deck=("Rally", []))
     sent: list[dict] = []
     bridge.host = type("Relay", (), {"send": lambda self, m: sent.append(m)})()
     bridge.human, bridge.order, bridge.game_id = "human", ["human", "Basilisk 2"], "g-1"
-    observation = board()
-    observation.update(turn=1, active_seat=OPP)  # the first thing the second player sees is its own turn 1
-    bridge._push({**hub.state(), "observation": observation})
+    # The first thing the second player sees is its own first turn, with the opponent's Elder above its own trigger.
+    first = older_decision(1, OPP, [ELDER, TRIGGER, CHRYSALIS])
+    first.update(acting_seat=OPP, seat_step=0, group={"group_id": 0, "substep_index": 0, "substep_count": 1},
+                 context={"kind": "priority", "purpose": None, "source": None, "text": None},
+                 candidates=[{"candidate_id": 0, "semantic": {"kind": "pass"}, "display_text": None}])
+    hub.narrator = None  # the plain log: its lines come straight from the public history
+    assert hub.choose({"game_id": "g-1", "request_id": "r-1", "decision": first}) == 0
+    bridge._push(hub.state())
     gv = [m for m in sent if m.get("state", {}).get("kind") == "state"][-1]["state"]["state"]["gameView"]
     assert gv["turn"] == 2
+    assert gv["stack"][-1]["identity"]["name"] == "Humbling Elder"
+    assert any(line["text"] == "Turn 2: your turn" for line in hub.log)
 
 
 # -- the cosmetic lines --------------------------------------------------------------------------------------------------------

@@ -199,6 +199,11 @@ includes client and display delays. Use the match receipt for clock balances.
 This is a player-perspective record with
 no wall-clock timestamps, secret seeds, raw engine states or hidden bot hand.
 
+A game whose summary has `"board_format": 2` lists each board's `stack` bottom
+first and counts both players' turns in `turn`, as protocol v2 does. Older
+games have no such field. They list the top object first and give both turns of
+a round the same number.
+
 ## Components and pins
 
 - The packager checks the public [Basilisk 1](https://huggingface.co/mtg-kernel/basilisk-1-pauper)

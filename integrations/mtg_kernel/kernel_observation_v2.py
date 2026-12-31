@@ -24,6 +24,8 @@ COUNTERS = {"plus1_plus1": "p1p1", "minus1_minus1": "m1m1",
 KEYWORDS = ("flying", "reach", "haste", "vigilance", "trample", "first_strike", "double_strike",
             "deathtouch", "menace", "defender", "lifelink", "hexproof", "indestructible",
             "protection_from_monocolored")
+# Native choices that a seat has because it holds priority.
+PRIORITY_KINDS = frozenset(("pass", "play_land", "cast_spell", "activate_mana_ability", "activate_ability", "plot_spell"))
 # Fixed classifications from the private bridge. Arbitrary support values are
 # never diagnostic text: they may contain facts outside the visible projection.
 PRIVATE_PROJECTION_FAILURES = (
@@ -87,6 +89,7 @@ class KernelProjection:
         self.refs: dict[str, dict] = {}
         self.stable_refs: dict[tuple, dict] = {}
         self.stack_refs = {}
+        self.modal = set()  # names of the modal spells announced so far in this game
         self.metadata_by_id = {(card["card_db_id"], card["face"]): (name, card)
                                for name, card in catalog["cards"].items()}
 
@@ -95,6 +98,34 @@ class KernelProjection:
             return self.seat_map[native]
         except KeyError as exc:
             raise ProjectionError("invalid native seat") from exc
+
+    def game_turn(self, projection: dict) -> int:
+        """Section 6.2 counts every player's turn. The engine numbers rounds, and its p0, this game's starting seat,
+        takes the first turn of each. An extra turn repeats its round, so it cannot be numbered from here."""
+        if projection.get("turn_schedule") is not None:
+            raise ProjectionError("a game with an extra turn needs its own turn count")
+        return 2 * projection["turn"] - (projection["active_player"] == "p0")
+
+    def priority_seat(self, projection: dict, support: dict, native_kind: str) -> str | None:
+        """Section 6.2: the seat holding priority, or None while nobody does.
+
+        The engine keeps its priority player set through resolutions and turn-based actions, so the holder follows
+        from the native choice. A seat holds priority when it may take a priority action, and keeps it
+        while it announces the spell or ability it chose."""
+        context = projection["engine_context"]
+        announcing = (context.get("pending_activation") is not None
+                      # A madness cast is part of its trigger's resolution.
+                      or context.get("pending_cast") is not None and support.get("announcement_cast_method") != "madness"
+                      # A land that asks for a color as it enters is still being played.
+                      or native_kind == "choose_color" and support.get("resolving_stack_instance") is None)
+        return self.seat(projection["priority_player"]) if announcing or native_kind in PRIORITY_KINDS else None
+
+    def spell_choices(self, name, metadata, mode, x_value, cast_method):
+        """A spell's `modes` and `x_value` (section 6.5). The engine's stack items hold 0 for a choice the spell does
+        not have. None means that, or for X also that it is not chosen yet."""
+        form = metadata["spell_forms"]["omen"] if cast_method == "omen" else metadata
+        modes = None if name not in self.modal else [] if mode is None else [mode]
+        return {"modes": modes, "x_value": x_value if form["x_count"] else None}
 
     def spell_characteristics(self, metadata, x_value, cast_method):
         if x_value is not None and (type(x_value) is not int or x_value < 0):
@@ -266,8 +297,9 @@ class KernelProjection:
             if sum(entry["owner_seat"] == seat and entry["zone"] == "hand" for entry in known) > hand_counts[owner]:
                 raise ProjectionError("known hand facts exceed the hand count")
 
-    def project(self, raw: dict, support: dict, knowledge: dict | None = None) -> dict:
-        """The viewer's observation. With `knowledge` (the history tracker's
+    def project(self, raw: dict, support: dict, knowledge: dict | None = None, *, native_kind: str) -> dict:
+        """The viewer's observation at a decision whose native candidates are of
+        the kind `native_kind`. With `knowledge` (the history tracker's
         view, profile known_cards:true) `known` carries every Section 6.7 fact,
         checked against the kernel's own library knowledge and the true hands."""
         failure = support.get("projection_error")
@@ -453,7 +485,14 @@ class KernelProjection:
                 "exile": [self.record(card) for card in projection["exile"] if card["stable"]["owner"] == native],
                 "command": [],
             }
-        output_stack = []
+        pending = engine_context.get("pending_cast")
+        if native_kind == "choose_spell_mode":
+            # The engine asks for the mode of every modal spell. It asks the same question for the two forms of a
+            # permanent card (omen, bestow), which are not modes (CR 700.2).
+            name, metadata = self.metadata_by_id[(pending["source"]["card_db_id"], 0)]
+            if {"instant", "sorcery"} & set(metadata["characteristics"]["types"]):
+                self.modal.add(name)
+        output_stack = []  # bottom first, as the engine lists it
         self.stack_refs = {}
         for item, instance in zip(stack, instances):
             stable = item["source"]
@@ -467,40 +506,43 @@ class KernelProjection:
                 ref = source
                 if ref is None:
                     raise ProjectionError("missing visible spell instance")
-                x_value = item["x_value"]
+                mode, x_value = item["mode_chosen"], item["x_value"]
                 cast_method = item.get("cast_method")
-                pending = engine_context.get("pending_cast")
                 if pending and pending.get("source") and native_key(pending["source"]) == native_key(stable):
+                    mode = pending.get("mode_chosen")
                     x_value = support.get("announcement_x_value", x_value)
                     cast_method = support.get("announcement_cast_method", cast_method)
                 characteristics = self.spell_characteristics(metadata, x_value, cast_method)
+                choices = self.spell_choices(name, metadata, mode, x_value, cast_method)
                 source = None
             else:
                 ref = {"object_id": self.ids[self.viewer].get(("stack", instance)), "card_name": name,
                        "owner_seat": self.seat(item["controller"]), "controller_seat": self.seat(item["controller"]), "zone": "stack"}
                 characteristics = None
+                # No ability of the compiled decks has modes or an X, and the engine writes 0 for both.
+                choices = {"modes": None, "x_value": item["x_value"] or None}
             kind = item["stack_item_kind"]
             self.stack_refs[instance] = deepcopy(ref)
             output_stack.append({**ref, "stack_kind": "triggered_ability" if kind == "madness_offer" else kind,
                                  "source": source, "face_down": False, "copy": item["is_copy"],
                                  "characteristics": characteristics,
                                  "targets": [self.target(target) for target in item["targets"]],
-                                 "divided": None, "modes": [item["mode_chosen"]],
-                                 "x_value": x_value if spell else item["x_value"], "text": None})
+                                 "divided": None, **choices, "text": None})
         for stable, name, pending in announcing:
             metadata = self.metadata(name)
             x_value = support.get("announcement_x_value")
-            characteristics = self.spell_characteristics(metadata, x_value, support.get("announcement_cast_method"))
+            cast_method = support.get("announcement_cast_method")
+            characteristics = self.spell_characteristics(metadata, x_value, cast_method)
             output_stack.append({**self.stable_ref(stable), "stack_kind": "spell", "source": None,
                 "face_down": False, "copy": False, "characteristics": characteristics,
                 "targets": [self.target(target) for target in pending.get("chosen_targets", [])],
-                "divided": None, "modes": [pending["mode_chosen"]] if "mode_chosen" in pending else None,
-                "x_value": x_value, "text": None})
-        output_stack.reverse()  # native bottom-first; protocol top-first
+                "divided": None, **self.spell_choices(name, metadata, pending.get("mode_chosen"), x_value, cast_method),
+                "text": None})
         result = {
-            "viewer": self.viewer, "turn": projection["turn"],
+            "viewer": self.viewer, "turn": self.game_turn(projection),
             "phase_step": PHASES.get(projection["phase"], projection["phase"]),
-            "active_seat": self.seat(projection["active_player"]), "priority_seat": self.seat(projection["priority_player"]),
+            "active_seat": self.seat(projection["active_player"]),
+            "priority_seat": self.priority_seat(projection, support, native_kind),
             "passed_seats": [self.seat(SEATS[index]) for index, passed in enumerate(projection["engine_context"]["priority_passes"]) if passed],
             "day_night": None, "players": [players[seat] for seat in SEATS], "stack": output_stack,
             "pending_triggers": None, "known": known,

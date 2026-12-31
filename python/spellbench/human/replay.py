@@ -48,10 +48,16 @@ def human_seat(rows: list[Mapping[str, Any]], decision_logs: Path | None = None)
 
 
 def decisions(rows: Iterable[Mapping[str, Any]]) -> Iterator[Mapping[str, Any]]:
+    """Every decision of a recorded game, read in the protocol's terms."""
+    starter = None
     for row in rows:
         message = row.get("message") or {}
+        if message.get("request_type") == "reset":
+            starter = (message.get("rules") or {}).get("starting_seat")
         if row.get("dir") == "engine_to_host" and message.get("response_type") == "decision":
-            yield message["seat_decision"]
+            made_by = message.get("provenance") or {}
+            engine = {"name": made_by.get("engine_name"), "version": made_by.get("engine_version")}
+            yield text.in_protocol_terms(message["seat_decision"], engine, starter)
 
 
 # -- what the human seat saw -----------------------------------------------------------------------------------

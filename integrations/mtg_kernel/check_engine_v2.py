@@ -28,6 +28,56 @@ def assert_no_native_identity(message):
         raise AssertionError(f"bot-facing message carries native identity: {', '.join(found)}")
 
 
+class ViewCheck:
+    """The views of one game against protocol v2, sections 6.2 and 6.5, from what the seats are sent and nothing else.
+
+    The turn number is odd exactly on the starting seat's turns (the catalog has no extra turns) and never falls. From
+    one view of a seat to its next, what stays on the stack keeps its order and what is new comes after it. A seat with
+    a priority decision holds priority, and no holder has passed. A spell shows the mode its caster picked. No other
+    object shows modes, and X only appears on a spell whose cost has it."""
+
+    def __init__(self, starting_seat, catalog):
+        self.starting_seat, self.cards = starting_seat, catalog["cards"]
+        self.turn, self.stacks, self.modal, self.picked = 0, {}, set(), {}
+
+    def check(self, decision):
+        view = decision["observation"]
+        turn, active, viewer, holder = (view[key] for key in ("turn", "active_seat", "viewer", "priority_seat"))
+        assert turn >= self.turn and (turn % 2 == 1) == (active == self.starting_seat), (
+            f"turn {turn} of {active} after turn {self.turn}, and {self.starting_seat} started")
+        self.turn = turn
+        stack = [entry["object_id"] for entry in view["stack"]]
+        stayed = [key for key in self.stacks.get(viewer, ()) if key in stack]
+        assert stack[:len(stayed)] == stayed, f"the stack {self.stacks[viewer]} became {stack}"
+        self.stacks[viewer] = stack
+        assert holder not in view["passed_seats"], f"{holder} holds priority after passing"
+        assert decision["context"]["kind"] != "priority" or holder == viewer, f"{viewer} acts while priority is with {holder}"
+        for entry in view["stack"]:
+            name, modes = entry["card_name"], entry["modes"]
+            asked = self.asked(decision) == entry["object_id"]
+            if asked and {"instant", "sorcery"} & set(entry["characteristics"]["types"]):
+                self.modal.add(name)  # the two forms of a permanent card are asked for in the same way, but are not modes
+            if name not in self.modal:
+                assert modes is None, f"{name} has no modes and shows modes {modes}"
+            elif not asked and (viewer, entry["object_id"]) in self.picked:
+                mode = self.picked[viewer, entry["object_id"]]
+                assert modes == [mode], f"{name} shows modes {modes} after mode {mode} was picked"
+            card = self.cards.get(name)
+            assert entry["x_value"] is None or entry["stack_kind"] == "spell" and (
+                card["x_count"] or any(form["x_count"] for form in card["spell_forms"].values())), f"{name} shows an X"
+
+    def answered(self, decision, candidate):
+        if self.asked(decision) is not None:
+            semantic = decision["candidates"][candidate]["semantic"]
+            self.picked[decision["observation"]["viewer"], self.asked(decision)] = semantic["mode_index"]
+
+    @staticmethod
+    def asked(decision):
+        """The object whose mode this decision asks for."""
+        semantic = decision["candidates"][0]["semantic"]
+        return semantic["source"]["object_id"] if semantic["kind"] == "choose_spell_mode" else None
+
+
 def check(executable, catalog, deck, first, extensions, *, diagnostics=None):
     peers = [NativePeer(executable), NativePeer(executable)]
     engines = [KernelEngine(peer, catalog) for peer in peers]
@@ -57,12 +107,15 @@ def check(executable, catalog, deck, first, extensions, *, diagnostics=None):
             "max_decisions": 2048, "max_steps": 4096})
         rng = random.Random(101)
         kinds = set()
+        views = ViewCheck(first, catalog)
         last_native = None
         while current["response_type"] == "decision":
             sd = validator.check(Decision.from_json(current))
+            views.check(sd)
             kinds.update(candidate["semantic"]["kind"] for candidate in sd["candidates"])
             candidate = rng.randrange(len(sd["candidates"]))
             validator.answered(sd, candidate)
+            views.answered(sd, candidate)
             last_native = engines[0].current
             current = exchange({"request_type": "step", "game_id": current["game_id"], "expected_step": current["step"],
                 "selection": {"candidate_id": candidate, "semantic_echo": sd["candidates"][candidate]["semantic"]}})
@@ -80,7 +133,7 @@ def check(executable, catalog, deck, first, extensions, *, diagnostics=None):
         return {"deck": deck, "first_seat": first, "extensions": extensions,
             "steps": current["step_count"], "groups": current["decision_count"], "outcome": current["outcome"],
             "decision_kinds": sorted(kinds), "replay_equal": True, "exact_retry_equal": True,
-            "trace_sha256": digest.hexdigest(), "model_requests": 0}
+            "views_follow_protocol": True, "trace_sha256": digest.hexdigest(), "model_requests": 0}
     finally:
         for peer in peers:
             peer.close()

@@ -37,6 +37,9 @@ from kernel_arrangement_v2 import (
 from kernel_order_v2 import TriggerOrder
 from kernel_selection_order_v2 import SelectionOrder, native_selection_order
 
+# 2.1.0: the stack is bottom first, the turn number counts both seats' turns, nobody holds priority while an object
+# resolves, and a spell shows modes and X only if it has them (protocol v2 sections 6.2 and 6.5).
+ENGINE_VERSION = "pauper-v2.1.0"
 FLAT = "x_kernel_flat_v4"
 PROPOSALS = "mtg-kernel-spellbench-completion-proposals/v1"
 PROPOSAL_ENCODING = "integer-rle-table/v1"
@@ -615,7 +618,7 @@ class KernelEngine:
         if native["response_type"] != "hello_ok":
             raise ProjectionError("native bridge did not handshake")
         identity = native["engine"]
-        identity = {**identity, "version": "pauper-v2.0.0", "source_revision": source_revision,
+        identity = {**identity, "version": ENGINE_VERSION, "source_revision": source_revision,
                     "rules_snapshot_id": identity["rules_snapshot_id"] + ":neutral-v2"}
         self.provenance = {"engine_name": identity["name"], "engine_version": identity["version"],
             "rules_snapshot_id": identity["rules_snapshot_id"], "card_pool_identity": identity["card_pool_identity"]}
@@ -1132,7 +1135,8 @@ class KernelEngine:
         support = self.current["extensions"]["x_kernel_v2_support"]
         knowledge = (self.history.knowledge(("p0", "p1").index(raw["acting_player"]))
                      if self.known_cards else None)
-        observation = self.projection.project(raw, support, knowledge)
+        observation = self.projection.project(raw, support, knowledge,
+                                              native_kind=self.current["candidates"][0]["semantic"]["kind"])
         actor = observation["viewer"]
         if self.buffer is None:
             if support.get("at_block_root") is True:

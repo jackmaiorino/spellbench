@@ -46,8 +46,8 @@ def adapter():
     return KernelProjection(catalog(), b"s"*32)
 
 
-def project(instance, value, **support):
-    return instance.project(value, {"stack_instances": [], **support})
+def project(instance, value, *, native_kind="pass", **support):
+    return instance.project(value, {"stack_instances": [], **support}, native_kind=native_kind)
 
 
 def test_private_counters_and_arena_allocations_do_not_change_first_view():
@@ -101,15 +101,39 @@ def test_same_source_abilities_keep_their_own_instance_ids():
     value["projection"]["battlefield"][0] = [permanent]
     value["own_hand"] = []
     value["projection"]["hand_counts"][0] = 0
-    value["projection"]["stack"] = [stack(permanent["stable"]), stack(permanent["stable"])]
+    entries = value["projection"]["stack"]
     instance = adapter()
-    first = project(instance, value, stack_instances=["11", "12"])["stack"]
-    assert first[0]["object_id"] != first[1]["object_id"]
+    entries.append(stack(permanent["stable"]))
+    alone, = project(instance, value, stack_instances=["11"])["stack"]
+    entries.append(stack(permanent["stable"]))
+    bottom, top = project(instance, value, stack_instances=["11", "12"])["stack"]
+    assert bottom["object_id"] == alone["object_id"] != top["object_id"]
+    entries.pop()  # the last entry resolves first
+    survivor, = project(instance, value, stack_instances=["11"])["stack"]
+    assert survivor["object_id"] == bottom["object_id"]
+    replacement, = project(instance, value, stack_instances=["13"])["stack"]
+    assert replacement["object_id"] not in {bottom["object_id"], top["object_id"]}
+
+
+def test_an_object_being_announced_is_the_last_stack_entry():
+    registry = catalog()
+    registry["cards"]["Forest"] = {**deepcopy(registry["cards"]["Island"]), "card_db_id": 1, "full_name": "Forest"}
+    value = raw()
+    permanent = card(zone="Battlefield")
+    value["projection"]["battlefield"][0] = [permanent]
     value["projection"]["stack"] = [stack(permanent["stable"])]
-    later = project(instance, value, stack_instances=["11"])["stack"]
-    assert later[0]["object_id"] == first[1]["object_id"]
-    replacement = project(instance, value, stack_instances=["13"])["stack"]
-    assert replacement[0]["object_id"] not in {item["object_id"] for item in first}
+    trigger = stack({**permanent["stable"], "card_db_id": 1})
+    trigger["stack_item_kind"] = "triggered_ability"
+    placed = project(KernelProjection(registry, b"s"*32), value, stack_instances=["11"],
+                     announcing_trigger={"instance": "12", "item": trigger})["stack"]
+    assert [entry["card_name"] for entry in placed] == ["Island", "Forest"]
+    # A spell whose card is on the stack before its item is.
+    spell = card(arena=7, zone="Stack", zcc=1)["stable"]
+    spell["card_db_id"] = 1
+    value["projection"]["engine_context"]["pending_cast"] = {"source": spell, "chosen_targets": [], "mode_chosen": None}
+    placed = project(KernelProjection(registry, b"s"*32), value, stack_instances=["11"],
+                     announcement_x_value=0, announcement_cast_method="normal")["stack"]
+    assert [entry["card_name"] for entry in placed] == ["Island", "Forest"]
 
 
 def test_departed_ability_source_becomes_null_without_reconnecting_to_new_incarnation():
@@ -225,6 +249,181 @@ def test_chosen_x_and_bestow_form_survive_announcement_and_stack_placement():
     placed = project(instance, value, stack_instances=["17"])["stack"][0]
     assert placed["object_id"] == announced["object_id"]
     assert placed["characteristics"] == announced["characteristics"]
+
+
+def holder(value, native_kind, *, first_seat="p0", **support):
+    instance = KernelProjection(catalog(), b"s"*32, first_seat=first_seat)
+    return project(instance, value, native_kind=native_kind, **support)["priority_seat"]
+
+
+@pytest.mark.parametrize("native_kind", ["pass", "play_land", "cast_spell", "activate_mana_ability", "activate_ability",
+                                     "plot_spell"])
+def test_a_seat_with_a_priority_action_holds_priority(native_kind):
+    assert holder(raw(), native_kind) == "p0"
+    assert holder(raw(), native_kind, first_seat="p1") == "p1"
+    value = raw()
+    value["projection"]["priority_player"] = "p1"  # in response, on the other seat's turn
+    assert holder(value, native_kind) == "p1"
+
+
+@pytest.mark.parametrize("native_kind", ["choose_attacker_inclusion", "choose_blocker_inclusion",  # turn-based actions
+                                     "discard", "order_triggers", "choose_target",
+                                     "choose_effect_target", "choose_option", "choose_boolean",
+                                     "choose_madness_cast", "choose_spell_copy_payment"])
+def test_nobody_holds_priority_outside_a_priority_action(native_kind):
+    """Combat, cleanup, putting triggers on the stack and every choice a resolving object asks for (section 6.2)."""
+    value = raw()
+    value["projection"]["stack"] = [stack(card(zone="Battlefield")["stable"])]
+    assert holder(value, native_kind, stack_instances=["11"]) is None
+
+
+def test_a_seat_keeps_priority_while_it_announces():
+    spell = card(arena=7, zone="Stack", zcc=1)["stable"]
+    value = raw()
+    context = value["projection"]["engine_context"]
+    context["pending_cast"] = {"source": spell, "chosen_targets": [], "mode_chosen": 0}
+    announced = {"announcement_x_value": 0, "announcement_cast_method": "normal"}
+    for native_kind in ("choose_target", "choose_cost_target", "discard", "choose_kicker"):
+        assert holder(value, native_kind, **announced) == "p0"
+    del context["pending_cast"]
+    context["pending_activation"] = {"source": card(zone="Battlefield")["stable"], "chosen_targets": []}
+    for native_kind in ("choose_target", "choose_cost_target", "discard"):
+        assert holder(value, native_kind) == "p0"
+
+
+def test_a_land_that_asks_for_a_colour_is_still_being_played():
+    land = card()["stable"]
+    value = raw()
+    value["projection"]["engine_context"]["pending_effect"] = {
+        "source": land, "controller": "p0",
+        "choice": {"choice_kind": "color", "legal_colors": ["U", "B"], "player": "p0", "structural_path": []}}
+    assert holder(value, "choose_color") == "p0"
+    # The same question from a resolving object.
+    value["projection"]["stack"] = [stack(card(zone="Battlefield")["stable"])]
+    assert holder(value, "choose_color", stack_instances=["11"], resolving_stack_instance="11") is None
+
+
+def test_a_madness_cast_belongs_to_the_resolving_trigger():
+    spell = card(arena=7, zone="Stack", zcc=1)["stable"]
+    value = raw()
+    value["projection"]["engine_context"]["pending_cast"] = {"source": spell, "chosen_targets": [], "mode_chosen": 0}
+    assert holder(value, "choose_target", announcement_x_value=0, announcement_cast_method="madness") is None
+
+
+@pytest.mark.parametrize("first_seat", ["p0", "p1"])
+def test_the_turn_number_counts_both_seats_turns(first_seat):
+    """The engine numbers rounds: its p0 starts, and both turns of a round carry one number."""
+    value = raw()
+    instance = KernelProjection(catalog(), b"s"*32, first_seat=first_seat)
+    second_seat = "p1" if first_seat == "p0" else "p0"
+    seen = []
+    for number, active in ((1, "p0"), (1, "p1"), (2, "p0"), (2, "p1"), (9, "p0")):
+        value["projection"].update(turn=number, active_player=active)
+        observation = project(instance, value)
+        seen.append((observation["turn"], observation["active_seat"]))
+    assert seen == [(1, first_seat), (2, second_seat), (3, first_seat), (4, second_seat), (17, first_seat)]
+
+
+def test_a_game_with_extra_turns_has_no_turn_number_here():
+    value = raw()
+    value["projection"]["turn_schedule"] = {"occurrence": 4}
+    with pytest.raises(module.ProjectionError, match="extra turn"):
+        project(adapter(), value)
+
+
+def spell_registry(name, **changes):
+    """The catalog plus one spell card with catalog id 1."""
+    registry = catalog()
+    spell = deepcopy(registry["cards"]["Island"])
+    spell.update(card_db_id=1, full_name=name)
+    spell["characteristics"].update(supertypes=[], subtypes=[], types=["instant"], colors=["white"], mana_value=2)
+    spell["characteristics"].update(changes.pop("characteristics", {}))
+    spell.update(changes)
+    registry["cards"][name] = spell
+    return registry
+
+
+def on_the_stack(value, arena, **changes):
+    """A spell of catalog id 1 as the engine lists it from its announcement on, with zero for every unmade choice."""
+    stable = card(arena=arena, zone="Stack", zcc=1)["stable"]
+    stable["card_db_id"] = 1
+    item = {**stack(stable), "stack_item_kind": "spell", "cast_method": "normal", **changes}
+    value["projection"]["stack"] = [item]
+    return stable, item
+
+
+def test_a_spell_without_modes_or_x_shows_neither():
+    value = raw()
+    on_the_stack(value, 42)
+    entry, = project(KernelProjection(spell_registry("Plain Spell"), b"s"*32), value, stack_instances=["41"])["stack"]
+    assert (entry["modes"], entry["x_value"]) == (None, None)
+
+
+def test_an_ability_shows_no_modes_and_no_x():
+    value = raw()
+    value["projection"]["stack"] = [stack(card(zone="Battlefield")["stable"])]
+    entry, = project(adapter(), value, stack_instances=["41"])["stack"]
+    assert (entry["modes"], entry["x_value"]) == (None, None)
+
+
+def test_a_modal_spell_shows_its_mode_from_the_choice_on():
+    instance = KernelProjection(spell_registry("Test Charm"), b"s"*32)
+    value = raw()
+    stable, item = on_the_stack(value, 42)
+    context = value["projection"]["engine_context"]
+    context["pending_cast"] = {"source": stable, "chosen_targets": [], "mode_chosen": None}
+    announced = {"stack_instances": ["41"], "announcement_x_value": 0, "announcement_cast_method": "normal"}
+    entry, = project(instance, value, native_kind="choose_spell_mode", **announced)["stack"]
+    assert entry["modes"] == []
+    # The item keeps mode 0 until the cast is complete; the announcement already knows the choice.
+    context["pending_cast"]["mode_chosen"] = 2
+    entry, = project(instance, value, native_kind="choose_target", **announced)["stack"]
+    assert entry["modes"] == [2]
+    context["pending_cast"] = None
+    item["mode_chosen"] = 2
+    entry, = project(instance, value, stack_instances=["41"])["stack"]
+    assert entry["modes"] == [2]
+    # Another copy of the card, cast with its first mode, seen by the other seat.
+    on_the_stack(value, 43)
+    value["acting_player"] = "p1"
+    value["own_hand"], value["projection"]["hand_counts"] = [], [0, 0]
+    entry, = project(instance, value, stack_instances=["44"])["stack"]
+    assert entry["modes"] == [0]
+
+
+@pytest.mark.parametrize("types", [["creature"], ["enchantment", "creature"]])
+def test_the_two_forms_of_a_permanent_card_are_not_modes(types):
+    """The engine asks for the omen or bestow form with the same question as for a mode (CR 700.2, 702.103, 720)."""
+    registry = spell_registry("Two Forms", characteristics={"types": types, "power": 1, "toughness": 1})
+    instance = KernelProjection(registry, b"s"*32)
+    value = raw()
+    stable, item = on_the_stack(value, 42)
+    context = value["projection"]["engine_context"]
+    context["pending_cast"] = {"source": stable, "chosen_targets": [], "mode_chosen": None}
+    entry, = project(instance, value, native_kind="choose_spell_mode", stack_instances=["41"],
+                     announcement_x_value=0, announcement_cast_method="normal")["stack"]
+    assert entry["modes"] is None
+    context["pending_cast"] = None
+    item["mode_chosen"] = 1
+    entry, = project(instance, value, stack_instances=["41"])["stack"]
+    assert entry["modes"] is None
+
+
+def test_x_is_absent_until_chosen_and_zero_is_a_choice():
+    instance = KernelProjection(spell_registry("X Spell", x_count=1), b"s"*32)
+    value = raw()
+    stable, item = on_the_stack(value, 42)
+    context = value["projection"]["engine_context"]
+    context["pending_cast"] = {"source": stable, "chosen_targets": [], "mode_chosen": 0}
+    entry, = project(instance, value, native_kind="choose_number", stack_instances=["41"],
+                     announcement_x_value=None, announcement_cast_method="normal")["stack"]
+    assert entry["x_value"] is None
+    context["pending_cast"] = None
+    entry, = project(instance, value, stack_instances=["41"])["stack"]
+    assert entry["x_value"] == 0 and type(entry["x_value"]) is int
+    item["x_value"] = 3
+    entry, = project(instance, value, stack_instances=["41"])["stack"]
+    assert entry["x_value"] == 3
 
 
 def test_historical_opponent_hand_knowledge_is_omitted_with_known_cards_false():
@@ -384,7 +583,7 @@ def test_spell_copy_target_choice_is_announced_by_its_public_copy_item(monkeypat
         "inherited_target": {"target_kind": "player", "player": "p0"}}
     support = {"stack_instances": ["4", "5"]}
     instance = adapter()
-    observation = instance.project(value, support)
+    observation = instance.project(value, support, native_kind="choose_target")
     copied = next(item for item in observation["stack"] if item["copy"])
     stable = module.normalized_zones(copy)
     semantic = {"kind": "choose_target", "remaining": 1, "target": {"player": "p1"}, "source": {

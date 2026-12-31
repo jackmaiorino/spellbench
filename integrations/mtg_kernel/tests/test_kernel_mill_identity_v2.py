@@ -380,6 +380,19 @@ def _classify_branch(ext_b64, limit, base_len, b64_u1, b64_u9, b64_g9):
     return "fallback"
 
 
+def _with_the_view_of_2_0_0(line):
+    """The answer with the fields that adapter 2.1.0 corrected put back. The digests were recorded before it, so they
+    still show that nothing else in these lines has changed."""
+    answer = json.loads(line)
+    observation = answer["seat_decision"]["observation"]
+    assert observation["priority_seat"] is None
+    observation["priority_seat"] = "p0"
+    for entry in observation["stack"]:
+        assert (entry["modes"], entry["x_value"]) == (None, None)
+        entry["modes"], entry["x_value"] = [0], 0
+    return wire.canonical_json_line(answer)
+
+
 def test_whole_library_mill_matches_recorded_baseline_step_by_step():
     """Every step of a 40-card whole-library mill matches origin/main byte-for-byte on every Python/zlib."""
     new_lines, new_term = _run_sequence(DeterministicMillPeer(40), MILL_40_PICKS, use_step=True, reference=False)
@@ -389,7 +402,8 @@ def test_whole_library_mill_matches_recorded_baseline_step_by_step():
     # compare step-by-step against the verbatim origin/main reference running on the same zlib.
     if getattr(zlib, "ZLIB_RUNTIME_VERSION", "") == "1.3.1" and getattr(zlib, "ZLIBNG_VERSION", None) is None:
         for idx, (line, expected_digest) in enumerate(zip(new_lines, MILL_40_BASELINE_STEP_DIGESTS)):
-            assert hashlib.sha256(line).hexdigest() == expected_digest, f"step {idx} diverged from baseline"
+            older = _with_the_view_of_2_0_0(line)
+            assert hashlib.sha256(older).hexdigest() == expected_digest, f"step {idx} diverged from baseline"
     else:
         ref_lines, ref_term = _run_sequence(DeterministicMillPeer(40), MILL_40_PICKS, use_step=True, reference=True)
         assert new_lines == ref_lines

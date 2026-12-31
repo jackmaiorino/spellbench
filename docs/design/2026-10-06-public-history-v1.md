@@ -42,7 +42,9 @@ game that enables it:
   since the event. Otherwise it is `null`, so an id never links a card across
   a zone change. The extension declares `native_ids: false`.
 - **No counters.** Events carry no index, step number, timestamp or global
-  counter. A turn number appears only in `turn_began`, which is public.
+  counter. A turn number appears only in `turn_began`, which is public. On
+  mtg-kernel it counts rounds, so both players' turns share a number: trained
+  networks read it that way. The observation's `turn` counts every turn.
 - **Order.** Order is the engine's commit order, so it reveals nothing beyond
   what the board already shows.
 

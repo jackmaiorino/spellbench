@@ -51,7 +51,9 @@ and `basilisk-3`. Both seats play the same deck in a game. The seven decks are
 Wildfire, Rally, Affinity, Elves, Burn, CawGates and Faeries. Spy can exceed
 the practice server's memory limit and is omitted. The server uses the public
 player versions of the models with the Pauper ladder's classic engine.
-A pair is a quick diagnostic. A few games give a noisy estimate of strength.
+Practice and the rated Pauper v3 board can [show the stack and the turn number
+differently](../integrations/mtg_kernel/README.md#what-a-bot-sees-by-engine-version):
+check `engine.version` in `game_start`. A pair is a quick diagnostic. A few games give a noisy estimate of strength.
 
 One session can have up to seven pairs. Each combination of opponent and
 deck costs one pair per repetition. Use `--suite` in place of deck names.

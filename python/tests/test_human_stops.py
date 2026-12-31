@@ -383,7 +383,7 @@ SPRITE_TRIGGER = {"object_id": "f63706a41e38131ccaf5916043ef8006", "card_name": 
                   "targets": [{"object": ref("abb46ced1c15074998629d1e6f693dca", "Grab the Prize", OPP, "stack")}]}
 GRAB_THE_PRIZE = {"object_id": "abb46ced1c15074998629d1e6f693dca", "card_name": "Grab the Prize", "owner_seat": "p1",
                   "controller_seat": "p1", "zone": "stack", "stack_kind": "spell", "source": None, "targets": []}
-RECORDED_STACK = [SPRITE_TRIGGER, GRAB_THE_PRIZE]  # top first, as the engine lists it
+RECORDED_STACK = [GRAB_THE_PRIZE, SPRITE_TRIGGER]  # the last entry resolves first
 ELDER = {"kind": "cast_spell", "source": ref("a642e2fe240c7902ca64326187f8cab1", "Humbling Elder", zone="hand"),
          "method": None}
 
@@ -403,10 +403,9 @@ def two_object(me: str, *, skip: str | None = None, real: bool = True, exhaust: 
     return hub, request
 
 
-def test_the_recorded_stack_is_top_first_and_has_one_object_of_each_seat() -> None:
-    assert [e["controller_seat"] for e in RECORDED_STACK] == ["p0", "p1"]
+def test_the_recorded_stack_has_one_object_of_each_seat() -> None:
+    assert [e["controller_seat"] for e in RECORDED_STACK] == ["p1", "p0"]
     assert text.stack_top(RECORDED_STACK) is SPRITE_TRIGGER
-    assert text.stack_bottom_first(RECORDED_STACK) == [GRAB_THE_PRIZE, SPRITE_TRIGGER]
 
 
 @pytest.mark.parametrize("real", [False, True])
