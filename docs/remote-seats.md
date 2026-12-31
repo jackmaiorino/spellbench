@@ -22,7 +22,7 @@ Before any protocol line, each side sends one handshake line. The relay sends `{
 
 ## Clocks and failures
 
-The host times the relay process, so network latency is charged to the seat's clock. Connecting and the TLS handshake count against `startup_ms`. If the endpoint is unreachable, refuses the seat, or drops mid-game, the relay exits. The host then records the same forfeit a crashed local bot gets (`transport_error`), and these availability losses count. There is no reconnect within a game.
+The host times the relay process, so network latency is charged to the seat's clock. Connecting and the TLS handshake count against `startup_ms`. If the endpoint is unreachable, refuses the seat, or drops mid-game, the relay exits. The host then records the same forfeit a crashed local bot gets (`transport_error`), and these availability losses count. There is no reconnect within a game. A drop counts at the request the host is waiting on or makes next. After the seat's last answer it changes nothing.
 
 ## For bot authors
 

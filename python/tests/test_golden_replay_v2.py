@@ -249,7 +249,8 @@ def replay_host(name: str) -> list[str]:
         if bot not in BOTS:
             raise ValueError(f"{name}: {seat}'s hello_ok names {bot!r}, not one of the goldens' bots")
         spec = BotSpec(name=bot, version=BOT_VERSION, type="subprocess", command=("recorded",))
-        seats[seat] = SubprocessDriver(spec, startup_ms=30_000, agent_factory=lambda peer=peer: AgentProcess(peer=peer))
+        seats[seat] = SubprocessDriver(spec, startup_ms=30_000, agent_factory=lambda peer=peer: AgentProcess(
+            peer=peer, clock_ns=lambda: 0))
     engine.hello()
     result = play_game(setup_from(rows), engine=engine, seats=seats, clock_ns=lambda: 0)
     lines = transcript.done()
