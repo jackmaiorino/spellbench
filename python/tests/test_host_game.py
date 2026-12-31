@@ -679,7 +679,56 @@ def test_the_charge_hook_gets_whole_milliseconds_rounded_up(monkeypatch: pytest.
     assert charged == [701] and type(charged[0]) is int
 
 
+def test_a_driver_that_measures_the_wait_itself_is_charged_that_and_no_more(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The host's own reading of an answer that came in time never costs the seat its bank or the game (spec 11.4)."""
+    charged: list[int] = []
+    monkeypatch.setattr(host_game._Game, "_charge", lambda self, seat, sd, elapsed_ms: charged.append(elapsed_ms))
+    now = [0]
+
+    class Measured(Seat):
+        waited_ns = 99_000_001
+
+        def choose(self, choose, *, timeout_s):
+            now[0] += 5_000_000_000                # what the host then takes for its own work
+            return super().choose(choose, timeout_s=timeout_s)
+
+    engine, _ = scripted(FIRST, STOP)
+    play_game(setup(), engine=engine, seats={"p0": Measured(), "p1": Seat()}, clock_ns=lambda: now[0])
+    assert charged == [100]
+
+
 # Starting both seats: classified failures, one judgment (R2-26), p0 first.
+
+
+def test_a_seat_is_prepared_before_its_start_is_timed() -> None:
+    """What the host checks before a launch, for example a bot's pinned files, is not the bot's start-up time."""
+    class Checked(Seat):
+        ready = False
+
+        def prepare(self) -> None:
+            time.sleep(0.3)                        # longer than the whole start allowance below
+            self.ready = True
+
+        def start(self, game_start, *, timeout_s):
+            assert self.ready
+            super().start(game_start, timeout_s=timeout_s)
+
+    engine, _ = scripted(FIRST, STOP)
+    result = play_game(setup(time_control=TimeControl(100, 100, 600000, 2000, 60000, 120000)), engine=engine,
+                       seats={"p0": Checked(), "p1": Checked()})
+    assert result.classification == "halted"       # by the scripted engine's stop, so both seats had started in time
+
+
+def test_a_failed_check_before_the_start_is_the_hosts_fault_and_starts_no_one() -> None:
+    class Changed(Seat):
+        def prepare(self) -> None:
+            raise RuntimeError("a pinned file changed")
+
+    engine, peer = scripted()
+    seats = {"p0": Seat(), "p1": Changed()}
+    with pytest.raises(RuntimeError, match="a pinned file changed"):
+        play_game(setup(), engine=engine, seats=seats)
+    assert not seats["p0"].received and not seats["p1"].received and len(peer.sent) == 1
 
 
 @pytest.mark.parametrize("fault", [RuntimeError("a driver bug"), TransportError("a raw transport error")], ids=["bug", "raw"])

@@ -379,7 +379,7 @@ GAMES: dict[str, _Game] = {
 def _driver(bot: _Bot, rows: _SeatRows) -> SubprocessDriver:
     spec = BotSpec(name=bot.name, version=BOT_VERSION, type="subprocess", command=("in-process",))
     return SubprocessDriver(spec, startup_ms=TIME_CONTROL.startup_ms, agent_factory=lambda: AgentProcess(
-        peer=RecordingPeer(bot.peer(), rows, "host_to_agent", "agent_to_host")))
+        peer=RecordingPeer(bot.peer(), rows, "host_to_agent", "agent_to_host"), clock_ns=lambda: 0))
 
 
 def _play(name: str, game: _Game) -> Golden:

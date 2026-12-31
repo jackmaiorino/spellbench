@@ -5,12 +5,13 @@ import sys
 
 import pytest
 
-from spellbench.arena import runner
+from spellbench.arena import drivers, runner
 from spellbench.arena.config import BotSpec
 from spellbench.arena.drivers import SubprocessDriver
 from spellbench.bench.pinning import PinningError, engine_files
 
 from arena_helpers import builtin, make_config, run
+from test_arena_drivers import START, InProcessBots
 
 
 def test_changed_declared_input_stops_before_engine_creation(tmp_path, monkeypatch):
@@ -33,6 +34,21 @@ def test_input_changed_after_driver_construction_stops_actual_agent_spawn(tmp_pa
     checkpoint.write_bytes(b"changed")
     with pytest.raises(PinningError, match="changed"):
         driver.start({}, timeout_s=1)
+
+
+def test_each_start_checks_its_files_once_and_prepare_does_it_ahead_of_time(tmp_path, monkeypatch):
+    files = engine_files([sys.executable])
+    checked = []
+    monkeypatch.setattr(drivers, "verify_files", lambda given: checked.append(tuple(given)))
+    driver = SubprocessDriver(BotSpec("minimal", "1.0.0", "subprocess", command=("unused",)), startup_ms=1000,
+                              launch_files=files, agent_factory=InProcessBots())
+    driver.prepare()
+    assert checked == [tuple(files)]
+    driver.start(START, timeout_s=5)
+    assert len(checked) == 1                       # not again while the bot's start is timed
+    driver.start(START, timeout_s=5)
+    assert len(checked) == 2                       # a later game never relies on an earlier check
+    driver.close()
 
 
 @pytest.mark.parametrize("change_after", [0, 1])

@@ -262,7 +262,7 @@ def play(name: str, golden: Golden, game: int, argv: list[str]) -> tuple[list[tu
             def factory(seat=seat):
                 session = BotSession(choose=golden.script.pick, name=bot_name, version=BOT_VERSION)
                 return AgentProcess(peer=RecordingPeer(InProcessBot(session), SeatRows(rows, seat),
-                                                       "host_to_agent", "agent_to_host"))
+                                                       "host_to_agent", "agent_to_host"), clock_ns=lambda: 0)
 
             seats[seat] = SubprocessDriver(spec, startup_ms=TIME_CONTROL.startup_ms, agent_factory=factory)
         result = play_game(setup, engine=engine, seats=seats, clock_ns=lambda: 0)

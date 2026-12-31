@@ -187,8 +187,9 @@ class _Game:
     def _start_both(self) -> dict[str, SeatFailure | None]:
         """Start both seats at once and judge both starts once (spec 11.4, 11.5; R2-26).
 
-        Both payloads are built first, so a setup the host cannot send raises here, before any
-        seat starts. Each ``start`` runs on its own thread, all joined by one shared deadline of
+        Both payloads are built and both drivers prepared first, so what the host cannot send or
+        finds changed raises here, before any seat starts and off the seats' clock. Each ``start``
+        runs on its own thread, all joined by one shared deadline of
         ``startup_ms + game_start_ms`` (a subprocess driver bounds its launch and ``hello`` by
         ``startup_ms``, then its ``game_start`` by ``game_start_ms``). The judgment is taken
         once, under a lock, from what the threads reported by then; a thread that reports
@@ -200,6 +201,10 @@ class _Game:
         """
         time_control = self.setup.time_control
         payloads = {seat: self._game_start_payload(seat) for seat in SEATS}
+        for seat in SEATS:
+            prepare = getattr(self.seats[seat], "prepare", None)
+            if prepare is not None:
+                prepare()
         lock = threading.Lock()
         reported: dict[str, BaseException | None] = {}
         judged = False
@@ -262,14 +267,14 @@ class _Game:
         except SeatFailure as failure:
             if failure.cause in _SILENCING_CAUSES:
                 # A timeout ran out the whole budget, the bank itself when the bank was the tighter limit.
-                self._spend(seat, max(budget_ms if failure.cause == "timeout" else 0, self._elapsed_ms(started_ns)))
+                self._spend(seat, max(budget_ms if failure.cause == "timeout" else 0, self._elapsed_ms(seat, started_ns)))
                 self._silence(seat)
                 return self._forfeit(seat, failure)
-            # Spec 11.4: a decision that exceeds its budget is a timeout, whatever came back. The peer's write and
-            # read are each bounded by the budget, so a malformed answer or an error envelope can arrive late too.
-            late = self._charge(seat, sd, self._elapsed_ms(started_ns))
+            # Spec 11.4: a decision that exceeds its budget is a timeout, whatever came back: a malformed answer or
+            # an error envelope can arrive late too.
+            late = self._charge(seat, sd, self._elapsed_ms(seat, started_ns))
             return late if late is not None else self._forfeit(seat, failure)
-        ruling = self._charge(seat, sd, self._elapsed_ms(started_ns))
+        ruling = self._charge(seat, sd, self._elapsed_ms(seat, started_ns))
         if ruling is not None:
             return ruling
         detail = _invalid_answer(sd, choice)
@@ -277,9 +282,11 @@ class _Game:
             return self._forfeit_for(seat, "invalid_selection", detail)
         return choice.candidate_id
 
-    def _elapsed_ms(self, started_ns: int) -> int:
-        """Wall time since ``started_ns`` in whole milliseconds, rounded up."""
-        return -(-(self.clock_ns() - started_ns) // 1_000_000)
+    def _elapsed_ms(self, seat: str, started_ns: int) -> int:
+        """The decision's time in whole milliseconds, rounded up: the driver's own measure of the wait for the answer
+        (spec 11.4), or the time since ``started_ns`` from a driver without one."""
+        waited_ns = getattr(self.seats[seat], "waited_ns", None)
+        return -(-(self.clock_ns() - started_ns if waited_ns is None else waited_ns) // 1_000_000)
 
     def _silence(self, seat: str) -> None:
         self.silenced.add(seat)

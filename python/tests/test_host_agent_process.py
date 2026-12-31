@@ -114,6 +114,88 @@ def test_failures_map_to_forfeit_causes_without_quoting_the_peer(response, cause
     assert "weights" not in caught.value.detail and "boom" not in caught.value.detail
 
 
+class TimedPeer(ScriptedPeer):
+    """A peer on a fake clock, in ms: each write takes ``write_ms`` and each answer arrives ``answer_ms`` later, within
+    the read budget it was last given."""
+
+    def __init__(self, responses, *, write_ms: int = 0, answer_ms: int = 0) -> None:
+        super().__init__(responses)
+        self.now_ms, self.write_ms, self.answer_ms, self.budget_s = 0, write_ms, answer_ms, None
+
+    def clock_ns(self) -> int:
+        return self.now_ms * 1_000_000
+
+    def set_timeout(self, timeout_s) -> None:
+        self.budget_s = timeout_s
+
+    def write_line(self, data: bytes) -> None:
+        super().write_line(data)
+        self.now_ms += self.write_ms
+
+    def read_line(self) -> bytes:
+        if self.budget_s is not None and self.answer_ms > round(self.budget_s * 1000):
+            self.now_ms += round(self.budget_s * 1000)
+            raise PeerTimeoutError("no line")
+        self.now_ms += self.answer_ms
+        return super().read_line()
+
+
+CHOICE = _answer(response_type="choice", request_id="r-1", selection={"candidate_id": 0})
+
+
+@pytest.mark.parametrize(("write_ms", "answer_ms", "in_time"), [(30, 60, True), (30, 70, True), (30, 80, False), (99, 2, False)])
+def test_writing_and_reading_share_one_budget(write_ms: int, answer_ms: int, in_time: bool) -> None:
+    peer = TimedPeer([HELLO, CHOICE])
+    agent = AgentProcess(peer=peer, startup_timeout_s=1, clock_ns=peer.clock_ns)
+    agent.hello()
+    peer.write_ms, peer.answer_ms = write_ms, answer_ms
+    if in_time:
+        assert agent.choose({}, timeout_s=0.1).candidate_id == 0
+        return
+    with pytest.raises(SeatFailure) as caught:
+        agent.choose({}, timeout_s=0.1)
+    assert (caught.value.cause, caught.value.detail) == ("timeout", "no answer to choose within 100 ms")
+
+
+def test_hello_has_what_startup_has_left_since_the_process_started() -> None:
+    """Spec 11.4: startup_ms bounds process start to hello_ok."""
+    for answer_ms, in_time in ((60, True), (61, False)):
+        peer = TimedPeer([HELLO], answer_ms=answer_ms)
+        agent = AgentProcess(peer=peer, startup_timeout_s=0.1, clock_ns=peer.clock_ns)
+        peer.now_ms += 40                           # the process runs while the host does something else
+        if in_time:
+            agent.hello()
+        else:
+            with pytest.raises(SeatFailure, match="timeout: no answer to hello within 100 ms"):
+                agent.hello()
+
+
+def test_the_wait_ends_when_the_line_arrives_and_excludes_the_hosts_own_work(monkeypatch) -> None:
+    """Spec 11.4: from sending choose to receiving the complete choice line."""
+    peer = TimedPeer([HELLO, CHOICE, b"not JSON", PeerTimeoutError("slow")])
+    agent = AgentProcess(peer=peer, startup_timeout_s=1, clock_ns=peer.clock_ns)
+    agent.hello()
+    dumps, loads = wire.canonical_json_dumps, wire.strict_json_loads
+
+    def slow_host(work):
+        def run(value):
+            peer.now_ms += 500
+            return work(value)
+        return run
+
+    monkeypatch.setattr(wire, "canonical_json_dumps", slow_host(dumps))
+    monkeypatch.setattr(wire, "strict_json_loads", slow_host(loads))
+    peer.write_ms, peer.answer_ms = 3, 96
+    agent.choose({}, timeout_s=0.1)
+    assert agent.waited_ns == 99_000_000
+    with pytest.raises(SeatFailure, match="malformed_response"):
+        agent.choose({}, timeout_s=0.1)
+    assert agent.waited_ns == 99_000_000            # a line came, so the host can still judge whether it was late
+    with pytest.raises(SeatFailure, match="timeout"):
+        agent.choose({}, timeout_s=0.1)
+    assert agent.waited_ns is None
+
+
 def test_a_bot_that_logs_to_stdout_before_hello_is_malformed_and_never_hangs(tmp_path) -> None:
     script = tmp_path / "noisy.py"
     script.write_text("import sys, time\nprint('Loading model...', flush=True)\ntime.sleep(60)\n", encoding="utf-8")
