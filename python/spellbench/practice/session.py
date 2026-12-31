@@ -220,6 +220,8 @@ class Practice:
             if existing is not None:
                 if plan != existing.plan:
                     raise Refusal("A session cannot change after it starts.")
+                if existing.end is not None:
+                    raise Refusal("Practice session expired or unknown.", 410)
                 return {"games": len(plan.pairs) * 2}
             if self._closed or self._reserved():
                 raise Refusal("Practice is paused. Please try again later.", 503)
