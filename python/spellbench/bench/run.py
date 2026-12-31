@@ -156,6 +156,8 @@ def qualification_play(config: TournamentConfig, *, games: Sequence[int] | None 
         if guard is not None:
             guard()
 
+    guards = None if job_storage is None and guard is None else check_guards
+
     def play(workers: int, positions: tuple[int, ...]) -> tuple[float, tuple[PlayedGame, ...]]:
         nonlocal trial_number, cleanup_confirmed
         engine_records.assert_current(recording)
@@ -184,8 +186,7 @@ def qualification_play(config: TournamentConfig, *, games: Sequence[int] | None 
             if outcome.diagnostics:
                 store.append_diagnostics(stored[0] / f"trial-{trial_number}-diagnostics.jsonl",
                                          outcome.row.game_id, outcome.diagnostics)
-            engine_records.collect(getattr(outcome, "record_directory", None), outcome.row,
-                                   guard=None if job_storage is None else job_storage.check)
+            engine_records.collect(getattr(outcome, "record_directory", None), outcome.row, guard=guards)
             write_seconds[outcome.row.game_index] = time.perf_counter() - started_write
             if on_game is not None:
                 on_game(outcome.row)
@@ -203,7 +204,7 @@ def qualification_play(config: TournamentConfig, *, games: Sequence[int] | None 
         result = runner.play_games(config, setups[0], [chosen[position] for position in positions],
                                    run_secret=secret, entries=entries, workers=workers, stop_on_violation=False,
                                    timed=True, on_outcome=record, launch_files=files,
-                                   guard=None if job_storage is None and guard is None else check_guards, recording=recording)
+                                   guard=guards, recording=recording)
         cleanup_confirmed = result.stopped != "aborted"
         pinning.verify_files(files)
         wall = time.perf_counter() - started

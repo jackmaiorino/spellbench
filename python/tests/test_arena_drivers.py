@@ -404,6 +404,49 @@ def test_a_bot_naming_another_entry_is_refused_before_game_start(name: str, vers
     assert bots.peers[0].closed                     # the failed start's process was tracked, so close() ended it
 
 
+def test_a_process_that_appears_after_the_seat_was_closed_is_ended_at_once() -> None:
+    """A slow launch can outlast the start limit. The game is lost by then, and nobody else would end the process."""
+    bots, launching, closed, failures = InProcessBots(), threading.Event(), threading.Event(), []
+
+    def slow_launch() -> AgentProcess:
+        launching.set()
+        assert closed.wait(10)
+        return bots()
+
+    driver = SubprocessDriver(BotSpec(name="minimal", version="1.0.0", type="subprocess", command=("unused",)),
+                              startup_ms=1_000, agent_factory=slow_launch)
+
+    def start() -> None:
+        try:
+            driver.start(START, timeout_s=5)
+        except SeatFailure as failure:
+            failures.append(failure.cause)
+
+    starting = threading.Thread(target=start)
+    starting.start()
+    assert launching.wait(10)
+    driver.close()
+    closed.set()
+    starting.join(10)
+    assert failures == ["timeout"] and bots.peers[0].closed and bots.peers[0].requests == []
+
+
+def test_a_seat_closed_while_its_previous_process_ends_starts_no_game() -> None:
+    bots = InProcessBots()
+    driver = served(bots)
+    driver.start(START, timeout_s=5)
+    end = bots.peers[0].close
+
+    def end_slowly() -> None:
+        driver.close()                              # the host gives up now, while start() is still busy here
+        end()
+
+    bots.peers[0].close = end_slowly
+    with pytest.raises(SeatFailure) as failure:
+        driver.start(START, timeout_s=5)
+    assert failure.value.cause == "timeout" and bots.peers[1].closed and bots.peers[1].requests == []
+
+
 def test_each_start_closes_the_previous_games_process() -> None:
     bots = InProcessBots()
     driver = served(bots)

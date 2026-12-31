@@ -22,6 +22,7 @@ import contextlib
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -209,9 +210,19 @@ def _pin_row_lock(directory: Path, timeout_s: float) -> Iterator[None]:
     would drop that citation; every write to a pin's row therefore holds this
     lock, across the script's load and its append. A lock older than
     ``LOCK_STALE_S`` was left by a crashed launch and is broken; waiting
-    longer than ``timeout_s`` for a live one is an error.
+    longer than ``timeout_s`` for a live one is an error. Only the launch
+    that holds ``<directory>.lock.breaking`` removes an old lock, and it
+    looks at the age again: another one may have removed it and taken its
+    own by then. For the same reason a launch removes only a lock that is
+    still its own at the end.
     """
+    owner = f"{os.getpid()} {secrets.token_hex(8)}"
     lock = directory.with_name(directory.name + ".lock")
+    breaking = lock.with_name(lock.name + ".breaking")
+
+    def abandoned() -> bool:
+        return time.time() - lock.stat().st_mtime > LOCK_STALE_S
+
     deadline = time.monotonic() + timeout_s
     while True:
         try:
@@ -220,22 +231,28 @@ def _pin_row_lock(directory: Path, timeout_s: float) -> Iterator[None]:
             break
         except FileExistsError:
             with contextlib.suppress(OSError):
-                if time.time() - lock.stat().st_mtime > LOCK_STALE_S:
-                    lock.unlink()
+                if abandoned():
+                    os.close(os.open(breaking, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+                    try:
+                        if abandoned():
+                            lock.unlink()
+                    finally:
+                        breaking.unlink()
                     continue
             if time.monotonic() >= deadline:
-                raise PinningError(f"the catalog lock {lock} is still held after {timeout_s:g} s; "
-                                   "delete it if no launch is registering this pin") from None
+                raise PinningError(f"the catalog lock {lock} is still held after {timeout_s:g} s; delete it (and "
+                                   f"{breaking.name}, if it is there) if no launch is registering this pin") from None
             time.sleep(0.05)
         except OSError as exc:
             raise PinningError(f"cannot take the catalog lock {lock}: {exc}") from exc
     try:
-        os.write(descriptor, str(os.getpid()).encode("ascii"))
+        os.write(descriptor, owner.encode("ascii"))
         os.close(descriptor)
         yield
     finally:
         with contextlib.suppress(OSError):
-            lock.unlink()
+            if lock.read_bytes() == owner.encode("ascii"):
+                lock.unlink()
 
 
 def register_pins(

@@ -172,6 +172,8 @@ class SubprocessDriver:
         self._launch_files = tuple(launch_files)
         self._checked = False                # prepare() checked the files for the coming start
         self._agent: AgentProcess | None = None
+        self._lock = threading.Lock()        # the host can close the seat while start() still launches the process
+        self._closes = 0
 
     @property
     def waited_ns(self) -> int | None:
@@ -190,7 +192,7 @@ class SubprocessDriver:
         A process that cannot be started forfeits ``transport_error`` (spec 11.4); every later
         failure is already a ``SeatFailure`` from ``AgentProcess`` and propagates unchanged.
         """
-        self.close()
+        closes = self._end()
         if not self._checked:
             self.prepare()
         self._checked = False
@@ -202,7 +204,13 @@ class SubprocessDriver:
             )
         except TransportError as exc:  # the spawn only: an empty command, a config bug, still raises ValueError
             raise SeatFailure("transport_error", "the bot process could not be started", diagnostic=str(exc)) from exc
-        self._agent = agent  # tracked before hello(), so close() can end a process whose start failed
+        with self._lock:
+            late = self._closes != closes
+            if not late:
+                self._agent = agent  # tracked before hello(), so close() can end a process whose start failed
+        if late:
+            agent.close()
+            raise SeatFailure("timeout", "the seat was closed before its process had started")
         hello = agent.hello()
         if hello.bot.name != self._spec.name or hello.bot.version != self._spec.version:
             raise SeatFailure(
@@ -223,10 +231,19 @@ class SubprocessDriver:
             self._agent.game_over(game_over, timeout_s=timeout_s)
 
     def close(self) -> None:
-        """Idempotent: safe to call after a failed start, or more than once."""
-        if self._agent is not None:
-            self._agent.close()
-            self._agent = None
+        """Idempotent: safe to call after a failed start, or more than once. A start that is under way fails then and
+        ends its process itself as soon as there is one."""
+        self._end()
+
+    def _end(self) -> int:
+        """End the process there is, and return how many times this was asked for until now."""
+        with self._lock:
+            self._closes += 1
+            closes = self._closes
+            agent, self._agent = self._agent, None
+        if agent is not None:
+            agent.close()
+        return closes
 
 
 def make_driver(spec: BotSpec, time_control: TimeControl, *, launch_files: Sequence[EngineFile] = ()) -> SeatDriver:

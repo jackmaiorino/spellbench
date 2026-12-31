@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -15,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from spellbench.bench import pinning
 from spellbench.bench.pinning import (
     CITED_BY, CLOSURE_STATUS, PinningError, engine_files, pin_and_register, pin_files, pinned_command, register_pins,
     register_tree, resolve_command, verify_files, verify_pins,
@@ -356,6 +358,49 @@ def test_a_held_catalog_lock_bounds_the_wait_and_a_stale_one_is_broken(tmp_path:
     os.utime(lock, (an_hour_ago, an_hour_ago))  # left by a launch that crashed an hour ago
     register_pins(script, [directory], owner="o", purpose="p", doc="d", regen="r", cited_by="x run r")
     assert not lock.exists() and [call[0] for call in _calls(log)] == ["show", "add"]
+
+
+def test_an_abandoned_lock_is_never_taken_by_two_launches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Both find it at the same time: the second comes while the first is about to remove it."""
+    directory = tmp_path / "abc"
+    lock = tmp_path / "abc.lock"
+    lock.write_text("4242", encoding="utf-8")
+    an_hour_ago = time.time() - 3600
+    os.utime(lock, (an_hour_ago, an_hour_ago))
+    unlink, rivals = Path.unlink, []
+
+    def unlink_late(path: Path, *args, **kwargs) -> None:
+        if path == lock and not rivals:
+            rivals.append(pinning._pin_row_lock(directory, 0.0))
+            with contextlib.suppress(PinningError):
+                rivals[0].__enter__()
+                rivals.append("holds the lock")
+        unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", unlink_late)
+    with pinning._pin_row_lock(directory, 0.5):
+        assert rivals[1:] == []
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_launch_leaves_a_lock_alone_that_another_one_took_over(tmp_path: Path) -> None:
+    """This computer slept for longer than a lock may last, and another launch rightly took it for abandoned."""
+    lock = tmp_path / "abc.lock"
+    with pinning._pin_row_lock(tmp_path / "abc", 0.5):
+        lock.unlink()
+        lock.write_text("another launch", encoding="utf-8")
+    assert lock.read_text(encoding="utf-8") == "another launch"
+
+
+def test_a_crash_while_an_abandoned_lock_is_removed_is_named_to_the_next_launch(tmp_path: Path) -> None:
+    lock, breaking = tmp_path / "abc.lock", tmp_path / "abc.lock.breaking"
+    for path in (lock, breaking):
+        path.touch()
+        os.utime(path, (time.time() - 3600,) * 2)
+    with pytest.raises(PinningError, match=r"delete it \(and abc\.lock\.breaking"):
+        with pinning._pin_row_lock(tmp_path / "abc", 0.1):
+            pass
+    assert lock.exists() and breaking.exists()
 
 
 def test_registration_uses_the_catalog_statuses_and_pins_freeze_at_closure(tmp_path: Path) -> None:

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
+import io
 import json
 import os
 import platform
@@ -19,6 +21,7 @@ from spellbench.arena import cli, config as config_module, drivers, leaderboard,
 from spellbench.arena.config import DEFAULT_TIME_CONTROL, TournamentConfig
 from spellbench.arena.machine import usable_cpus
 from spellbench.arena.throughput import MachineFacts, PlayedGame, plan_allocation
+from spellbench.arena.validate import validate_tournament_dir
 from spellbench.errors import ValidationError
 from spellbench.run_secret import RunSecret
 
@@ -441,6 +444,53 @@ def test_a_ctrl_c_while_a_game_is_recorded_keeps_the_ledger_and_the_manifest_in_
     document = manifest(directory)
     assert document["run"]["status"] == "aborted"
     assert len(ledger_rows(directory)) == document["games"]["total"] == 2                          # R3-13
+
+
+def test_a_row_that_does_not_reach_the_disk_is_taken_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The manifest counts the rows that were stored, so the ledger must not hold one more."""
+    directory = tmp_path / "t"
+    ledger, fsync = directory / store.LEDGER_NAME, os.fsync
+
+    def full_disk(descriptor: int) -> None:
+        if ledger.exists() and os.path.samestat(os.fstat(descriptor), ledger.stat()):
+            if ledger.read_bytes().count(b"\n") == 2:
+                raise OSError(errno.ENOSPC, "No space left on device")
+        fsync(descriptor)
+
+    monkeypatch.setattr(os, "fsync", full_disk)
+    with pytest.raises(OSError, match="No space left"):
+        run(make_config(directory, BOTS[:2], pairs=2, include_self_play=False))
+    assert manifest(directory)["run"]["status"] == "aborted"
+    assert len(ledger_rows(directory)) == manifest(directory)["games"]["total"] == 1
+    assert validate_tournament_dir(directory) == []
+
+
+class _Disk(io.FileIO):
+    """Takes seven bytes at a time, and refuses to shorten a file."""
+
+    def write(self, data) -> int:
+        return super().write(data[:7])
+
+    def truncate(self, size=None) -> int:
+        raise OSError(errno.EIO, "the disk is gone")
+
+
+def test_a_row_that_the_disk_takes_in_pieces_is_whole_and_one_that_stays_is_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(store, "open", lambda path, mode, buffering: _Disk(path, mode), raising=False)
+    path = tmp_path / store.LEDGER_NAME
+    for game in range(2):
+        store.append_ledger_row(path, {"game": game, "text": "x" * 50})
+    assert [json.loads(line)["game"] for line in path.read_bytes().splitlines()] == [0, 1]
+
+    def full(descriptor: int) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(os, "fsync", full)
+    with pytest.raises(OSError, match="No space left") as failure:
+        store.append_ledger_row(path, {"game": 2})
+    assert len(failure.value.__notes__) == 1 and "the disk is gone" in failure.value.__notes__[0]
 
 
 def test_a_ctrl_c_before_the_first_game_still_publishes_the_committed_run(

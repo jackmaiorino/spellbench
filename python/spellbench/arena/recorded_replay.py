@@ -12,6 +12,7 @@ from pathlib import Path
 from .. import wire
 from ..conformance import _engine_exchanges, replay_engine_transcript
 from ..digests import GameDigest, deck_id
+from ..errors import MalformedJsonError
 from ..messages import EngineIdentity
 from ..run_secret import RunSecret
 from . import engine_records
@@ -23,6 +24,17 @@ def _checked(path: Path, digest: str) -> bytes:
     if hashlib.sha256(payload).hexdigest() != digest:
         raise ValueError(f"recorded replay input changed: {path.name}")
     return payload
+
+
+def _chained(answer: dict | str) -> dict | None:
+    """What the host chained for this answer (``host/game.py``): the record keeps a line as text when it was no message,
+    and then the host found no answer in it."""
+    if isinstance(answer, dict):
+        return answer
+    try:
+        return wire.strict_json_loads(answer)
+    except MalformedJsonError:
+        return None
 
 
 def check_exchanges(path: Path, row: LedgerRow, secret: RunSecret) -> int:
@@ -55,13 +67,14 @@ def check_exchanges(path: Path, row: LedgerRow, secret: RunSecret) -> int:
         elif deck.get("catalog_id") != recorded.catalog_id:
             raise ValueError("recorded reset catalog differs from ledger")
     digest = GameDigest(reset)
-    digest.add_response(answer)
+    if _chained(answer) is not None:
+        digest.add_response(_chained(answer))
     steps, last = 0, None
     for _, request, _, response in exchanges[2:]:
         if (not isinstance(request, dict) or request.get("request_type") != "step"
                 or request.get("game_id") != row.game_id):
             raise ValueError("recorded game contains an unexpected request")
-        digest.add_step(request, response)
+        digest.add_step(request, _chained(response))
         key = wire.canonical_json_dumps(request)
         if key != last:
             steps += 1

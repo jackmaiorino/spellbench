@@ -151,6 +151,65 @@ def recording(tmp_path):
     record.close()
 
 
+AT_THE_LIMIT = b'{"response_type":"decision","x":' + b"[" * 63 + b"]" * 63 + b"}"  # valid, and 65 levels in a row
+
+
+@pytest.mark.parametrize("line", [b'{"response_type": "decision",', b'"text"', b"\xff\xfe not JSON", AT_THE_LIMIT,
+                                  b"\0" * 1_000_000], ids=["cut", "no object", "no UTF-8", "64 levels", "a million NULs"])
+def test_a_broken_engine_answer_ends_a_recorded_game_like_any_other(recording, line):
+    """The recorder must not judge the line: the host does, and its ruling enters the game's digest."""
+    from test_host_game import FIRST, Seat, play_game, scripted, setup
+
+    record, _, _ = recording
+    record.data = {**record.data, "per_game_cap_bytes": 1_000_000}
+    plain = play_game(setup(), engine=scripted(FIRST, line)[0], seats={"p0": Seat(), "p1": Seat()})
+    engine, peer = scripted(FIRST, line)
+    peer.set_timeout, peer.stderr_text = lambda seconds: None, lambda: ""  # a process's peer has both
+    engine._peer = engine_records.RecordPeer(peer, record)
+    recorded = play_game(setup(), engine=engine, seats={"p0": Seat(), "p1": Seat()})
+    assert recorded == plain and plain.classification == "halted"
+    record.close()
+    last = json.loads(record.path.read_bytes().splitlines()[-1])
+    assert last["dir"] == "engine_to_host" and last["message"] == line[:65_536].decode("utf-8", errors="replace")
+
+
+@pytest.mark.parametrize("mode", ["garbage-json", "deep-json", "error-on-step"])
+def test_the_record_of_a_game_that_a_broken_answer_ended_matches_its_ledger_row(tmp_path, collector, mode):
+    """The host found no message in the line and chained no answer, so the check of the record may not either."""
+    from arena_helpers import HOSTILE_ENGINE, TEST_RUN_SECRET, builtin, make_config
+    from spellbench.arena import recorded_replay, runner
+    from spellbench.arena.config import TournamentConfig
+    from spellbench.arena.schedule import preflight, schedule
+
+    config = TournamentConfig.from_json(make_config(tmp_path / "run", [builtin("uniform"), builtin("heuristic")], pairs=1,
+                                                   include_self_play=False, engine=HOSTILE_ENGINE, engine_args=(mode,)))
+    data = {"schema": "spellbench-engine-recording/v1", "root": str(tmp_path / "hot"), "cold_source": str(tmp_path / "cold"),
+            "recovery": str(tmp_path / "recovery"), "per_game_cap_bytes": 2**20, "collection_timeout_seconds": 1}
+    entries = {entry.name: entry for entry in runner.registry_entries(config, config)}
+
+    def collected(outcome):
+        directory = Path(outcome.record_directory)
+        engine_records.put(directory / "COLLECTED.json", collector.preserve(directory, data))
+        engine_records.collect(directory, outcome.row)
+
+    result = runner.play_games(config, preflight(config, TEST_RUN_SECRET), schedule(config, TEST_RUN_SECRET)[:1],
+                               run_secret=TEST_RUN_SECRET, entries=entries, workers=1, timed=True, recording=data,
+                               on_outcome=collected)
+    assert result.error is None
+    outcome, = result.outcomes
+    assert outcome.row.classification == "halted"
+    path = tmp_path / "cold" / Path(outcome.record_directory).name / "engine.jsonl"
+    assert recorded_replay.check_exchanges(path, outcome.row, TEST_RUN_SECRET) == 3
+
+
+def test_the_play_logs_reader_skips_a_line_that_was_no_message():
+    from spellbench.human import replay
+
+    text = {"dir": "engine_to_host", "message": "not JSON"}
+    reset = {"dir": "host_to_engine", "message": {"request_type": "reset", "game_id": "g-1"}}
+    assert replay.human_seat([text, reset]) is None and list(replay.decisions([reset, text])) == []
+
+
 def acknowledge(directory):
     """Act as the external collector: copy and verify both destinations first."""
     ready_path = directory / "READY.json"

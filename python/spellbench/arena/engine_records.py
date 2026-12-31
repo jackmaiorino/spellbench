@@ -13,6 +13,7 @@ import re
 from pathlib import Path
 
 from .. import wire
+from ..errors import MalformedJsonError, ValidationError
 from ..paths import is_link
 
 CONFIG_ENV = "SPELLBENCH_ENGINE_RECORDING"
@@ -128,7 +129,13 @@ class EngineRecord:
     def write(self, direction, payload):
         if self.truncated_at is not None:
             return
-        line = wire.canonical_json_dumps({"dir": direction, "message": wire.strict_json_loads(payload)}) + b"\n"
+        try:
+            line = wire.canonical_json_dumps({"dir": direction, "message": wire.strict_json_loads(payload)}) + b"\n"
+        except (MalformedJsonError, ValidationError):
+            # No message, or one nested so deeply that a row cannot hold it. The host judges the line. The record keeps
+            # its text, as a golden does, but no more than this: control characters take six bytes each here.
+            text = payload[:65_536].decode("utf-8", errors="replace")
+            line = wire.canonical_json_dumps({"dir": direction, "message": text}) + b"\n"
         if self.bytes + len(line) > self.data["per_game_cap_bytes"]:
             if self.data.get("on_cap") != "truncate":
                 raise ValueError("operator engine transcript exceeded its declared per-game byte cap")
