@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import pickle
 import subprocess
 import sys
@@ -13,7 +14,7 @@ from dataclasses import asdict, replace
 
 import pytest
 
-from arena_helpers import BOT_HOSTILE, TEST_RUN_SECRET, TESTS_DIR, builtin, hostile_bot, make_config
+from arena_helpers import BOT_HOSTILE, MINIMAL_BOT, TEST_RUN_SECRET, TESTS_DIR, builtin, hostile_bot, make_config
 from spellbench import wire
 from spellbench.arena.config import TournamentConfig
 from spellbench.arena.schedule import schedule
@@ -21,6 +22,8 @@ from spellbench.errors import LineTooLongError, MalformedJsonError, PeerTimeoutE
 from spellbench.practice import board as practice_board
 from spellbench.practice.board import DEFAULT_OPPONENT, OPPONENTS, practice_config, prepare
 from spellbench.practice.play import StdioPeer, play
+from spellbench.practice.session import Limits, Plan, Session
+from spellbench.practice.worker import Worker
 
 BENCHMARK = TESTS_DIR.parents[1] / "benchmarks" / "pauper-ladder-v3"
 ONE_LAND = [sys.executable, str(TESTS_DIR / "bot_one_land.py")]
@@ -191,6 +194,25 @@ def test_child_uses_only_protocol_lines_on_its_pipes(tmp_path, board):
     assert json.loads(result.read_bytes()) == asdict(expected)
 
 
+def test_a_guest_that_does_not_start_has_lost_although_our_bot_still_starts(board):
+    """The guest is gone at once. Its loss counts, however long the other seat's start takes."""
+    slow = "import runpy, sys, time; time.sleep(3); sys.argv[0] = r'{0}'; runpy.run_path(r'{0}', run_name='__main__')"
+    ours = replace(board.config.bots[1], name="minimal", version="1.0.0", type="subprocess", owner="spellbench",
+                   command=(sys.executable, "-c", slow.format(MINIMAL_BOT)))
+    slowly = replace(board, config=replace(board.config, bots=(board.config.bots[0], ours)))
+    session = Session(Plan("one-land", "1.0.0", (("minimal", "Burn"),)), "192.0.2.1", Limits(poll_s=5))
+
+    def guest():
+        turn = session.exchange({"seq": 0, "answer": None}, 0)
+        session.exchange({"seq": turn["seq"], "answer": None}, 0)
+
+    client = threading.Thread(target=guest, daemon=True)
+    client.start()
+    result = Worker()(session, slowly, 1, "Burn", TEST_RUN_SECRET)
+    client.join(timeout=10)
+    assert (result.result, result.reason) == ("lost", "your bot stopped")
+
+
 def test_child_exits_when_the_pipe_stays_open_without_an_answer(tmp_path, board):
     job, result = tmp_path / "job", tmp_path / "result"
     clocks = replace(board.config.time_control, game_start_ms=250)
@@ -233,6 +255,21 @@ def test_stdio_notes_when_the_guests_line_came_in():
     assert peer.arrived_ns is None
     peer.read_line()
     assert before <= peer.arrived_ns <= time.monotonic_ns()
+
+
+def test_stdio_reads_an_answer_that_came_in_while_the_host_stalled():
+    """The guest answered in time. That the host looks only once the time is up is not the guest's fault."""
+    here, guest = os.pipe()
+    with open(here, "rb") as stdin, open(guest, "wb") as pipe:
+        peer = StdioPeer(stdin, io.BytesIO())
+        peer.set_timeout(60)
+        peer.write_line(b"question")
+        pipe.write(b"answer\n")
+        pipe.flush()
+        time.sleep(0.5)
+        asked = time.monotonic_ns()
+        peer.set_timeout(0)
+        assert peer.read_line() == b"answer" and peer.arrived_ns < asked
 
 
 @pytest.mark.parametrize("read", [True, False])

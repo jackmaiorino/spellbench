@@ -22,7 +22,7 @@ from spellbench.arena import cli
 from spellbench.arena.config import TournamentConfig
 from spellbench.practice.board import prepare
 from spellbench.practice.reports import Reports
-from spellbench.practice.service import Application, local_server
+from spellbench.practice.service import MAX_BODY, Application, local_server
 from spellbench.practice.session import Practice
 from spellbench.practice.worker import Worker
 
@@ -211,6 +211,33 @@ def test_client_retries_identical_answer_and_bounds_decompression(monkeypatch):
         response.status = 302
         with pytest.raises(ValueError, match="Redirect refused"):
             server.request("start", {})
+
+
+def _echo(text):
+    """A bot that answers every request with ``text``."""
+    return [sys.executable, "-c", f"import sys\nfor _ in sys.stdin.buffer: sys.stdout.buffer.write({text!r}.encode() "
+                                  "+ b'\\n'); sys.stdout.buffer.flush()"]
+
+
+def test_a_long_answer_outside_ascii_fits_into_a_request():
+    """Written as six-character escapes, it would be three times as long as the server's limit allows for."""
+    answer = '{"note":"' + "é" * (client.ANSWER_LIMIT // 2 - 100) + '"}'
+    with closing(client.Server("https://practice.example.org")) as server:
+        server.conn = Mock()
+        server.conn.request.side_effect = OSError("sent")
+        with pytest.raises(OSError, match="sent"):
+            server.request("exchange", {"seq": 1, "answer": answer}, "f" * 64)
+        body = server.conn.request.call_args.args[2]
+    assert len(body) <= MAX_BODY and json.loads(body)["answer"] == answer
+
+
+def test_an_answer_too_long_to_send_is_the_bots_failure_and_not_the_sessions():
+    assert client.REQUEST_LIMIT == MAX_BODY
+    with closing(client.Bot(_echo("x" * 1000))) as bot:
+        assert bot.answer(client.HELLO) == "x" * 1000
+    program = [sys.executable, "-c", "import sys; sys.stdin.readline(); print(chr(1) * 100000, flush=True)"]  # six bytes each
+    with closing(client.Bot(program)) as bot, pytest.raises(ValueError, match="too long to send"):
+        bot.answer(client.HELLO)
 
 
 def test_cancellation_reports_completed_games_without_issuing_a_receipt(tmp_path, monkeypatch, capsys):

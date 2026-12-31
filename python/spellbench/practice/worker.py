@@ -5,7 +5,8 @@ from __future__ import annotations
 import pickle
 import sys
 import tempfile
-from contextlib import contextmanager
+import time
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Iterator
 
@@ -41,6 +42,19 @@ class Worker:
             if self.group:
                 (self.group / "cgroup.kill").write_text("1")
 
+    @staticmethod
+    def _adjudicate(child: wire.SubprocessPeer, session: Session, board: Board) -> None:
+        """The guest gave no answer. Tell the child by closing its input, and let it finish judging the game: the
+        guest's loss counts only once our own bot has started too. The limit keeps one game from blocking the worker."""
+        with suppress(OSError):
+            child._proc.stdin.close()
+        clocks = board.config.time_control
+        deadline = time.monotonic() + (clocks.startup_ms + clocks.game_start_ms) / 1000 + 10
+        while child._proc.poll() is None and time.monotonic() < deadline:
+            if session.stopped():
+                raise Ended
+            time.sleep(0.05)
+
     def __call__(self, session: Session, board: Board, game: int, deck: str, secret: RunSecret) -> PracticeResult:
         kwargs = dict(board=board, game=game, deck=deck, name=session.plan.name,
                       version=session.plan.version, secret=secret)
@@ -60,7 +74,8 @@ class Worker:
                         answer = session.send("turn", game, line=line.decode("utf-8"),
                                               child_done=lambda: child._proc.poll() is not None)
                         if answer is None:
-                            break  # Closing stdin lets the host adjudicate the missing answer.
+                            self._adjudicate(child, session, board)
+                            break
                         child.set_timeout(5)
                         child.write_line(answer.encode("utf-8"))
                     else:
