@@ -57,6 +57,36 @@ when that move won twice: in 4 sampled worlds, then again in up to 24 fresh ones
   `s4a-paired-serve`. The bot starts only if that process reports the entrant
   file's rule and the scorer's network.
 
+## What a bot sees, by engine version
+
+`engine.version` in `game_start` names the adapter's view of the game. Since
+`pauper-v2.1.0` it follows protocol v2, sections 6.2 and 6.5. `pauper-v2.0.0`
+departs from it in four places:
+
+| Field | `pauper-v2.0.0` | Protocol v2 and `pauper-v2.1.0` |
+|---|---|---|
+| `stack` | top first | bottom first, the last entry resolves next |
+| `turn` | counts rounds, so both players' turns share a number | counts every player's turn |
+| `priority_seat` | names a seat even while nobody has priority, for example as a spell resolves | null then |
+| `modes`, `x_value` | `[0]` and 0 for an object without modes or X, and `[0]` for a modal spell until its targets are chosen | null without modes or X, and the mode as soon as it is picked |
+
+- **Which boards:** every rated result up to `pauper-ladder-v3` used 2.0.0, and
+  v3 keeps it for later entries. `pauper-ladder-v4` pins the current adapter. A
+  practice server runs the adapter of the revision it was installed from.
+- **Which bots:** `gorge-ar8` and `magezero-policy` read these fields, so their
+  v3 ratings include any effect of the old view. Its size is unknown.
+  `gorge-td92-400p-gen2` plays from the same view; how it reads the stack is not
+  known here. The kernel's own networks read `x_kernel_flat_v4`, and `uniform`
+  and `heuristic` use none of the four.
+- **For both:** a bot that enters v3 can reverse `stack` when the version is
+  `pauper-v2.0.0`.
+
+The London engine for human play has the same change at
+`pauper-london-human-v1.1`, and the two opt-in reveal engines at
+`pauper-reveal-v3.1.0` and `pauper-reveal-search-v4.1.0`. `turn_began` events
+of `x_public_history_v1` still count rounds, because trained networks read
+them.
+
 ## Engine pins
 
 `pauper-kernel-v2` and `pauper-ladder-v1` run the bridge, scorer and catalog
@@ -157,4 +187,8 @@ follow the original order, infer when a card was drawn (mtg-kernel
 per-viewer ids instead and never forwards `x_kernel_v5`. `check_engine_v2`
 fails if `obj-`, `arena_id` or `x_kernel_v5` appears in any bot-facing
 message; `--extension x_kernel_flat_v4 --extension x_public_history_v1`
-also exercises the extensions board bots can request.
+also exercises the extensions board bots can request. It also holds every
+view to what the messages alone can show of protocol v2, sections 6.2 and 6.5:
+turn numbers, stack order, who can have priority, and that both seats see the
+modes and the X that were picked. `ViewCheck` lists the rules and the one
+question they leave open.

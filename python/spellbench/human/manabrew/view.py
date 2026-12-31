@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 from typing import Any, Mapping
 
-from ..text import ABILITY_KINDS, stack_bottom_first
+from ..text import ABILITY_KINDS
 
 CARDS = json.loads(Path(__file__).with_name("cards.json").read_text(encoding="utf-8"))
 STEPS = {"untap": "untap", "upkeep": "upkeep", "draw": "draw", "precombat_main": "main1",
@@ -244,7 +244,7 @@ def end_statuses(terminal: Mapping[str, Any] | None, seats: Seats) -> dict[str, 
 
 
 def game_view(observation: Mapping[str, Any], seats: Seats, game_id: str, *, game_over: bool = False,
-              winner: str | None = None, starter: str | None = None,
+              winner: str | None = None,
               terminal: Mapping[str, Any] | None = None) -> dict[str, Any]:
     players, zones = [], []
     blocks = []
@@ -299,15 +299,15 @@ def game_view(observation: Mapping[str, Any], seats: Seats, game_id: str, *, gam
         for card in zone["cards"]:
             if card.get("visibility") == "visible":
                 card["attachmentIds"] = attachments.get(card["id"], [])
-    # the client reads the last entry as the top of the stack; the engine lists the top first
-    stack = [stack_dto(entry, seats, observation) for entry in stack_bottom_first(observation.get("stack"))]
+    # the client reads the last entry as the top of the stack, like the protocol
+    stack = [stack_dto(entry, seats, observation) for entry in observation.get("stack") or []]
     if game_over and terminal:
         for player in players:
             player["status"] = end_statuses(terminal, seats).get(player["id"], "playing")
         if winner is None and terminal.get("winner") in seats.ids:
             winner = seats.pid(terminal["winner"])
     return {
-        "gameId": game_id, "turn": turn_number(observation, starter),
+        "gameId": game_id, "turn": observation.get("turn") or 0,
         "step": STEPS.get(observation.get("phase_step"), "main1"), "combatAssignments": blocks,
         # Pregame (turn 0, the London opening) has neither an active nor a priority seat: name the person's seat.
         "activePlayerId": seats.pid(observation.get("active_seat") or seats.human_seat),
@@ -317,15 +317,6 @@ def game_view(observation: Mapping[str, Any], seats: Seats, game_id: str, *, gam
         "monarchId": designated.get("monarch"), "initiativeHolderId": designated.get("initiative"), "dayTime": "neither",
         "checkpoints": [], "restoreVote": None, "snapshotRecording": False,
     }
-
-
-def turn_number(observation: Mapping[str, Any], starter: str | None) -> int:
-    """The protocol counts every player's turn; the engine counts rounds (both players' turns, the same number),
-    starting with the seat that took the first turn (``starter``: the game's ``starting_seat``, p0 unless told)."""
-    rounds = observation.get("turn") or 0
-    if not rounds:
-        return rounds
-    return 2 * (rounds - 1) + (1 if observation.get("active_seat") == (starter or "p0") else 2)
 
 
 def find_card(observation: Mapping[str, Any], object_id: str) -> tuple[Mapping[str, Any], str] | None:

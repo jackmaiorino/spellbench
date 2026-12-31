@@ -478,7 +478,7 @@ def test_rapid_passes_with_different_stacks_are_all_drawn_in_order() -> None:
     bridge._push(hub.wait_state(-1, timeout=0.1, frames_from=0))
     views = [m["state"]["state"]["gameView"] for m in sent if m.get("state", {}).get("kind") == "state"]
     assert [[entry["identity"]["name"] for entry in gv["stack"]] for gv in views] == [
-        ["Shock"], ["Counterspell", "Shock"], [], ["Fireblast"]]
+        ["Shock"], ["Shock", "Counterspell"], [], ["Fireblast"]]
     assert bridge.sent_frames == hub.frames_total == 4
     # nothing is drawn twice, and later states carry on from there
     sent.clear()
@@ -524,7 +524,7 @@ def test_the_stack_changes_of_a_second_game_are_drawn_from_its_first() -> None:
         hub.choose({"decision": at([PASS, MANA], active=OPP, turn=2, stack=stack)})
     assert hub.frames_total == 3
     pump_once(bridge)  # the first state the pump sees of game 2 already has three positions
-    assert drawn_stacks(sent) == [["Lava Dart"], ["Counterspell", "Lava Dart"], []]
+    assert drawn_stacks(sent) == [["Lava Dart"], ["Lava Dart", "Counterspell"], []]
     assert bridge.sent_frames == 3 and bridge.sent_frames_game == "g-2"
 
 

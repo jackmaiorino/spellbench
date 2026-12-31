@@ -21,6 +21,8 @@ from spellbench import wire
 from spellbench.errors import MalformedJsonError
 from spellbench.messages import EnvHelloOk
 
+ENGINE_VERSION = "pauper-reveal-v3.1.0"  # 3.1: the view of kernel_engine_v2.py 2.1.0
+
 
 class RevealNativePeerV3(NativePeer):
     def __init__(self, executable):
@@ -64,7 +66,7 @@ class KernelRevealEngineV3(KernelEngine):
         super().__init__(_CheckedRevealPeerV3(peer), catalog,
                          source_revision=source_revision, known_cards=False)
         identity = self.hello["engine"]
-        identity["version"] = "pauper-reveal-v3.0.0"
+        identity["version"] = ENGINE_VERSION
         identity["rules_snapshot_id"] += ":reveal-meaning-v3"
         self.provenance.update(engine_version=identity["version"],
                                rules_snapshot_id=identity["rules_snapshot_id"])

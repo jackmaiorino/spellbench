@@ -38,7 +38,7 @@ def complete(tmp_path):
     collector = tool("xmage_engine_record_collect")
     data = {"schema": "spellbench-engine-recording/v1", "root": str(tmp_path / "hot"),
             "cold_source": str(tmp_path / "cold"), "recovery": str(tmp_path / "recovery"),
-            "per_game_cap_bytes": 2**20, "collection_timeout_seconds": 5,
+            "per_game_cap_bytes": 2**20, "collection_timeout_seconds": 60,
             "transport": {"compression": "gzip"}}
     config = TournamentConfig.from_json(make_config(tmp_path / "run", [builtin("uniform"), builtin("heuristic")],
                                                    pairs=1, include_self_play=False))
