@@ -10,16 +10,19 @@ says it is not on the board. The anchor sits at 1000.
 Human games come from ``benchmarks/<id>/human/<session>/`` (a ledger and a
 ``SESSION.json``). They never enter the rating fit. On the chart each opponent
 row carries the human's natural-game record against it, with forfeits and
-other endings counted beside it by who lost them, not scored. A record whose
-opponent's bot id differs from the board row's is marked "other build" and
-never enters the estimate. From ``HUMAN_ESTIMATE_GAMES`` matching natural games
-on, a descriptive human row shows a one-parameter fit against the bots'
-ratings held fixed, with a 95% likelihood interval, or, when every such game
-is a win (or every one a loss), the matching one-sided bound (97.5%).
+other endings counted beside it by who lost them, not scored. Games against
+builds the chart does not rate (their bot id is not the board row's) are a
+record of their own, marked "other build", and never enter the estimate. From
+``HUMAN_ESTIMATE_GAMES`` matching natural games on, a descriptive human row
+shows a one-parameter fit against the bots' ratings held fixed, with a 95%
+likelihood interval, or, when every such game is a win (or every one a loss),
+a one-sided bound (97.5%).
 
 A track chart (``benchmarks/tracks.json``) applies the Hero method
 (:mod:`spellbench.site.hero`) to the track's boards: a descriptive average of
-Elo above random over the boards each bot entered, with its coverage.
+Elo above random over the boards each bot entered, with its coverage. A human's
+record there adds up the games against the builds that the track's boards rate,
+each game once even when it is filed under several of them.
 
 Unrated runs appear only through :func:`preview_chart`, labelled as previews;
 they never enter a track chart or the site.
@@ -29,10 +32,11 @@ from __future__ import annotations
 import json
 import math
 import re
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, replace
 from html import escape
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Container, Mapping, Sequence
 
 from ..arena import store
 from ..arena.ledger import parse_ledger
@@ -50,6 +54,7 @@ HEURISTIC = "heuristic"
 ANCHOR_ELO = 1000.0
 _LOG_TO_ELO = 400 / math.log(10)
 _CHI2_95 = 3.841458820694124  # 1 degree of freedom
+_SWEEP = math.log(0.025)  # at a one-sided 97.5% bound, winning (or losing) every game has this chance
 
 _WIDTH = 760
 _LABEL_W = 230
@@ -77,7 +82,7 @@ class ChartError(ValueError):
 
 @dataclass(frozen=True)
 class HumanRecord:
-    """One human's games against one bot, over the sessions filed under a board."""
+    """One human's games against one build of one bot, over the sessions filed under a board."""
 
     human: str
     opponent: str
@@ -86,7 +91,7 @@ class HumanRecord:
     losses: int
     other: dict[str, int]  # endings that are not natural results, by classification and who lost them
     sessions: tuple[str, ...]
-    opponent_ids: frozenset[str] = frozenset()  # the opponent's bot ids in these games
+    opponent_id: str | None = None  # the build: the opponent's bot id
 
 
 @dataclass(frozen=True)
@@ -115,6 +120,8 @@ def load_tracks(benchmarks_dir: Path) -> list[dict[str, Any]]:
                 or not isinstance(track["benchmarks"], list) or not track["benchmarks"]
                 or any(not isinstance(item, str) for item in track["benchmarks"])):
             raise ChartError(f"{path}: every track needs an id (a-z, 0-9, '-'), a title and a nonempty benchmarks list")
+        if len(set(track["benchmarks"])) != len(track["benchmarks"]):
+            raise ChartError(f"{path}: track {track['id']} lists a board twice, which would count it twice")
         tracks.append(track)
     if len({track["id"] for track in tracks}) != len(tracks):
         raise ChartError(f"{path}: track ids must be distinct")
@@ -142,21 +149,27 @@ def load_human_sessions(benchmark_dir: Path) -> list[HumanSession]:
         if any([seat["name"] for seat in row["seats"]].count(info["human"]) != 1 for row in rows):
             raise ChartError(f"{path}: every game must seat {info['human']!r} exactly once")
         sessions.append(HumanSession(path.name, info["human"], info["conditions"], rows))
+    filed: dict[str, str] = {}
+    for session in sessions:
+        for row in session.rows:
+            if row["game_id"] in filed:
+                raise ChartError(f"{folder}: game {row['game_id']} is filed in {filed[row['game_id']]} and again in "
+                                 f"{session.name}, which would count it twice")
+            filed[row["game_id"]] = session.name
     return sessions
 
 
 def human_records(sessions: Sequence[HumanSession]) -> list[HumanRecord]:
-    """Each human's record against each bot: natural wins, draws and losses, other endings counted apart."""
-    tallies: dict[tuple[str, str], dict[str, Any]] = {}
+    """Each human's record against each build of a bot: natural wins, draws and losses, other endings counted apart."""
+    tallies: dict[tuple[str, str, str | None], dict[str, Any]] = {}
     for session in sessions:
         for row in session.rows:
             seats = {seat["seat"]: seat["name"] for seat in row["seats"]}
             mine = next(seat for seat, name in seats.items() if name == session.human)
-            opponent = next(name for seat, name in seats.items() if seat != mine)
-            tally = tallies.setdefault((session.human, opponent), {"wins": 0, "draws": 0, "losses": 0, "other": {},
-                                                                   "sessions": set(), "ids": set()})
+            opponent, build = next((seat["name"], seat.get("bot_id")) for seat in row["seats"] if seat["seat"] != mine)
+            tally = tallies.setdefault((session.human, opponent, build), {"wins": 0, "draws": 0, "losses": 0, "other": {},
+                                                                          "sessions": set()})
             tally["sessions"].add(session.name)
-            tally["ids"].update(seat.get("bot_id") for seat in row["seats"] if seat["seat"] != mine)
             if row["classification"] != "natural":
                 side = ("lost by " + session.human if row["winner"] not in (None, mine) else
                         "won by " + session.human if row["winner"] == mine else "no winner")
@@ -169,8 +182,8 @@ def human_records(sessions: Sequence[HumanSession]) -> list[HumanRecord]:
             else:
                 tally["losses"] += 1
     return [HumanRecord(human, opponent, t["wins"], t["draws"], t["losses"], dict(sorted(t["other"].items())),
-                        tuple(sorted(t["sessions"])), frozenset(i for i in t["ids"] if i is not None))
-            for (human, opponent), t in sorted(tallies.items())]
+                        tuple(sorted(t["sessions"])), build)
+            for (human, opponent, build), t in sorted(tallies.items(), key=lambda item: tuple(str(part) for part in item[0]))]
 
 
 def human_estimate(games: Sequence[tuple[float, float]]) -> tuple[float | None, float | None, float | None, str | None]:
@@ -178,7 +191,10 @@ def human_estimate(games: Sequence[tuple[float, float]]) -> tuple[float | None, 
 
     Returns (estimate, lower, upper, bound). The interval is the likelihood
     ratio interval at 95%. With every score 1 (or 0) there is no finite
-    estimate: the result is a lower (upper) bound alone.
+    estimate: the result is a lower (upper) bound alone, the rating at which
+    such a sweep has a chance of 2.5%. That bound is exact and the interval is
+    an approximation, so a sweep's bound can lie a little below the lower end
+    after the same games with one draw.
     """
     def loglik(elo: float) -> float:
         total = 0.0
@@ -199,9 +215,9 @@ def human_estimate(games: Sequence[tuple[float, float]]) -> tuple[float | None, 
     total = sum(score for _, score in games)
     span = (min(o for o, _ in games) - 4000, max(o for o, _ in games) + 4000)
     if total == len(games):
-        return None, solve(-_CHI2_95 / 2, *span, rising=True), None, "lower"
+        return None, solve(_SWEEP, *span, rising=True), None, "lower"
     if total == 0:
-        return None, None, solve(-_CHI2_95 / 2, *span, rising=False), "upper"
+        return None, None, solve(_SWEEP, *span, rising=False), "upper"
     low, high = span
     for _ in range(200):  # the log-likelihood is concave: bisect its slope
         mid = (low + high) / 2
@@ -279,6 +295,12 @@ def _interval(kind: str, x: Any, y: float, lower: float | None, upper: float | N
     return out
 
 
+def _range(lower: float, upper: float, *, exact: bool) -> str:
+    """An interval's text. Only the anchor's rating is ``exact``: any other interval has no width because every
+    resampled pair came out the same, and the pages call that not estimable too."""
+    return "[not estimable]" if lower == upper and not exact else f"[{_num(lower)}, {_num(upper)}]"
+
+
 def _legend(y: int, items: Sequence[tuple[str, str]]) -> list[str]:
     out, cx = [], 16.0
     for kind, label in items:
@@ -293,12 +315,28 @@ def _legend(y: int, items: Sequence[tuple[str, str]]) -> list[str]:
     return out
 
 
-def _record_text(record: HumanRecord, same_build: bool = True) -> str:
-    text = f"{record.human} {record.wins}-{record.losses}" + (f"-{record.draws}" if record.draws else "")
-    if not same_build:
-        text += ", other build"
-    others = ", ".join(f"{count} {kind}" for kind, count in record.other.items())
-    return text + (f" (+{others})" if others else "")
+def _human_texts(records: Sequence[HumanRecord], opponent: str, builds: Container[str | None]) -> list[str]:
+    """One text per human who played ``opponent``: the record against the ``builds`` the chart rates, added up, then
+    the one against any others."""
+    groups: dict[str, dict[bool, list[HumanRecord]]] = {}
+    for record in records:
+        if record.opponent == opponent:
+            other = record.opponent_id is not None and record.opponent_id not in builds
+            groups.setdefault(record.human, {}).setdefault(other, []).append(record)
+    texts = []
+    for human, by_build in sorted(groups.items()):
+        parts = []
+        for other, group in sorted(by_build.items(), key=lambda item: item[0]):
+            wins, losses, draws = (sum(counts) for counts in zip(*((r.wins, r.losses, r.draws) for r in group)))
+            endings: Counter[str] = Counter()
+            for record in group:
+                endings.update(record.other)
+            text = f"{wins}-{losses}" + (f"-{draws}" if draws else "")
+            text += (", other builds" if len(group) > 1 else ", other build") if other else ""
+            ended = ", ".join(f"{count} {kind}" for kind, count in sorted(endings.items()))
+            parts.append(text + (f" (+{ended})" if ended else ""))
+        texts.append(f"{human} " + "; ".join(parts))
+    return texts
 
 
 def benchmark_chart(benchmark_id: str, title: str, board: Mapping[str, Any], *, label: str,
@@ -325,7 +363,7 @@ def benchmark_chart(benchmark_id: str, title: str, board: Mapping[str, Any], *, 
                     games.append((elo[opponent], score))
         if len(games) >= HUMAN_ESTIMATE_GAMES:
             estimates.append((human, len(games), *human_estimate(games)))
-    ordered = sorted(rows, key=lambda row: (-row["elo_milli"], row["name"]))
+    ordered = sorted(rows, key=lambda row: -row["elo_milli"])  # equal ratings keep the board's order
     lines = len(ordered) + len(estimates)
     values = [ANCHOR_ELO]
     for row in ordered:
@@ -349,14 +387,14 @@ def benchmark_chart(benchmark_id: str, title: str, board: Mapping[str, Any], *, 
     if heuristic is not None:
         hx = x(heuristic["elo_milli"] / 1000)
         body.append(f'<line class="ref" x1="{_num(hx)}" y1="{top - 6}" x2="{_num(hx)}" y2="{bottom}"/>')
-    by_opponent = {record.opponent: [r for r in records if r.opponent == record.opponent] for record in records}
     for index, row in enumerate(ordered):
         y = top + index * _ROW_H + _ROW_H / 2
         kind = "reference" if row["name"] in references else "entrant"
         value = row["elo_milli"] / 1000
         interval = row["ci95_elo_milli"]
-        bound = hero.rating_bound(row) if row["name"] != board["anchor"]["name"] else None
-        detail = (f"{_num(value)} [{_num(interval[0] / 1000)}, {_num(interval[1] / 1000)}]"
+        anchor = row["name"] == board["anchor"]["name"]
+        bound = None if anchor else hero.rating_bound(row)
+        detail = (f"{_num(value)} {_range(interval[0] / 1000, interval[1] / 1000, exact=anchor)}"
                   if interval is not None and bound is None else
                   (f"{'>' if bound == 'lower' else '<'} {_num(value)} (bound)" if bound else _num(value)))
         name = row["name"] + (" (reference)" if kind == "reference" else "")
@@ -370,9 +408,8 @@ def benchmark_chart(benchmark_id: str, title: str, board: Mapping[str, Any], *, 
         body.append(_mark(kind, x(value), y))
         body.append(f'<text class="note" x="{plot_right + 10}" y="{_num(y + 4)}">{escape(detail)}</text>')
         body.append("</g>")
-        for offset, record in enumerate(by_opponent.get(row["name"], ())):
+        for offset, text in enumerate(_human_texts(records, row["name"], {row.get("bot_id")})):
             hx = x(value) + 14 + 12 * offset
-            text = _record_text(record, row.get("bot_id") in record.opponent_ids or not record.opponent_ids)
             body.append(f'<g><title>{escape(text)} against {escape(row["name"])}</title>'
                         f'{_mark("human", hx, y)}</g>')
             body.append(f'<text class="note" x="{_num(hx + 9)}" y="{_num(y - 8)}">{escape(text)}</text>')
@@ -443,7 +480,8 @@ def track_chart(track: Mapping[str, Any], boards: Sequence[tuple[str, Mapping[st
         y = top + index * _ROW_H + _ROW_H / 2
         coverage = f"{len(row.chips)}/{len(included)} boards"
         detail = (f"{'>' if row.bound == 'lower' else '<'} {_num(row.score)} (bound)" if row.bound else
-                  f"{_num(row.score)}" + (f" [{_num(row.lower)}, {_num(row.upper)}]" if row.lower is not None else ""))
+                  _num(row.score) + (f" {_range(row.lower, row.upper, exact=row.reference)}"
+                                     if row.lower is not None else ""))
         if row.approximate and row.bound is None:
             detail += " approx."
         body.append(f'<g><title>{escape(row.name)}: {escape(detail)}, {coverage}: '
@@ -459,10 +497,8 @@ def track_chart(track: Mapping[str, Any], boards: Sequence[tuple[str, Mapping[st
         body.append(f'<text class="note" x="{plot_right + 10}" y="{_num(y + 4)}">{escape(detail)}, '
                     f'{coverage}</text>')
         body.append("</g>")
-        for offset, record in enumerate(r for r in records if r.opponent == row.name):
+        for offset, text in enumerate(_human_texts(records, row.name, track_ids.get(row.name, set()))):
             hx = x(row.score) + 14 + 12 * offset
-            text = _record_text(record, bool(track_ids.get(row.name, set()) & record.opponent_ids)
-                                or not record.opponent_ids)
             body.append(f'<g><title>{escape(text)} against {escape(row.name)}</title>{_mark("human", hx, y)}</g>')
             body.append(f'<text class="note" x="{_num(hx + 9)}" y="{_num(y - 8)}">{escape(text)}</text>')
     legend_y = bottom + 50
@@ -504,6 +540,17 @@ def preview_chart(run_dir: Path, *, title: str | None = None) -> str:
                            preview=manifest["run"]["rated"] is not True or excluded)
 
 
+def _each_game_once(sessions: Sequence[HumanSession]) -> list[HumanSession]:
+    """The sessions of a track's boards, without the games that an earlier one already holds."""
+    seen: set[str] = set()
+    once = []
+    for session in sessions:
+        rows = tuple(row for row in session.rows if row["game_id"] not in seen)
+        seen.update(row["game_id"] for row in rows)
+        once.append(replace(session, rows=rows))
+    return once
+
+
 def site_charts(benchmarks_dir: Path, boards: Mapping[str, tuple[str, str, Mapping[str, Any], Sequence[str]]]
                 ) -> tuple[dict[str, bytes], list[str]]:
     """Charts for the site: ``boards`` maps a benchmark id to (title, run label, leaderboard, references).
@@ -523,7 +570,8 @@ def site_charts(benchmarks_dir: Path, boards: Mapping[str, tuple[str, str, Mappi
         if unknown:
             raise ChartError(f"track {track['id']}: no benchmark {', '.join(unknown)}")
         rated = [(bench_id, boards[bench_id][2]) for bench_id in track["benchmarks"] if bench_id in boards]
-        track_sessions = [s for bench_id in track["benchmarks"] if bench_id in boards for s in sessions[bench_id]]
+        track_sessions = _each_game_once(
+            [s for bench_id in track["benchmarks"] if bench_id in boards for s in sessions[bench_id]])
         svg, track_warnings = track_chart(track, rated, track_sessions)
         files[f"charts/tracks/{track['id']}.svg"] = svg.encode("utf-8")
         warnings.extend(f"track {track['id']}: {warning}" for warning in track_warnings)
