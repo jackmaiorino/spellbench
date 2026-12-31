@@ -231,6 +231,11 @@ def _prepared(directory: Path, *, unrated: bool, environ: Mapping[str, str]) -> 
     elif any(set(pair) <= panel for pair in missing):
         pending.update(panel)
     raw["evaluation_targets"] = sorted(pending)
+    if updated.ladder is None:
+        # Targets alone schedule all of their matchups; after a shard or a changed reference, some are already played.
+        scheduled = definition.parse_benchmark(raw).tournament_config("runs/check")["matchups"]
+        if {frozenset(pair) for pair in scheduled} - {frozenset(pair) for pair in missing}:
+            raw["evaluation_matchups"] = [list(pair) for pair in sorted(missing)]
     definition.parse_benchmark(raw).check_qualification_sample()
     return (json.dumps(raw, ensure_ascii=False, indent=2) + "\n").encode("utf-8"), tuple(raw["evaluation_targets"])
 

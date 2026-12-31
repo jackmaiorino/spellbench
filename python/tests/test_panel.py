@@ -472,6 +472,22 @@ def test_matchup_shards_play_one_evaluation_on_two_runs(tmp_path):
     assert "evaluation_matchups" not in json.loads((directory / "benchmark.json").read_bytes())
 
 
+def test_preparing_after_one_shard_schedules_only_the_missing_matchup(tmp_path):
+    """One matchup of the entrant is already played. Playing it again would cost its games, and for an LLM its calls."""
+    directory = tmp_path / "fixture"
+    write_definition(directory, value(directory))
+    panel.prepare_benchmark(directory)
+    prepared = json.loads((directory / "benchmark.json").read_bytes())
+    write_definition(directory, {**prepared, "evaluation_matchups": [["uniform", "heuristic"], ["uniform", "cached-llm"]]})
+    play(directory, "2026-10-01")
+    assert panel.prepare_benchmark(directory) == ("cached-llm",)
+    config = TournamentConfig.from_json(definition.load_benchmark(directory).tournament_config("runs/2026-10-01-2"))
+    assert [sorted(pair) for pair in config.matchups] == [["cached-llm", "heuristic"]]
+    play(directory, "2026-10-01-2", secret=RunSecret(b"\x01" * 32))
+    assert panel.prepare_benchmark(directory) == ()
+    assert "evaluation_matchups" not in json.loads((directory / "benchmark.json").read_bytes())
+
+
 @pytest.mark.parametrize("shard, message", [
     ([], "distinct pairs"), ([["uniform", "uniform"]], "distinct pairs"), ([["uniform", "unknown"]], "distinct pairs"),
     ([["uniform", "heuristic"], ["heuristic", "uniform"]], "distinct pairs"), ("all", "distinct pairs"),
