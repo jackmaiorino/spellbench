@@ -147,7 +147,9 @@ class Bot:
             raise ValueError("Bot reply exceeds 256 KiB.")
         if not raw.endswith(b"\n"):
             raise ValueError("Bot stopped before writing a complete reply.")
-        text = raw[:-1].removesuffix(b"\r").decode()
+        text = raw[:-1].rstrip(b"\r").decode()  # A bot that prints "\r\n" in text mode on Windows sends "\r\r\n".
+        if "\r" in text:
+            raise ValueError("Bot reply contains a carriage return.")
         if len(_body(dict(seq=2 ** 31, answer=text))) > REQUEST_LIMIT:  # Quotes and backslashes are sent as two bytes.
             raise ValueError("Bot reply is too long to send.")
         return text

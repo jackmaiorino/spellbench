@@ -113,15 +113,15 @@ class StdioPeer:
         self._closed = False
         self._deadline: float | None = None
         self.arrived_ns: int | None = None
-        self._lines: queue.Queue[tuple[int, bytes | Exception]] = queue.Queue()
+        self._lines: queue.Queue[tuple[int, bytes | BaseException]] = queue.Queue()
         threading.Thread(target=self._receive, args=(stdin,), daemon=True).start()
 
     def _receive(self, stdin: BinaryIO) -> None:
-        line: bytes | Exception = b"\n"
+        line: bytes | BaseException = b"\n"
         while isinstance(line, bytes) and line.endswith(b"\n"):  # until the end, a failure or a line that is too long
             try:
                 line = stdin.readline(BOT_LINE_BYTES + 1)
-            except (OSError, ValueError) as exc:
+            except BaseException as exc:  # reported to the game, whatever it is
                 line = exc
             self._lines.put((time.monotonic_ns(), line))
 
@@ -175,7 +175,7 @@ class StdioPeer:
         remaining = self._left()
         with self._permanent():
             self.arrived_ns, line = self._lines.get(timeout=remaining)
-            if isinstance(line, Exception):
+            if isinstance(line, BaseException):
                 raise line
         if not line or len(line) > BOT_LINE_BYTES or not line.endswith(b"\n"):
             self.close()
