@@ -33,9 +33,15 @@ def read_record(path: Path) -> list[Mapping[str, Any]]:
         return [json.loads(line) for line in stream if line.strip()]
 
 
+def _message(row: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The row's message. A line of the engine that was no message is recorded as its text and tells nothing here."""
+    message = row.get("message")
+    return message if isinstance(message, Mapping) else {}
+
+
 def human_seat(rows: list[Mapping[str, Any]], decision_logs: Path | None = None) -> str | None:
     """The human seat from the session's decision logs (the header with ``bot_name`` "Human"), if given."""
-    game = next((r["message"].get("game_id") for r in rows if r["message"].get("game_id")), None)
+    game = next((_message(row)["game_id"] for row in rows if _message(row).get("game_id")), None)
     if decision_logs is not None and game:
         for seat in SEATS:
             path = decision_logs / f"{game}.{seat}.jsonl"
@@ -51,7 +57,7 @@ def decisions(rows: Iterable[Mapping[str, Any]]) -> Iterator[Mapping[str, Any]]:
     """Every decision of a recorded game, read in the protocol's terms."""
     starter = None
     for row in rows:
-        message = row.get("message") or {}
+        message = _message(row)
         if message.get("request_type") == "reset":
             starter = (message.get("rules") or {}).get("starting_seat")
         if row.get("dir") == "engine_to_host" and message.get("response_type") == "decision":

@@ -22,6 +22,7 @@ import contextlib
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -212,8 +213,10 @@ def _pin_row_lock(directory: Path, timeout_s: float) -> Iterator[None]:
     longer than ``timeout_s`` for a live one is an error. Only the launch
     that holds ``<directory>.lock.breaking`` removes an old lock, and it
     looks at the age again: another one may have removed it and taken its
-    own by then.
+    own by then. For the same reason a launch removes only a lock that is
+    still its own at the end.
     """
+    owner = f"{os.getpid()} {secrets.token_hex(8)}"
     lock = directory.with_name(directory.name + ".lock")
     breaking = lock.with_name(lock.name + ".breaking")
 
@@ -243,12 +246,13 @@ def _pin_row_lock(directory: Path, timeout_s: float) -> Iterator[None]:
         except OSError as exc:
             raise PinningError(f"cannot take the catalog lock {lock}: {exc}") from exc
     try:
-        os.write(descriptor, str(os.getpid()).encode("ascii"))
+        os.write(descriptor, owner.encode("ascii"))
         os.close(descriptor)
         yield
     finally:
         with contextlib.suppress(OSError):
-            lock.unlink()
+            if lock.read_bytes() == owner.encode("ascii"):
+                lock.unlink()
 
 
 def register_pins(

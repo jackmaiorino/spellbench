@@ -192,8 +192,7 @@ class SubprocessDriver:
         A process that cannot be started forfeits ``transport_error`` (spec 11.4); every later
         failure is already a ``SeatFailure`` from ``AgentProcess`` and propagates unchanged.
         """
-        self.close()
-        closes = self._closes
+        closes = self._end()
         if not self._checked:
             self.prepare()
         self._checked = False
@@ -232,12 +231,19 @@ class SubprocessDriver:
             self._agent.game_over(game_over, timeout_s=timeout_s)
 
     def close(self) -> None:
-        """Idempotent: safe to call during a start, after a failed one, or more than once."""
+        """Idempotent: safe to call after a failed start, or more than once. A start that is under way fails then and
+        ends its process itself as soon as there is one."""
+        self._end()
+
+    def _end(self) -> int:
+        """End the process there is, and return how many times this was asked for until now."""
         with self._lock:
             self._closes += 1
+            closes = self._closes
             agent, self._agent = self._agent, None
         if agent is not None:
             agent.close()
+        return closes
 
 
 def make_driver(spec: BotSpec, time_control: TimeControl, *, launch_files: Sequence[EngineFile] = ()) -> SeatDriver:

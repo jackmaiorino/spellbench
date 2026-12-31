@@ -383,6 +383,26 @@ def test_an_abandoned_lock_is_never_taken_by_two_launches(tmp_path: Path, monkey
     assert list(tmp_path.iterdir()) == []
 
 
+def test_a_launch_leaves_a_lock_alone_that_another_one_took_over(tmp_path: Path) -> None:
+    """This computer slept for longer than a lock may last, and another launch rightly took it for abandoned."""
+    lock = tmp_path / "abc.lock"
+    with pinning._pin_row_lock(tmp_path / "abc", 0.5):
+        lock.unlink()
+        lock.write_text("another launch", encoding="utf-8")
+    assert lock.read_text(encoding="utf-8") == "another launch"
+
+
+def test_a_crash_while_an_abandoned_lock_is_removed_is_named_to_the_next_launch(tmp_path: Path) -> None:
+    lock, breaking = tmp_path / "abc.lock", tmp_path / "abc.lock.breaking"
+    for path in (lock, breaking):
+        path.touch()
+        os.utime(path, (time.time() - 3600,) * 2)
+    with pytest.raises(PinningError, match=r"delete it \(and abc\.lock\.breaking"):
+        with pinning._pin_row_lock(tmp_path / "abc", 0.1):
+            pass
+    assert lock.exists() and breaking.exists()
+
+
 def test_registration_uses_the_catalog_statuses_and_pins_freeze_at_closure(tmp_path: Path) -> None:
     assert CLOSURE_STATUS == "frozen"  # Decision 10: a closed run's pins stay, frozen
     script, log = _register_script(tmp_path)

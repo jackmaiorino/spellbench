@@ -431,6 +431,22 @@ def test_a_process_that_appears_after_the_seat_was_closed_is_ended_at_once() -> 
     assert failures == ["timeout"] and bots.peers[0].closed and bots.peers[0].requests == []
 
 
+def test_a_seat_closed_while_its_previous_process_ends_starts_no_game() -> None:
+    bots = InProcessBots()
+    driver = served(bots)
+    driver.start(START, timeout_s=5)
+    end = bots.peers[0].close
+
+    def end_slowly() -> None:
+        driver.close()                              # the host gives up now, while start() is still busy here
+        end()
+
+    bots.peers[0].close = end_slowly
+    with pytest.raises(SeatFailure) as failure:
+        driver.start(START, timeout_s=5)
+    assert failure.value.cause == "timeout" and bots.peers[1].closed and bots.peers[1].requests == []
+
+
 def test_each_start_closes_the_previous_games_process() -> None:
     bots = InProcessBots()
     driver = served(bots)

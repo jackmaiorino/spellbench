@@ -33,7 +33,6 @@ verifiable tournament; a directory without one is partial.
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import json
 import os
@@ -107,7 +106,7 @@ def append_ledger_row(path: Path, row: Any) -> int:
     """Append one canonical ledger row and return the monotonic time immediately after fsync.
 
     A row that does not reach the disk is taken back, so the ledger holds the rows its caller counted and no part
-    of another."""
+    of another. If that fails too, the error says so."""
     rest = memoryview(canonical_bytes(row) + b"\n")
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "ab", buffering=0) as handle:  # unbuffered: closing must not write what was taken back
@@ -116,9 +115,12 @@ def append_ledger_row(path: Path, row: Any) -> int:
             while rest:
                 rest = rest[handle.write(rest):]
             os.fsync(handle.fileno())
-        except BaseException:
-            with contextlib.suppress(OSError):  # the first error is the one to report
+        except BaseException as error:
+            try:
                 handle.truncate(size)
+            except OSError as second:  # the first error is the one to report
+                error.add_note(f"{path.name} could not be shortened again ({second}): what follows its first {size} bytes "
+                               "was not counted")
             raise
         return monotonic_ns()
 
