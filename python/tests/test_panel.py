@@ -159,6 +159,7 @@ def test_changed_conditions_invalidate_the_affected_measurements(completed, tmp_
         assert pending == {"cached-llm"}
     else:
         assert pending == {"uniform", "heuristic", "first", "cached-llm"}
+    assert "evaluation_matchups" not in json.loads((directory / "benchmark.json").read_bytes())  # all of the targets' own
 
 
 def test_declared_policy_input_bytes_are_fingerprinted(completed, tmp_path):
@@ -470,6 +471,43 @@ def test_matchup_shards_play_one_evaluation_on_two_runs(tmp_path):
     # Preparation again drops the shard: its blocks now exist, so nothing is missing.
     assert panel.prepare_benchmark(directory) == ()
     assert "evaluation_matchups" not in json.loads((directory / "benchmark.json").read_bytes())
+
+
+def test_preparing_after_one_shard_schedules_only_the_missing_matchup(tmp_path):
+    """One matchup of the entrant is already played. Playing it again would cost its games, and for an LLM its calls."""
+    directory = tmp_path / "fixture"
+    write_definition(directory, value(directory))
+    panel.prepare_benchmark(directory)
+    prepared = json.loads((directory / "benchmark.json").read_bytes())
+    write_definition(directory, {**prepared, "evaluation_matchups": [["uniform", "heuristic"], ["uniform", "cached-llm"]]})
+    play(directory, "2026-10-01")
+    assert panel.prepare_benchmark(directory) == ("cached-llm",)
+    config = TournamentConfig.from_json(definition.load_benchmark(directory).tournament_config("runs/2026-10-01-2"))
+    assert [sorted(pair) for pair in config.matchups] == [["cached-llm", "heuristic"]]
+    play(directory, "2026-10-01-2", secret=RunSecret(b"\x01" * 32))
+    assert panel.prepare_benchmark(directory) == ()
+    assert "evaluation_matchups" not in json.loads((directory / "benchmark.json").read_bytes())
+
+
+def test_the_commands_say_that_a_listed_schedule_is_only_a_part(completed, tmp_path, monkeypatch, capsys):
+    directory = copied(completed, tmp_path)
+    raw = json.loads((directory / "benchmark.json").read_bytes())
+    raw["bots"][-1]["seed"] = 17
+    write_definition(directory, raw)
+    roomy_machine(monkeypatch)
+    bench = lambda command, *options: cli.main(["bench", command, str(directory), "--unrated", *options])
+    assert bench("prepare") == 0 and "matchups to play" not in capsys.readouterr().out  # all of the entrant's are
+    prepared = json.loads((directory / "benchmark.json").read_bytes())
+    write_definition(directory, {**prepared, "evaluation_matchups": [["first", "uniform"]]})
+    for label, listed in (("2026-10-03", False), ("2026-10-04", True)):
+        if listed:
+            assert bench("prepare") == 0
+            assert "matchups to play (1, those still missing): first vs heuristic\n" in capsys.readouterr().out
+        assert bench("run", "--date", label) == 0
+        output = capsys.readouterr().out
+        assert "games: 4 total" in output and "once none is missing, compose" in output and "published: " in output
+        assert "snapshot published" not in output
+    assert bench("compose") == 0 and "snapshot published" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("shard, message", [

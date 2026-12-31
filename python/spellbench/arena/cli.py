@@ -292,8 +292,9 @@ def _bench_run(directory: Path, args: Sequence[str]) -> int | None:
         from ..bench import definition, panel
         benchmark = definition.load_benchmark(directory)
         if benchmark.opponent_panel and benchmark.evaluation_matchups is not None:
-            # One shard leaves entrants partly played; compose once every shard has run.
-            print("shard run: compose the snapshot after the last shard with spellbench bench compose")
+            # The definition listed what to play, so other matchups can be missing still, as after one of several shards.
+            print("this run played the matchups listed in benchmark.json; once none is missing, compose the snapshot "
+                  "with spellbench bench compose")
         elif benchmark.opponent_panel:
             path = panel.compose_benchmark(directory, unrated=not result.summary.rated)
             print(f"reference-panel snapshot published: {path}")
@@ -354,6 +355,7 @@ def _bench_rerun(directory: Path, args: Sequence[str]) -> int | None:
 
 
 def _bench_prepare(directory: Path, args: Sequence[str]) -> int | None:
+    from ..bench import definition
     from ..bench.panel import check_prepared, prepare_benchmark
     options = _bench_options(args, flags=("--unrated", "--check"))
     if options is None:
@@ -367,6 +369,9 @@ def _bench_prepare(directory: Path, args: Sequence[str]) -> int | None:
         return 1 if problems else 0
     targets = prepare_benchmark(directory, unrated="--unrated" in options)
     print(f"evaluation targets: {', '.join(targets) if targets else 'none; no games needed'}")
+    listed = definition.load_benchmark(directory).evaluation_matchups
+    if listed is not None:
+        print(f"matchups to play ({len(listed)}, those still missing): " + ", ".join(f"{a} vs {b}" for a, b in listed))
     print("review and commit benchmark.json before bench commit" if targets else
           "next: spellbench bench compose to refit the saved results")
     return 0
