@@ -17,7 +17,8 @@ import random
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
+from check_engine_v2 import ViewCheck  # noqa: E402
 from kernel_engine_london_human_v1 import FLAT, HISTORY, KernelEngine, NativePeer  # noqa: E402
 from spellbench import wire  # noqa: E402
 from spellbench.digests import card_name_domain, deck_id  # noqa: E402
@@ -91,8 +92,10 @@ def check(executable, catalog, deck, first, extensions, *, script="random", seed
         pregame = {"p0": [], "p1": []}
         groups = []
         last_taken = {"p0": 0, "p1": 0}
+        views = ViewCheck(first, catalog)
         while current["response_type"] == "decision":
             sd = validator.check(Decision.from_json(current))
+            views.check(sd)
             semantics = [c["semantic"] for c in sd["candidates"]]
             kinds.update(s["kind"] for s in semantics)
             seat = sd["acting_seat"]
@@ -116,6 +119,7 @@ def check(executable, catalog, deck, first, extensions, *, script="random", seed
                 groups.append((seat, g["substep_index"], g["substep_count"]))
             candidate = pick(rng, script, semantics)
             validator.answered(sd, candidate)
+            views.answered(sd, candidate)
             current = exchange({"request_type": "step", "game_id": current["game_id"], "expected_step": current["step"],
                                 "selection": {"candidate_id": candidate, "semantic_echo": sd["candidates"][candidate]["semantic"]}})
         if current["response_type"] != "terminal":
@@ -127,7 +131,7 @@ def check(executable, catalog, deck, first, extensions, *, script="random", seed
                 "steps": current["step_count"], "groups": current["decision_count"], "outcome": current["outcome"],
                 "mulligan_decisions": {seat: len(rows) for seat, rows in pregame.items()},
                 "bottom_substeps": len(groups), "pregame_decisions_leak_scanned": pregame_scanned[0], "decision_kinds": sorted(kinds), "replay_equal": True,
-                "exact_retry_equal": True, "trace_sha256": digest.hexdigest(), "model_requests": 0}
+                "exact_retry_equal": True, "views_checked": views.count, "trace_sha256": digest.hexdigest(), "model_requests": 0}
     finally:
         for peer in peers:
             peer.close()

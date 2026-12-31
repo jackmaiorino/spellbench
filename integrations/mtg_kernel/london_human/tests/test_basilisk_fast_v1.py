@@ -72,7 +72,7 @@ class Bridge(Recorder):
 @pytest.fixture
 def game(monkeypatch, tmp_path):
     monkeypatch.setattr(engine.LondonHumanProjection, "project",
-                        lambda self, raw, *_: {"viewer": self.seat(raw["acting_player"])})
+                        lambda self, raw, *_, **__: {"viewer": self.seat(raw["acting_player"])})
     return engine.KernelEngine(Bridge(), CATALOG, engine_windows_seat="p0", auto_graveyard_order=True,
                                action_windows_seat="p1", native_seat="p1", native_log=tmp_path / "native.jsonl",
                                line_seat="p0", line_scorer=FirstNotPass(),

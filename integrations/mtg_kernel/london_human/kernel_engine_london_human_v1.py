@@ -73,7 +73,7 @@ NATIVE_GROUP_BOUND = 4096
 ACTION_WINDOWS_RULES = ("action-windows-v1", "action-windows-end-step-v1")
 ACTION_WINDOWS_RULE = "action-windows-v1"
 BRIDGE_FLAGS = ["--x-kernel-flat-v7", "--pauper-london-human-v1", "--private-v2-support"]
-ENGINE_VERSION = "pauper-london-human-v1"
+ENGINE_VERSION = "pauper-london-human-v1.1"  # 1.1: the stack and turn numbers of kernel_engine_v2.py 2.1.0
 SNAPSHOT_SUFFIX = ":neutral-v2:london-human-v1"
 PROPOSALS = "mtg-kernel-spellbench-completion-proposals/v1"
 PROPOSAL_ENCODING = "integer-rle-table/v1"
@@ -932,7 +932,8 @@ class KernelEngine:
             raw = json.loads(view["extensions"]["x_kernel_v5"]["observation_json"])
             support = view["extensions"]["x_kernel_v2_support"]
             if view is not root:
-                projection.project(raw, support, None)  # the clone view's objects, as the game's own views are
+                # the clone view's objects, as the game's own views are
+                projection.project(raw, support, None, native_kind=view["candidates"][0]["semantic"]["kind"])
             if block is None and support.get("at_block_root") is True:
                 # The person's block declaration, from the same public facts as the person's own block screen.
                 plan, refs = native_block_plan(raw, support, projection)
@@ -1040,7 +1041,8 @@ class KernelEngine:
         support = self.current["extensions"]["x_kernel_v2_support"]
         knowledge = (self.history.knowledge(("p0", "p1").index(raw["acting_player"]))
                      if self.known_cards else None)
-        observation = self.projection.project(raw, support, knowledge)
+        observation = self.projection.project(raw, support, knowledge,
+                                              native_kind=self.current["candidates"][0]["semantic"]["kind"])
         actor = observation["viewer"]
         if self.buffer is None:
             if support.get("at_block_root") is True:

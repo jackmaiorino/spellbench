@@ -1,13 +1,13 @@
 """Neutral observations for the human-play London opening.
 
-A subclass of the pinned projection (kernel_observation_v2.py, never edited):
-it adds only what the London pregame needs. Each seat's public
+A subclass of the ordinary projection (kernel_observation_v2.py): it adds only
+what the London pregame needs. Each seat's public
 `mulligans_taken` comes from the bridge's public London facts, and while the
 opening is pending the observation is the protocol's pregame one (`turn` 0,
 `phase_step` pregame, no active seat, no priority seat). It reads the bridge's
 `support["london"]` (counts, who has kept, the phase), which carries no card
-identity, and the viewer's own hand records as the pinned projection builds
-them. The other seat's hand stays a count.
+identity, and the viewer's own hand records as that projection builds them.
+The other seat's hand stays a count.
 """
 from __future__ import annotations
 
@@ -18,8 +18,8 @@ PHASES = ("announce", "bottom", "done")
 
 
 class LondonHumanProjection(KernelProjection):
-    def project(self, raw: dict, support: dict, knowledge: dict | None = None) -> dict:
-        result = super().project(raw, support, knowledge)
+    def project(self, raw: dict, support: dict, knowledge: dict | None = None, *, native_kind: str) -> dict:
+        result = super().project(raw, support, knowledge, native_kind=native_kind)
         london = support.get("london")
         if london is None:
             raise ProjectionError("the London bridge sent no public opening facts")

@@ -59,7 +59,7 @@ def test_native_projection_classification_stays_out_of_primary_halt(failure, suf
 
     def pose(_request_id):
         # The native failure is rejected before any private raw state is read.
-        return projection.project({}, {"projection_error": failure})
+        return projection.project({}, {"projection_error": failure}, native_kind="pass")
 
     engine.pose = pose
     answer = engine.respond("id")
