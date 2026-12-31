@@ -292,3 +292,44 @@ func TestKernelLandGrantMethod(t *testing.T) {
 	tb.ask(choiceCtx(src, ""), [2]int{0, 1}, cands)
 	tb.clean()
 }
+
+// TestAgentPicksModesOneByOne: variable modes, one per decision. The agent
+// makes the picks it planned, and finishes once it has them. "Choose three"
+// over two legal modes takes one of them twice (CR 601.2b).
+func TestAgentPicksModesOneByOne(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		least      int
+		repeatable bool
+		want       []string
+	}{
+		{"one or more", 1, false, []string{"0", "finish"}},
+		{"two or more", 2, false, []string{"0", "1", "finish"}},
+		{"three, over two legal modes", 3, true, []string{"0", "1", "0"}},
+	} {
+		tb := newTable(t, "Thraben Charm", "Island")
+		src := tb.spell("o-s", "Thraben Charm")
+		picked := []string{}
+		for range tc.want {
+			var cands []string
+			if len(picked) >= tc.least { // listed first, and no source: the protocol allows both
+				cands = append(cands, fmt.Sprintf(`{"kind":"finish_selection","source":null,"purpose":"modes","selected_count":%d}`, len(picked)))
+			}
+			for k := range 2 {
+				if mode := fmt.Sprint(k); tc.repeatable || !slices.Contains(picked, mode) {
+					cands = append(cands, fmt.Sprintf(`{"kind":"choose_spell_mode","source":%s,"mode_index":%d,"mode_count":3,"selected_count":%d,"minimum":%d,"maximum":3}`, src, k, len(picked), tc.least))
+				}
+			}
+			sem := tb.ask(choiceCtx(src, "modes"), [2]int{0, 1}, cands)
+			if sem["kind"] == "finish_selection" {
+				picked = append(picked, "finish")
+			} else {
+				picked = append(picked, fmt.Sprint(sem["mode_index"]))
+			}
+		}
+		if !slices.Equal(picked, tc.want) {
+			t.Errorf("%s: picked %v, want %v", tc.name, picked, tc.want)
+		}
+		tb.clean()
+	}
+}

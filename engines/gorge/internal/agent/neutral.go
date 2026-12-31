@@ -13,7 +13,7 @@ import (
 
 // NeutralVersion versions the translation from v2 observations and
 // candidates; it joins Version in a neutral agent's identity.
-const NeutralVersion = "neutral-0.1.0"
+const NeutralVersion = "neutral-0.1.1"
 
 // neutralGame is a seat playing another engine's game: each decision is
 // translated from the observation and candidates alone (internal/neutral).
