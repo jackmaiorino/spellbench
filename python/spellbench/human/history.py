@@ -24,6 +24,9 @@ from .manabrew.view import CARDS
 from .match_clock import BANK_MINUTES, BRANCH_MINUTES, match_minutes
 
 SCHEMA = "spellbench-human-evaluation/v1"
+# 2: a board lists its stack bottom first and counts both seats' turns, like the protocol. Games saved without a number
+# list the top first and give both turns of a round one number.
+BOARD_FORMAT = 2
 MODES = ("evaluation", "practice")
 MODELS = tuple(f"Basilisk {number}" for number in range(1, 5))
 CLASSES = ("natural", "forfeit", "truncated", "halted")
@@ -108,6 +111,8 @@ def validate_match(match: Mapping[str, Any], settings: Mapping[str, Any]) -> dic
 
 def _public(row: dict[str, Any]) -> dict[str, Any]:
     public = {key: row[key] for key in _PUBLIC_FIELDS}
+    if "board_format" in row:
+        public["board_format"] = row["board_format"]
     if "match" in row:
         public["match"] = validate_match(row["match"], row["settings"])
     return public
@@ -240,7 +245,7 @@ class History:
             "opponent_deck": opponent_deck, "human_seat": human_seat, "starting_seat": starting_seat,
             "settings": settings, "started_at": datetime.now(timezone.utc).isoformat(timespec="microseconds"),
             "status": "in_progress", "classification": None, "reason": None, "winner": None, "result": None,
-            "analysis": None,
+            "analysis": None, "board_format": BOARD_FORMAT,
         }
         if local_game_id:
             # Private link between the local relay and the launcher receipt.

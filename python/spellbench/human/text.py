@@ -31,12 +31,38 @@ def where(observation: Mapping[str, Any], me: str | None) -> str:
 
 ABILITY_KINDS = ("activated_ability", "triggered_ability")
 
-# The engine's observation lists the stack TOP FIRST: index 0 resolves next and a new object appears at index 0
-# (the kernel adapter reverses its native bottom-first order, integrations/mtg_kernel/kernel_observation_v2.py,
-# "native bottom-first; protocol top-first"; recorded games: every pop and push seen between two decisions was at
-# index 0). The spec text (Section 6.2) says the opposite and the xmage engine follows it, so this is the one place
-# that knows the order: every reader of the stack end goes through ``stack_top`` or ``stack_bottom_first``.
-STACK_TOP_FIRST = True
+# mtg-kernel engines of these versions listed the stack top first and gave both turns of a round one number. Recorded
+# games and the frozen adapters of older rated boards still do.
+OLDER_KERNEL_ENGINES = frozenset(("pauper-v2.0.0", "pauper-london-human-v1", "pauper-reveal-v3.0.0",
+                                  "pauper-reveal-search-v4.0.0"))
+
+
+def in_protocol_terms(decision: Mapping[str, Any], engine: Mapping[str, Any],
+                      starter: str | None) -> Mapping[str, Any]:
+    """The decision with its stack and turn numbers as the protocol defines them (Section 6.2), whichever mtg-kernel
+    version sent it. ``starter`` is the seat that took the first turn (``rules.starting_seat``), p0 unless told.
+
+    A session and a replay pass every decision through here once, so no other reader needs to know an engine's own
+    form. The engine's public history counts rounds in every version, because trained networks read it: the person's
+    copy of its turn events is renumbered as well."""
+    if engine.get("name") != "mtg-kernel":
+        return decision
+
+    def renumbered(entry: Mapping[str, Any]) -> dict[str, Any]:
+        rounds = entry.get("turn") or 0
+        return {**entry, "turn": 2 * rounds - (entry.get("active_seat") == (starter or "p0")) if rounds else 0}
+
+    read = dict(decision)
+    observation = decision.get("observation")
+    if engine.get("version") in OLDER_KERNEL_ENGINES and isinstance(observation, Mapping):
+        read["observation"] = {**renumbered(observation), "stack": list(observation.get("stack") or [])[::-1]}
+    extensions = decision.get("extensions") or {}
+    history = extensions.get("x_public_history_v1")
+    if isinstance(history, Mapping):
+        events = [renumbered(event) if isinstance(event, Mapping) and event.get("kind") == "turn_began" else event
+                  for event in history.get("events") or []]
+        read["extensions"] = {**extensions, "x_public_history_v1": {**history, "events": events}}
+    return read
 
 
 def manual_mana_ids(decision: Mapping[str, Any]) -> set[int]:
@@ -54,16 +80,8 @@ def manual_mana_ids(decision: Mapping[str, Any]) -> set[int]:
 
 
 def stack_top(stack: Any) -> Mapping[str, Any] | None:
-    """The stack object that resolves next, or ``None`` when the stack is empty."""
-    if not stack:
-        return None
-    return stack[0] if STACK_TOP_FIRST else stack[-1]
-
-
-def stack_bottom_first(stack: Any) -> list[Any]:
-    """The stack from the bottom up (the last entry is the top), the order the Manabrew client draws."""
-    entries = list(stack or [])
-    return entries[::-1] if STACK_TOP_FIRST else entries
+    """The stack object that resolves next (the last entry), or ``None`` when the stack is empty."""
+    return stack[-1] if stack else None
 
 
 _CARD_TEXT: dict[str, str] | None = None

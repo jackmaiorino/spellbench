@@ -20,14 +20,16 @@ BENCHMARKS = Path(__file__).resolve().parents[2] / "benchmarks"
 OLD = BENCHMARKS / "pauper-ladder-v3"
 NEW = BENCHMARKS / "pauper-ladder-v4"
 
-# Spellbench 6d753a173c86401b167d71d424a9936ac3c4e4d0, kept independent of future adapter edits.
-MILL_FILES = {
-    "kernel_engine_v2.py": (59012, "f4bb0946146a7e28cefb526ee1f6bc4f6c2ac373a1372b9ca164e618576ac021"),
+# Spellbench 01ae685d11a1867cee2a16ba5b9df4bd925ef9d9, kept independent of future adapter edits.
+CHANGED_FILES = {
+    "kernel_engine_v2.py": (59367, "1588d045a403832aa942736d52897e9ed3f0a8b47dd2879ef67753c3fe6f888f"),
+    "kernel_observation_v2.py": (33704, "15408f51f82650bc99d6df5346aab0e7983cb0663d01114f1d64eea9335c1bb4"),
     "kernel_arrangement_v2.py": (16159, "a146fc3f6510e47d1114c6f678f97e015ba18fa2af5e47f0e0266f85e8429ea4"),
+    "kernel_history_v2.py": (24432, "f27bb7c3ab5d1c6afe211d296c85e8402a701b33926e4ef75b066939d0f05fa3"),
 }
 
 
-def test_v4_updates_only_the_mill_files_in_both_engine_identities() -> None:
+def test_v4_changes_only_these_adapter_files_in_both_engine_identities() -> None:
     old = definition.load_benchmark(OLD)
     new = definition.load_benchmark(NEW)
     later = {"magezero-policy", "fmw120b-q3c-d1-l1-u1347680",  # they joined v3 after v4 was defined
@@ -39,10 +41,10 @@ def test_v4_updates_only_the_mill_files_in_both_engine_identities() -> None:
     for form, date, version, blocks in (("base", "2026-11-15", "4.0.0", 21), ("export", "2026-11-17", "4.1.0", 3)):
         config = board.as_form(form)
         files = store.read_json(OLD / "runs" / date / "manifest.json")["engine_files"]
-        assert MILL_FILES.keys() <= {row["file_name"] for row in files}
+        assert CHANGED_FILES.keys() <= {row["file_name"] for row in files}
         for row in files:
-            if row["file_name"] in MILL_FILES:
-                row["bytes"], row["sha256"] = MILL_FILES[row["file_name"]]
+            if row["file_name"] in CHANGED_FILES:
+                row["bytes"], row["sha256"] = CHANGED_FILES[row["file_name"]]
         assert config.evaluation_engine_identity == store.sha256_hex(store.canonical_bytes(files))
         assert config.evaluation_version == "pauper-ladder-v" + version
         assert config.scoped_deck_notes and len(schedule(config, TEST_RUN_SECRET)) == blocks * 128

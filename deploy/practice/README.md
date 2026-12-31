@@ -20,7 +20,8 @@ and copies only its catalog, selected inference weights and descriptors.
 It stages a separate play-only configuration. For Basilisk 3 it checks
 the parameter bytes against the board's export receipt and uses the two
 classic feature identifiers from that audit. Keep the rated configuration
-and evaluation identities unchanged.
+and evaluation identities unchanged. The service runs this checkout's adapter,
+whose view of the game is [newer than Pauper v3's](../../integrations/mtg_kernel/README.md#what-a-bot-sees-by-engine-version).
 
 To check the application on an independent Linux development host, run from
 the source root with Python 3.11 or newer. Use a new output path. Generated

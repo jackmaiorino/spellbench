@@ -95,7 +95,7 @@
       "${MTG_KERNEL_V2_ORDER}",
       "${MTG_KERNEL_V2_HISTORY}"
     ],
-    "evaluation_engine_identity": "6a43c2902e828fb2627312886a1e6eef60d2da8fca0cda40198b741e810ca01b"
+    "evaluation_engine_identity": "e75819782bc937419e5750fa203983754d3943eaaba988a40dce81a5474981c8"
   },
   "validity": {
     "unit": "spellbench-validity/v1",
@@ -444,7 +444,7 @@
   "deferred_entrants": [
     "oh2-r2s1-b512-s4a-16k-k4"
   ],
-  "evaluation_engine_identity": "d055ff8173232cb372198b4b4c8c150f926d1d1f959a69334f537bc18472720e",
+  "evaluation_engine_identity": "61202db711d05b4876b217ff66039352ef0f9582f867e781e784e353f1de01f5",
   "evaluation_matchups": [
     [
       "c12",

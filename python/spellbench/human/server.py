@@ -432,6 +432,7 @@ class Hub:
         self.ready = False          # the human asked for the next game
         self.hello_waiting = False  # a relay is waiting for that
         self.game: dict[str, Any] | None = None
+        self._engine: Mapping[str, Any] = {}  # this game's engine, as the host names it
         self.results: list[dict[str, Any]] = []
         self.log: list[dict[str, Any]] = []
         self.log_total = 0          # lines ever appended this game (the list keeps only the newest LOG_LIMIT)
@@ -558,6 +559,7 @@ class Hub:
                          "opp_deck": opp.get("name"), "number": len(self.results) + 1,
                          "bank_ms": (request.get("time_control") or {}).get("bank_ms"),
                          "rules": request.get("rules") or {}}
+            self._engine = request.get("engine") or {}
             if self._history_game is not None:
                 self._history_game_id = request.get("game_id")
             self.log, self.observation, self.clock, self.pending = [], None, None, None
@@ -709,6 +711,11 @@ class Hub:
             self._last_choice = (key, answer) if all(key) else None
             return answer
 
+    def _read(self, decision: Mapping[str, Any]) -> Mapping[str, Any]:
+        """The decision in the protocol's terms, whichever version of the engine plays this game."""
+        return text.in_protocol_terms(decision, self._engine,
+                                      ((self.game or {}).get("rules") or {}).get("starting_seat"))
+
     def _choose(self, request: Mapping[str, Any]) -> int:
         decision = request.get("decision") or {}
         # The model input (kept by the relay only for a session with an advisor) is for the advisor alone: it is
@@ -720,6 +727,7 @@ class Hub:
             line = extensions.get(LINE)  # the advisor's planned line goes the same way: only to the advice
             decision = {**decision, "extensions": {name: value for name, value in extensions.items()
                                                    if name not in (*FLAT_EXTENSIONS, LINE)}}
+        decision = self._read(decision)
         with self.cond:
             started = time.monotonic()
             how, candidate_id = self._begin(decision, request.get("clock") or {}, model_input=model_input,
@@ -1243,7 +1251,7 @@ class Hub:
                 for row in tail.read():
                     message = row.get("message") or {}
                     if row.get("dir") == "engine_to_host" and message.get("response_type") == "decision":
-                        self.narrator.engine_decision(message["seat_decision"])
+                        self.narrator.engine_decision(self._read(message["seat_decision"]))
             else:
                 self.narrator.engine_decision(decision)
             self.absorb_narrated(decision)
