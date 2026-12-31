@@ -95,3 +95,12 @@ def test_a_pool_rotates_and_must_divide_the_pairs() -> None:
     assert [parsed.decks_for_pair(index)[0].catalog_id for index in range(4)] == ["Burn", "Elves", "Burn", "Elves"]
     with pytest.raises(TournamentError, match="multiple"):
         TournamentConfig.from_json({**pool, "pairs_per_matchup": 3})
+
+
+def test_an_empty_matchup_list_is_named_when_cores_are_planned_per_bot() -> None:
+    resources = {"cpus": 2, "memory_mb": 4096, "gpu": False, "engine_cpus": 1}
+    bots = [dict(bot) for bot in SUBPROCESS_BOTS]
+    bots[1]["resources"] = dict(resources)
+    empty = TournamentConfig.from_json(config(bots=bots, resources=resources, include_self_play=False, matchups=[]))
+    with pytest.raises(TournamentError, match="matchups"):
+        empty.per_game_cores()

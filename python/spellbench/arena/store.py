@@ -33,6 +33,7 @@ verifiable tournament; a directory without one is partial.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -103,13 +104,22 @@ def write_json_atomic(path: Path, value: Any) -> bytes:
 
 
 def append_ledger_row(path: Path, row: Any) -> int:
-    """Append one canonical ledger row and return the monotonic time immediately after fsync."""
-    line = canonical_bytes(row) + b"\n"
+    """Append one canonical ledger row and return the monotonic time immediately after fsync.
+
+    A row that does not reach the disk is taken back, so the ledger holds the rows its caller counted and no part
+    of another."""
+    rest = memoryview(canonical_bytes(row) + b"\n")
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "ab") as handle:
-        handle.write(line)
-        handle.flush()
-        os.fsync(handle.fileno())
+    with open(path, "ab", buffering=0) as handle:  # unbuffered: closing must not write what was taken back
+        size = handle.tell()
+        try:
+            while rest:
+                rest = rest[handle.write(rest):]
+            os.fsync(handle.fileno())
+        except BaseException:
+            with contextlib.suppress(OSError):  # the first error is the one to report
+                handle.truncate(size)
+            raise
         return monotonic_ns()
 
 

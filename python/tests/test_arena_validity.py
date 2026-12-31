@@ -58,6 +58,18 @@ def _board(tmp_path: Path, unit: dict[str, Any] | None = UNIT) -> TournamentConf
         matchups=matchups, **extra))
 
 
+def test_a_unit_needs_deck_names_that_tell_its_pairings_apart(tmp_path: Path) -> None:
+    """Two decks of one name would share a pairing, and the games of one could hide what the other lost."""
+    lists = [[{"count": count, "name": "Mountain"}] for count in (60, 61)]
+    decks = [{"name": name, "decklist": rows} for name, rows in zip(("Red", "Red"), lists)]
+    raw = make_config(tmp_path / "t", [builtin("uniform"), builtin("heuristic")], deck_pool=("Burn",), pairs=4,
+                      deck_pairing="all_pairs", include_self_play=False)
+    raw["deck_pool"] = decks
+    assert len(TournamentConfig.from_json(raw).deck_pool) == 2
+    with pytest.raises(TournamentError, match="Red"):
+        TournamentConfig.from_json({**raw, "validity": UNIT})
+
+
 def _record(config: TournamentConfig, bad: dict[int, str] | None = None, *, played: int | None = None):
     """The validity record of a run whose games ended natural except ``bad`` (game index to classification); only
     the first ``played`` scheduled games have rows."""

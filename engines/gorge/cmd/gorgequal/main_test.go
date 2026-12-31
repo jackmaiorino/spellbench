@@ -3,6 +3,7 @@ package main
 import (
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/adams-shaun/gorge/decision"
@@ -130,5 +131,12 @@ func TestSmallOrdinaryQualificationIsClean(t *testing.T) {
 	}
 	if rep.Totals.ResampleChecks == 0 || rep.Totals.ParityCompared == 0 {
 		t.Fatalf("checks did not run: %+v", rep.Totals)
+	}
+}
+
+func TestANegativeResampleIntervalIsRefused(t *testing.T) {
+	// It would turn the check off like 0 does, without anyone having asked for that.
+	if _, err := qualify(options{resample: -7}); err == nil || !strings.Contains(err.Error(), "-resample") {
+		t.Fatalf("accepted: %v", err)
 	}
 }

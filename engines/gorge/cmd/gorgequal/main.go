@@ -309,6 +309,9 @@ func selectQualificationJobs(jobs []job, indices []uint64) ([]job, error) {
 }
 
 func qualify(o options) (Report, error) {
+	if o.resample < 0 {
+		return Report{}, fmt.Errorf("-resample %d: must be 0 (never) or a number of steps", o.resample)
+	}
 	reg, err := gorgepin.OpenInput(os.Getenv("GORGE_CARDS"), o.registryPath, o.registrySHA)
 	if err != nil {
 		return Report{}, err

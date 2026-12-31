@@ -325,3 +325,24 @@ def test_pauper_sequential_cores_fit_one_game_per_core_and_keep_blocks_compatibl
     concurrent = TournamentConfig.from_json(replace(bench, core_accounting="concurrent").tournament_config("check"))
     assert concurrent.per_game_cores() == 3
     assert snapshot.contract(config) == snapshot.contract(concurrent)
+
+
+def test_the_callers_guard_also_runs_while_a_recording_is_collected(tmp_path, monkeypatch):
+    """Collecting can take minutes. A rival on the qualification's cores must not go unseen for that long."""
+    config = TournamentConfig.from_json(make_config(tmp_path, [builtin("uniform"), builtin("first")]))
+    collecting, seen = [], []
+
+    def collect(directory, row, *, guard=None):
+        collecting.append(row)
+        if guard is not None:
+            guard()
+        collecting.pop()
+
+    monkeypatch.setattr(run.engine_records, "collect", collect)
+    measured = run.qualification_play(config, storage_dir=tmp_path, files=(), recording=None,
+                                      guard=lambda: seen.append(bool(collecting)))
+    try:
+        measured(1, (0,))
+    finally:
+        measured.finish()
+    assert set(seen) == {False, True}

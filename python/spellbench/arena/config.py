@@ -639,7 +639,10 @@ class TournamentConfig:
         game's: the unit a worker stands for. A run with ``workers`` workers then plays games at once while their
         cores fit ``workers * per_game_cores()`` (``executor.execute``)."""
         if self.per_bot_resources:
-            return min(self.game_cores(a, b) for a, b in self.scheduled_pairs())
+            pairs = self.scheduled_pairs()
+            if not pairs:
+                raise TournamentError("config.matchups: lists no matchup, so there is no game to plan cores for")
+            return min(self.game_cores(a, b) for a, b in pairs)
         subprocess_seats = any(spec.type == "subprocess" for spec in self.bots)
         if self.core_accounting == "sequential":
             return max(self.resources.engine_cpus, self.resources.cpus if subprocess_seats else 0)
@@ -867,6 +870,12 @@ class TournamentConfig:
             if not {frozenset(pair) for pair in matchups} <= ladder_pairs(tuple(panel), ladder):
                 raise TournamentError("config.matchups: a ladder config plays only ladder matchups")
         validity = ValidityUnit.from_json(value["validity"], f"{context}.validity") if "validity" in value else None
+        if validity is not None:
+            labels = [deck.catalog_id or deck.name for deck in dict.fromkeys(deck_pool or decks or ())]
+            shared = sorted({str(label) for label in labels if labels.count(label) > 1})
+            if shared:
+                raise TournamentError(f"{context}.validity: the unit counts games by deck name, so different decks "
+                                      f"need different names: {', '.join(shared)}")
         export_blocks = None
         if "export_blocks" in value:
             if ladder is None:

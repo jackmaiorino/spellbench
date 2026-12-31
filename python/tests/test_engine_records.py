@@ -151,6 +151,24 @@ def recording(tmp_path):
     record.close()
 
 
+@pytest.mark.parametrize("line", [b'{"response_type": "decision",', b'"text"', b"\xff\xfe not JSON"])
+def test_a_broken_engine_answer_ends_a_recorded_game_like_any_other(recording, line):
+    """The recorder must not judge the line: the host does, and its ruling enters the game's digest."""
+    from test_host_game import FIRST, Seat, play_game, scripted, setup
+
+    record, _, _ = recording
+    record.data = {**record.data, "per_game_cap_bytes": 1_000_000}
+    plain = play_game(setup(), engine=scripted(FIRST, line)[0], seats={"p0": Seat(), "p1": Seat()})
+    engine, peer = scripted(FIRST, line)
+    peer.set_timeout, peer.stderr_text = lambda seconds: None, lambda: ""  # a process's peer has both
+    engine._peer = engine_records.RecordPeer(peer, record)
+    recorded = play_game(setup(), engine=engine, seats={"p0": Seat(), "p1": Seat()})
+    assert recorded == plain and plain.classification == "halted"
+    record.close()
+    last = json.loads(record.path.read_bytes().splitlines()[-1])
+    assert last["dir"] == "engine_to_host" and last["message"] == line.decode("utf-8", errors="replace")
+
+
 def acknowledge(directory):
     """Act as the external collector: copy and verify both destinations first."""
     ready_path = directory / "READY.json"
