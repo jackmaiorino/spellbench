@@ -130,6 +130,22 @@ def test_seats_alternate_every_game_and_every_match() -> None:
         "search", "b512", "search", "b512", "search", "b512"]
 
 
+@pytest.mark.parametrize("decks", ["A", "AB", "ABC", "ABCDEFGH", "AA", "ABA", "AAB", "ABCA"])
+def test_a_deck_played_twice_gives_both_players_its_extra_start(decks: str) -> None:
+    matches = 2 * len(decks)
+    script = Script([({}, "draw")] * 3 * matches)
+    match.play_series(PLAYERS, list(decks), matches, BANK, script)
+    starts = [[plan.seats[0] for plan in script.plans if plan.match_index == index] for index in range(matches)]
+    assert all(first != second != third for first, second, third in starts)     # seats alternate within a match
+    openers = [first for first, _, _ in starts]
+    for deck in set(decks):
+        own = [opener for index, opener in enumerate(openers) if decks[index % len(decks)] == deck]
+        assert all(a != b for a, b in zip(own, own[1:])), deck                  # and between a deck's matches
+    if len(set(decks)) == len(decks):
+        in_pass = openers[:len(decks)]
+        assert all(a != b for a, b in zip(in_pass, in_pass[1:]))                # and within a pass over the decks
+
+
 def test_a_series_plays_one_deck_per_match_and_counts_flags() -> None:
     script = Script([({}, "search"), ({}, "search"),
                      ({"b512": BANK}, ("flag", "b512")),
