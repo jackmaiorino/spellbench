@@ -85,7 +85,7 @@ class InProcessBots:
 
     def __call__(self) -> AgentProcess:
         self.peers.append(SessionPeer(BotSession(**self._session)))
-        return AgentProcess(peer=self.peers[-1], startup_timeout_s=STARTUP_S)
+        return AgentProcess(peer=self.peers[-1], startup_timeout_s=STARTUP_S, clock_ns=lambda: 0)
 
 
 def served(bots: InProcessBots, *, name: str = "minimal", version: str = "1.0.0") -> SubprocessDriver:

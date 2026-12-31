@@ -170,7 +170,19 @@ class SubprocessDriver:
         self._startup_ms = startup_ms
         self._agent_factory = agent_factory
         self._launch_files = tuple(launch_files)
+        self._checked = False                # prepare() checked the files for the coming start
         self._agent: AgentProcess | None = None
+
+    @property
+    def waited_ns(self) -> int | None:
+        """The bot's own time for its latest request (``AgentProcess.waited_ns``)."""
+        return None if self._agent is None else self._agent.waited_ns
+
+    def prepare(self) -> None:
+        """Check the launch files now, so that reading them is not timed as the bot's start-up."""
+        self._checked = False
+        verify_files(self._launch_files)
+        self._checked = True
 
     def start(self, game_start: Mapping[str, Any], *, timeout_s: float) -> None:
         """Spawn a fresh process, check its ``hello``, then send ``game_start``.
@@ -179,7 +191,9 @@ class SubprocessDriver:
         failure is already a ``SeatFailure`` from ``AgentProcess`` and propagates unchanged.
         """
         self.close()
-        verify_files(self._launch_files)
+        if not self._checked:
+            self.prepare()
+        self._checked = False
         try:
             agent = (
                 self._agent_factory()
