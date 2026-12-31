@@ -51,7 +51,8 @@ class _Arrivals(queue.Queue):
 
 
 class _BotPeer(wire.SubprocessPeer):
-    """A bot's process whose lines have the time they came in, however late the host gets to them.
+    """A bot's process whose lines have the time at which the thread that reads its output got them. How late the
+    game gets to a line then makes no difference.
 
     ``wire.py`` belongs to the pinned files of the rated builtin bots, so it stays as it is, and the queue that its
     constructor makes and hands to the reading thread is swapped here.

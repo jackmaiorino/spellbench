@@ -18,9 +18,11 @@ from spellbench.arena.config import BotSpec, TournamentConfig
 from spellbench.arena.drivers import SubprocessDriver
 from spellbench.arena.ledger import parse_ledger
 from spellbench.arena.schedule import game_setup, preflight, schedule
+from spellbench.bot import BotSession
 from spellbench.digests import GameDigest, deck_id
 from spellbench.errors import PeerTimeoutError, TransportError
 from spellbench.host import game as host_game
+from spellbench.host.agent_process import AgentProcess
 from spellbench.host.engine_process import EngineProcess, HostMisuseError
 from spellbench.host.game import GameSetup, play_game
 from spellbench.host.seat import SeatFailure
@@ -695,6 +697,31 @@ def test_a_driver_that_measures_the_wait_itself_is_charged_that_and_no_more(monk
     engine, _ = scripted(FIRST, STOP)
     play_game(setup(), engine=engine, seats={"p0": Measured(), "p1": Seat()}, clock_ns=lambda: now[0])
     assert charged == [100]
+
+
+def test_a_subprocess_bot_is_charged_the_wait_that_its_process_measured(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The real driver in a game: it hands on what ``AgentProcess`` measured, under the name that the game reads."""
+    charged: list[int] = []
+    monkeypatch.setattr(host_game._Game, "_charge", lambda self, seat, sd, elapsed_ms: charged.append(elapsed_ms))
+    now = [0]
+
+    class Bot(ScriptedPeer):
+        """Its lines come in after 99 ms, and the host gets to each of them 5 seconds later."""
+        session = BotSession(choose=lambda decision: 0, name="b", version="1")
+
+        def write_line(self, data: bytes) -> None:
+            self.responses.append(self.session.handle_line(data).rstrip(b"\n"))
+
+        def read_line(self) -> bytes:
+            self.arrived_ns = now[0] + 99_000_000
+            now[0] += 5_000_000_000
+            return super().read_line()
+
+    spec = BotSpec(name="b", version="1", type="subprocess", command=("unused",))
+    driver = SubprocessDriver(spec, startup_ms=1000, agent_factory=lambda: AgentProcess(peer=Bot(), clock_ns=lambda: now[0]))
+    engine, _ = scripted(FIRST, STOP)
+    play_game(setup(), engine=engine, seats={"p0": driver, "p1": Seat()}, clock_ns=lambda: now[0])
+    assert charged == [99]
 
 
 @pytest.mark.parametrize("cause", ["transport_error", "malformed_response", "timeout"])

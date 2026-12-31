@@ -277,6 +277,23 @@ def test_an_answer_that_came_in_time_counts_although_the_host_reads_it_late(monk
         assert agent.waited_ns == 99 * 10**9
 
 
+def test_a_request_that_gets_no_line_is_not_timed_by_the_line_before_it(monkeypatch) -> None:
+    """That line came in before the request was sent, so its time would give the bot time back."""
+    now_s = [0]
+    with AgentProcess([sys.executable, "-c", QUICK_BOT], startup_timeout_s=60, clock_ns=lambda: now_s[0] * 10**9) as agent:
+        agent.hello()
+        now_s[0] = 50
+
+        def broken_pipe(line: bytes) -> None:
+            now_s[0] += 3
+            raise TransportError("broken pipe")
+
+        monkeypatch.setattr(agent._peer, "write_line", broken_pipe)
+        with pytest.raises(SeatFailure, match="transport_error"):
+            agent.choose({}, timeout_s=100)
+        assert agent.waited_ns == 3 * 10**9
+
+
 @pytest.mark.parametrize(("at_s", "in_time"), [(100, True), (101, False)])
 def test_startup_counts_from_the_launch_of_the_process(monkeypatch, at_s: int, in_time: bool) -> None:
     now_s, launch = [0], subprocess.Popen
