@@ -169,6 +169,9 @@ func (s *Session) translate(sd *protocol.SeatDecision, v *view.View) ([]mapping.
 	case "choose_target", "finish_target_selection":
 		return s.targets(sd, v)
 	case "select_object", "finish_selection":
+		if first.Kind == "finish_selection" && str(first, "purpose") == "modes" {
+			return s.modes(sd)
+		}
 		return s.selection(sd)
 	case "choose_cost_target":
 		return s.costTargets(sd)
@@ -987,24 +990,40 @@ func (s *Session) mulligan(sd *protocol.SeatDecision) ([]mapping.NativeOp, *nati
 	return ops, n, nil
 }
 
+// modes is a modal choice, one mode per v2 decision: a fixed group, or
+// variable picks ("choose one or more") each in a group of its own, which a
+// finish closes. As in pick, the later picks belong to the first one's plan.
 func (s *Session) modes(sd *protocol.SeatDecision) ([]mapping.NativeOp, *native, error) {
 	first := sd.Candidates[0].Semantic
-	src, err := ref(first, "source")
+	var modes []int
+	for _, c := range sd.Candidates { // a finish may stand first, without a source
+		if c.Semantic.Kind == "choose_spell_mode" {
+			if len(modes) == 0 {
+				first = c.Semantic
+			}
+			modes = append(modes, num(c.Semantic, "mode_index"))
+		}
+	}
+	src, err := optRef(first, "source")
 	if err != nil {
 		return nil, nil, err
 	}
+	if src == nil {
+		src = sd.Context.Source // a finish need not name it
+	}
+	if src == nil {
+		return nil, nil, fmt.Errorf("a mode choice names no source")
+	}
 	key := "modes|" + src.ObjectID
 	n := s.continuing(key)
-	if n == nil || sd.Group.SubstepIndex == 0 {
+	started := sd.Group.SubstepIndex > 0 || num(first, "selected_count") > 0
+	if n == nil || !started {
 		// gorge offers only the eligible modes, in printed order.
-		n = s.open(key, decision.Decision{Kind: decision.KModes, Min: num(first, "minimum"), Max: num(first, "maximum"),
-			Source: s.B.IDs.Of(src.ObjectID), Prompt: "Choose a mode"})
-		var modes []int
-		for _, c := range sd.Candidates {
-			modes = append(modes, num(c.Semantic, "mode_index"))
-		}
 		slices.Sort(modes)
-		for _, k := range slices.Compact(modes) {
+		modes = slices.Compact(modes)
+		n = s.open(key, decision.Decision{Kind: decision.KModes, Min: num(first, "minimum"), Max: num(first, "maximum"),
+			Repeatable: num(first, "minimum") > len(modes), Source: s.B.IDs.Of(src.ObjectID), Prompt: "Choose a mode"})
+		for _, k := range modes {
 			n.options[strconv.Itoa(k)] = len(n.d.Options)
 			n.d.Options = append(n.d.Options, decision.Option{Index: len(n.d.Options), Kind: "mode", Label: fmt.Sprintf("Mode %d", k+1)})
 		}
@@ -1012,6 +1031,10 @@ func (s *Session) modes(sd *protocol.SeatDecision) ([]mapping.NativeOp, *native,
 	ops := make([]mapping.NativeOp, len(sd.Candidates))
 	for i, c := range sd.Candidates {
 		ops[i] = noOp
+		if c.Semantic.Kind == "finish_selection" {
+			ops[i] = mapping.NativeOp{Op: "finish", Option: -1}
+			continue
+		}
 		if k, ok := n.options[strconv.Itoa(num(c.Semantic, "mode_index"))]; ok {
 			ops[i] = mapping.NativeOp{Op: "choose", Option: k}
 		}
