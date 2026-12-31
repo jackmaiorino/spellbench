@@ -2,11 +2,14 @@ package neutral_test
 
 import (
 	"encoding/json"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/adams-shaun/gorge/decision"
 	"github.com/jackmaiorino/spellbench/engines/gorge/internal/agent"
+	"github.com/jackmaiorino/spellbench/engines/gorge/internal/mapping"
 	"github.com/jackmaiorino/spellbench/engines/gorge/internal/neutral"
 	"github.com/jackmaiorino/spellbench/engines/gorge/internal/protocol"
 	"github.com/jackmaiorino/spellbench/engines/gorge/internal/testcorpus"
@@ -173,5 +176,64 @@ func TestKernelBoltTargetsTheOpponent(t *testing.T) {
 	}
 	if a.Fallbacks() != 0 {
 		t.Fatalf("%d fallbacks", a.Fallbacks())
+	}
+}
+
+// TestModesPickedOneByOne: "choose one or more" asks for one mode at a time,
+// each in a group of its own, and offers to finish once the minimum is met
+// (protocol v2, Section 7.3). The later picks belong to the first one's plan,
+// and finishing is not a mode, wherever it stands in the list.
+func TestModesPickedOneByOne(t *testing.T) {
+	src := ref("o-charm", "Thraben Charm", "stack")
+	ctx := `{"kind":"choice","source":` + src + `,"purpose":"modes","text":null,"rewind":false}`
+	group := `{"group_id":%d,"substep_index":0,"substep_count":1}`
+	mode := func(k, picked, least int) string {
+		return fmt.Sprintf(`{"kind":"choose_spell_mode","source":%s,"mode_index":%d,"mode_count":3,"selected_count":%d,"minimum":%d,"maximum":3}`, src, k, picked, least)
+	}
+	finish := func(picked int) string {
+		return fmt.Sprintf(`{"kind":"finish_selection","source":%s,"purpose":"modes","selected_count":%d}`, src, picked)
+	}
+	choose := func(k int) mapping.NativeOp { return mapping.NativeOp{Op: "choose", Option: k} }
+	done := mapping.NativeOp{Op: "finish", Option: -1}
+	reg := testcorpus.Registry(t)
+	pose := func(s *neutral.Session, id int, cands ...string) (int, decision.Decision, []mapping.NativeOp) {
+		t.Helper()
+		sd := seatDecision(t, ctx, fmt.Sprintf(group, id), cands...)
+		p, err := s.Payload(&sd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return int(p.NativeIndex), p.Decision, p.Ops
+	}
+	same := func(a, b mapping.NativeOp) bool { return a.Op == b.Op && a.Option == b.Option }
+	for _, tc := range []struct {
+		name  string
+		cands []string
+		want  []mapping.NativeOp
+	}{
+		{"finish last", []string{mode(0, 1, 1), mode(2, 1, 1), finish(1)}, []mapping.NativeOp{choose(0), choose(2), done}},
+		{"finish first", []string{finish(1), mode(0, 1, 1), mode(2, 1, 1)}, []mapping.NativeOp{done, choose(0), choose(2)}},
+	} {
+		s := neutral.NewSession(reg)
+		plan, d, ops := pose(s, 4, mode(0, 0, 1), mode(1, 0, 1), mode(2, 0, 1))
+		if d.Kind != decision.KModes || d.Min != 1 || d.Max != 3 || len(d.Options) != 3 || !same(ops[1], choose(1)) {
+			t.Fatalf("%s: first pick: %+v, ops %+v", tc.name, d, ops)
+		}
+		s.Picked(1)
+		later, d, ops := pose(s, 5, tc.cands...)
+		if later != plan || len(d.Options) != 3 {
+			t.Errorf("%s: the second pick left the plan of the first: native %d then %d, %+v", tc.name, plan, later, d)
+		}
+		if !slices.EqualFunc(ops, tc.want, same) {
+			t.Errorf("%s: ops %+v, want %+v", tc.name, ops, tc.want)
+		}
+	}
+	// "Choose up to": the first decision can already offer to finish.
+	_, d, ops := pose(neutral.NewSession(reg), 4, finish(0), mode(0, 0, 0), mode(1, 0, 0), mode(2, 0, 0))
+	if d.Kind != decision.KModes || d.Min != 0 || d.Max != 3 || len(d.Options) != 3 {
+		t.Errorf("optional pick: %+v", d)
+	}
+	if want := []mapping.NativeOp{done, choose(0), choose(1), choose(2)}; !slices.EqualFunc(ops, want, same) {
+		t.Errorf("optional pick: ops %+v, want %+v", ops, want)
 	}
 }
