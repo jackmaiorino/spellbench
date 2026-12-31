@@ -16,6 +16,7 @@ a stalled read would, so ``_exchange`` maps a write timeout and a read timeout t
 
 from __future__ import annotations
 
+import queue
 import time
 from typing import Any, Callable, Mapping, Sequence, TypeVar
 
@@ -33,11 +34,53 @@ def _ms(seconds: float | None) -> int | None:
     return None if seconds is None else round(seconds * 1000)
 
 
+class _Arrivals(queue.Queue):
+    """A peer's queue of lines that notes when each came in. ``taken_ns`` is that time for the one taken last."""
+
+    def __init__(self, clock_ns: Callable[[], int]) -> None:
+        super().__init__()
+        self._clock_ns = clock_ns
+        self.taken_ns: int | None = None
+
+    def _put(self, item: Any) -> None:  # called on the thread that reads the process's output
+        super()._put((self._clock_ns(), item))
+
+    def _get(self) -> Any:
+        self.taken_ns, item = super()._get()
+        return item
+
+
+class _BotPeer(wire.SubprocessPeer):
+    """A bot's process whose lines have the time they came in, however late the host gets to them.
+
+    ``wire.py`` belongs to the pinned files of the rated builtin bots, so it stays as it is, and the queue that its
+    constructor makes and hands to the reading thread is swapped here.
+    """
+
+    def __init__(self, argv: Sequence[str], *, clock_ns: Callable[[], int], **options: Any) -> None:
+        self._clock_ns = clock_ns
+        super().__init__(argv, **options)
+
+    @property
+    def _stdout(self) -> _Arrivals:
+        return self._lines
+
+    @_stdout.setter
+    def _stdout(self, plain: "queue.Queue[bytes | BaseException]") -> None:
+        self._lines = _Arrivals(self._clock_ns)
+
+    @property
+    def arrived_ns(self) -> int | None:
+        return self._lines.taken_ns
+
+
 class AgentProcess:
     """A client of one agent-role process: the hello handshake, then any number of games in turn.
 
-    ``waited_ns`` is the agent's time for the latest request (spec 11.4): from sending it to receiving the complete
-    answer line, or None if no line came. Serializing the request and reading the answer are the host's own work.
+    ``waited_ns`` is the agent's time for the latest request (spec 11.4): from sending it until the complete answer
+    line came in or the request failed, and the whole budget if that ran out. Serializing the request and reading the
+    answer are the host's own work. A peer may tell when its latest line came in (``arrived_ns``, on the same clock).
+    Without that, the line counts from when the host has it.
     """
 
     def __init__(
@@ -49,14 +92,14 @@ class AgentProcess:
         env: Mapping[str, str] | None = None,
         clock_ns: Callable[[], int] = time.monotonic_ns,
     ) -> None:
+        self._started_ns = clock_ns()        # startup_ms counts from the launch (spec 11.4)
         if peer is None:
             if argv is None:
                 raise ValueError("either argv or peer is required")
-            peer = wire.SubprocessPeer(argv, timeout_s=startup_timeout_s, env=env)
+            peer = _BotPeer(argv, clock_ns=clock_ns, timeout_s=startup_timeout_s, env=env)
         self._peer = peer
         self._startup_timeout_s = startup_timeout_s
         self._clock_ns = clock_ns
-        self._started_ns = clock_ns()        # the process runs from here on (spec 11.4: startup_ms)
         self._count = 0
         self.waited_ns: int | None = None
 
@@ -103,6 +146,8 @@ class AgentProcess:
 
         The write and the read share one budget (R2-5), which runs from the start of the write, or
         from ``since_ns``. The peer bounds each of them by its timeout, so the read gets what is left.
+        A line can still come in too late, because a read with nothing left returns one that is there.
+        That is a timeout here, except for ``choose``: the game judges a decision's time itself.
         """
         request_id = f"r-{self._count}"
         self._count += 1
@@ -110,20 +155,29 @@ class AgentProcess:
         setter = getattr(self._peer, "set_timeout", None)
         self.waited_ns = None
         sent_ns = self._clock_ns()
+        from_ns = sent_ns if since_ns is None else since_ns
 
         def allow_what_is_left() -> None:
             if setter is not None:
-                used_ns = self._clock_ns() - (sent_ns if since_ns is None else since_ns)
-                setter(None if timeout_s is None else max(0.0, timeout_s - used_ns / 1e9))
+                setter(None if timeout_s is None else max(0.0, timeout_s - (self._clock_ns() - from_ns) / 1e9))
 
         try:
-            allow_what_is_left()
-            self._peer.write_line(line)
-            allow_what_is_left()
-            raw = self._peer.read_line()
-            self.waited_ns = self._clock_ns() - sent_ns
+            try:
+                allow_what_is_left()
+                self._peer.write_line(line)
+                allow_what_is_left()
+                raw = self._peer.read_line()
+            finally:
+                arrived_ns = getattr(self._peer, "arrived_ns", None)
+                if arrived_ns is None or arrived_ns < sent_ns:  # an earlier line's time: this request got none
+                    arrived_ns = self._clock_ns()
+                self.waited_ns = arrived_ns - sent_ns
+            if phase != "choose" and timeout_s is not None and arrived_ns - from_ns > round(timeout_s * 1e9):
+                raise PeerTimeoutError(f"the answer to {phase} came too late")
             response = wire.strict_json_loads(raw)
         except PeerTimeoutError as exc:
+            if timeout_s is not None:
+                self.waited_ns = round(timeout_s * 1000) * 1_000_000
             raise SeatFailure(
                 "timeout", f"no answer to {phase} within {_ms(timeout_s)} ms", diagnostic=f"{exc}\n{self.stderr_text()}"
             ) from exc

@@ -697,6 +697,29 @@ def test_a_driver_that_measures_the_wait_itself_is_charged_that_and_no_more(monk
     assert charged == [100]
 
 
+@pytest.mark.parametrize("cause", ["transport_error", "malformed_response", "timeout"])
+def test_a_failed_request_costs_the_seat_its_own_time_and_not_the_hosts(monkeypatch: pytest.MonkeyPatch, cause: str) -> None:
+    """A bank can carry over to the next game of a match, so what a lost game charges still matters."""
+    charged: list[int] = []
+    for name, take in (("_charge", lambda self, seat, sd, elapsed_ms: charged.append(elapsed_ms)),
+                       ("_spend", lambda self, seat, elapsed_ms: charged.append(elapsed_ms))):
+        monkeypatch.setattr(host_game._Game, name, take)
+    now, limit_ms = [0], 60_000
+
+    class Failing(Seat):
+        waited_ns = limit_ms * 1_000_000 if cause == "timeout" else 3_000_000
+
+        def choose(self, choose, *, timeout_s):
+            now[0] += 90_000_000_000               # the host's own work, for example ending the process
+            raise SeatFailure(cause, "failed")
+
+    engine, _ = scripted(FIRST)
+    controls = TimeControl(100, 100, 600000, limit_ms, 60000, 120000)
+    result = play_game(setup(time_control=controls), engine=engine, seats={"p0": Failing(), "p1": Seat()}, clock_ns=lambda: now[0])
+    assert result.classification == "forfeit"
+    assert charged == [limit_ms if cause == "timeout" else 3]
+
+
 # Starting both seats: classified failures, one judgment (R2-26), p0 first.
 
 

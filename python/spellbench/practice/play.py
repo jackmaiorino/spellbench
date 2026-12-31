@@ -109,6 +109,7 @@ class StdioPeer:
         self._stdout = stdout
         self._closed = False
         self._deadline: float | None = None
+        self.arrived_ns: int | None = None  # when the latest line came in (AgentProcess)
 
     def set_timeout(self, timeout_s: float | None) -> None:
         self._deadline = None if timeout_s is None else time.monotonic() + timeout_s
@@ -155,7 +156,12 @@ class StdioPeer:
         self._bounded(send)
 
     def read_line(self) -> bytes:
-        line = self._bounded(lambda: self._stdin.readline(BOT_LINE_BYTES + 1))
+        def receive() -> bytes:
+            line = self._stdin.readline(BOT_LINE_BYTES + 1)
+            self.arrived_ns = time.monotonic_ns()
+            return line
+
+        line = self._bounded(receive)
         if not line or len(line) > BOT_LINE_BYTES or not line.endswith(b"\n"):
             self.close()
             if not line:

@@ -180,6 +180,7 @@ class SubprocessDriver:
 
     def prepare(self) -> None:
         """Check the launch files now, so that reading them is not timed as the bot's start-up."""
+        self._checked = False
         verify_files(self._launch_files)
         self._checked = True
 

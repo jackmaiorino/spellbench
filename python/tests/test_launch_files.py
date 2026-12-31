@@ -51,6 +51,18 @@ def test_each_start_checks_its_files_once_and_prepare_does_it_ahead_of_time(tmp_
     driver.close()
 
 
+def test_a_failed_check_takes_back_an_earlier_one(tmp_path):
+    pinned = tmp_path / "bot.bin"
+    pinned.write_bytes(b"pinned")
+    driver = SubprocessDriver(BotSpec("minimal", "1.0.0", "subprocess", command=("unused",)), startup_ms=1000,
+                              launch_files=engine_files([str(pinned)]), agent_factory=InProcessBots())
+    driver.prepare()
+    pinned.write_bytes(b"other!")
+    for start in (driver.prepare, lambda: driver.start(START, timeout_s=5)):
+        with pytest.raises(PinningError):
+            start()
+
+
 @pytest.mark.parametrize("change_after", [0, 1])
 def test_changed_input_after_a_game_cannot_publish_a_rating(tmp_path, change_after):
     checkpoint = tmp_path / "checkpoint.bin"

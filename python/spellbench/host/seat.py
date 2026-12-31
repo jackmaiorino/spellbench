@@ -44,7 +44,8 @@ class SeatDriver(Protocol):
 
     Two members are optional. ``prepare()`` does the host's own work for the coming ``start``, such as checking pinned
     files, before any seat's start is timed; what it raises is a host fault. ``waited_ns`` is the seat's own time for
-    its latest request (spec 11.4), or None if no answer came; without it the host charges the whole ``choose`` call.
+    its latest request (spec 11.4), whether it was answered or failed; without it the host charges the whole ``choose``
+    call.
     """
 
     def start(self, game_start: Mapping[str, Any], *, timeout_s: float) -> None: ...

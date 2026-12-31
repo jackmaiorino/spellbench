@@ -8,6 +8,7 @@ import pickle
 import subprocess
 import sys
 import threading
+import time
 from dataclasses import asdict, replace
 
 import pytest
@@ -224,6 +225,14 @@ def test_stdio_framing_and_size_limit():
         StdioPeer(io.BytesIO(b"partial"), output).read_line()
     with pytest.raises(TransportError):
         StdioPeer(io.BytesIO(), output).read_line()
+
+
+def test_stdio_notes_when_the_guests_line_came_in():
+    before = time.monotonic_ns()
+    peer = StdioPeer(io.BytesIO(b"ok\n"), io.BytesIO())
+    assert peer.arrived_ns is None
+    peer.read_line()
+    assert before <= peer.arrived_ns <= time.monotonic_ns()
 
 
 @pytest.mark.parametrize("read", [True, False])
