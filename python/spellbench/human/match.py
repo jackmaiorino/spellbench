@@ -20,8 +20,9 @@ The rules (W1 entrant design v7, sections 2, 12 and 13):
 - A match ends when a player has 2 game wins, after a flag, or after 3 games. A game that no one wins (a draw,
   a truncated game or a halt) still uses one of the 3 games. After 3 games the player with more game wins wins
   the match; equal wins make the match a draw.
-- Seats alternate every game: in match ``m`` game ``g`` (both from 0) the first player of ``--players`` sits at
-  p0 when ``m + g`` is even, so p0, which plays first, alternates within a match and between matches.
+- Seats alternate every game: in the first pass over the decks, the first player of ``--players`` sits at p0 in
+  match ``m`` game ``g`` (both from 0) when ``m + g`` is even, so p0, which plays first, alternates within a match
+  and between matches. Each further pass swaps the players, so that a deck played twice gives both its extra start.
 - Match ``m`` is a mirror on deck ``m mod len(decks)`` of ``--decks`` (default: the source's deck pool, in
   order), every game of the match.
 - Game ``g`` of match ``m`` has ``game_index = 3 * m + g``; its id, game secret and agent seeds come from the
@@ -104,10 +105,11 @@ class MatchStopped(Exception):
     """The series stopped early: a live-validation violation (the arena stops a run there too, Decision 6)."""
 
 
-def seat_order(players: tuple[str, str], match_index: int, game_number: int) -> tuple[str, str]:
-    """The players at p0 and p1: the first player sits at p0 when ``match_index + game_number`` is even."""
+def seat_order(players: tuple[str, str], match_index: int, game_number: int, decks: int = 1) -> tuple[str, str]:
+    """The players at p0 and p1 in a series over ``decks`` decks (module docstring)."""
     first, second = players
-    return (first, second) if (match_index + game_number) % 2 == 0 else (second, first)
+    turns = match_index % decks + match_index // decks + game_number
+    return (first, second) if turns % 2 == 0 else (second, first)
 
 
 def flagged_seats(remaining_bank_ms: dict[str, int]) -> list[str]:
@@ -117,14 +119,15 @@ def flagged_seats(remaining_bank_ms: dict[str, int]) -> list[str]:
 
 def play_match(match_index: int, players: tuple[str, str], deck: str, bank_ms: int,
                play: Callable[[GamePlan], GameReport],
-               on_game: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
-    """Play one best-of-three match through ``play``; returns its summary (module docstring gives the rules)."""
+               on_game: Callable[[dict[str, Any]], None] | None = None, *, decks: int = 1) -> dict[str, Any]:
+    """Play one best-of-three match, of a series over ``decks`` decks, through ``play``; returns its summary (module
+    docstring gives the rules)."""
     banks = {name: bank_ms for name in players}
     wins = dict.fromkeys(players, 0)
     games: list[dict[str, Any]] = []
     flagged: list[str] = []
     for game_number in range(GAMES_PER_MATCH):
-        seats = seat_order(players, match_index, game_number)
+        seats = seat_order(players, match_index, game_number, decks)
         plan = GamePlan(match_index=match_index, game_number=game_number,
                         game_index=GAMES_PER_MATCH * match_index + game_number, seats=seats, deck=deck,
                         starting_bank_ms=(banks[seats[0]], banks[seats[1]]))
@@ -193,7 +196,7 @@ def play_series(players: tuple[str, str], decks: Sequence[str], matches: int, ba
     summaries: list[dict[str, Any]] = []
     for match_index in range(matches):
         summaries.append(play_match(match_index, players, decks[match_index % len(decks)], bank_ms, play,
-                                    on_game=on_game))
+                                    on_game=on_game, decks=len(decks)))
         if on_match is not None:
             on_match(summaries)
     return summaries

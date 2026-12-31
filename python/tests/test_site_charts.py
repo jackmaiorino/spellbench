@@ -81,6 +81,48 @@ def test_a_record_against_another_build_is_marked_and_kept_out_of_the_estimate()
     assert "human 10-0, other build" in svg and "(human, descriptive)" not in svg
 
 
+def test_records_against_two_builds_of_one_bot_stay_apart():
+    def game(winner, build):
+        return dict(ledger_row("p0", winner), seats=[{"seat": "p0", "name": "human", "bot_id": "h"},
+                                                     {"seat": "p1", "name": "strong", "bot_id": build}])
+    current = board(row("uniform", 1000, (1000, 1000)), dict(row("strong", 1500, (1440, 1560)), bot_id="new-build"))
+    played = session([game("p0", "old-build")] * 9 + [game("p1", "new-build")])
+    records = charts.human_records([played])
+    assert sorted((r.opponent_id, r.wins, r.losses) for r in records) == [("new-build", 0, 1), ("old-build", 9, 0)]
+    for svg in (charts.benchmark_chart("fixture", "t", current, label="x", sessions=[played]),
+                charts.track_chart({"id": "t", "title": "Track"}, [("one", current)], [played])[0]):
+        assert "human 0-1; 9-0, other build" in svg and "human 9-1" not in svg
+        assert svg.count('class="human ring"') == 2    # one mark for this person, and the legend's
+
+
+@pytest.mark.parametrize(("score", "direction"), [(1.0, "lower"), (0.0, "upper")])
+def test_the_bound_after_a_sweep_keeps_its_promise_of_97_5_percent(score, direction):
+    """At the bound, winning (or losing) every game has a chance of 2.5%, whoever the opponents were."""
+    for opponents in ([1500.0] * 10, [1300.0, 1500.0, 1700.0] * 4):
+        value, lower, upper, bound = charts.human_estimate([(opponent, score) for opponent in opponents])
+        assert value is None and bound == direction
+        edge, away = (lower, upper) if direction == "lower" else (upper, lower)
+        assert away is None
+        win = [1 / (1 + 10 ** ((opponent - edge) / 400)) for opponent in opponents]
+        chance = math.prod(p if direction == "lower" else 1 - p for p in win)
+        assert math.isclose(chance, 0.025, rel_tol=1e-9)
+
+
+def test_bots_with_the_same_rating_keep_the_boards_order():
+    tied = board(row("uniform", 1000, (1000, 1000)), row("zeta", 1500, (1440, 1560)), row("alpha", 1500, (1440, 1560)))
+    svg = charts.benchmark_chart("fixture", "t", tied, label="x")
+    assert svg.index(">zeta<") < svg.index(">alpha<")
+
+
+def test_an_interval_without_width_is_not_printed_as_a_certain_rating():
+    """Every resampled pair came out the same. The pages say so as well, and the anchor alone is exact."""
+    same = board(row("uniform", 1000, (1000, 1000)), row("strong", 1500, (1500, 1500)))
+    svg = charts.benchmark_chart("fixture", "t", same, label="x")
+    assert "1500 [not estimable]" in svg and "[1500, 1500]" not in svg and "1000 [1000, 1000]" in svg
+    svg, _ = charts.track_chart({"id": "fixture", "title": "t"}, [("fixture", same)])
+    assert "500 [not estimable]" in svg and "[500, 500]" not in svg and "0 [0, 0]" in svg
+
+
 def test_human_estimate_needs_enough_games_and_bounds_a_perfect_record():
     wins = [ledger_row("p0", "p0")] * 10
     svg = charts.benchmark_chart("fixture", "t", BOARD, label="x", sessions=[session(wins)])
@@ -113,6 +155,10 @@ def test_tracks_file_is_checked(tmp_path):
         {"id": "../x", "title": "A", "benchmarks": ["b"]}]}), encoding="utf-8")
     with pytest.raises(charts.ChartError, match="an id"):
         charts.load_tracks(tmp_path)
+    (tmp_path / "tracks.json").write_text(json.dumps({"schema": "spellbench-tracks/v1", "tracks": [
+        {"id": "a", "title": "A", "benchmarks": ["b", "c", "b"]}]}), encoding="utf-8")
+    with pytest.raises(charts.ChartError, match="lists a board twice"):
+        charts.load_tracks(tmp_path)
 
 
 def test_a_malformed_session_is_a_chart_error(tmp_path):
@@ -133,4 +179,7 @@ def test_filed_session_round_trips(tmp_path):
     assert [s.name for s in loaded] == ["s1"]
     record = charts.human_records(loaded)[0]
     assert (record.wins, record.losses, record.other) == (2, 0, {"forfeit lost by human": 6})
-    assert len(record.opponent_ids) == 1
+    assert record.opponent_id is not None
+    charts.write_session(run, tmp_path / "bench" / "human" / "s2", human="human", conditions="fixture", note="filed again")
+    with pytest.raises(charts.ChartError, match="is filed in s1 and again in s2"):
+        charts.load_human_sessions(tmp_path / "bench")

@@ -137,7 +137,8 @@ players, a bot entry or `human` (the play page). Each player has one bank
 use all of what is left. A bank that reaches 0 is a flag and loses the match.
 A match ends at 2 game wins, a flag, or after 3 games (draws and halts use a
 game; equal wins then draw the match). Seats alternate every game; match `m`
-is a mirror on deck `m` of `--decks` (default: the source's pool). Time
+is a mirror on deck `m` of `--decks` (default: the source's pool), and each
+repeat of the decks swaps who starts. Time
 between games is off the clock. Results go to `games.jsonl` (each game's row
 and both banks) and `matches.json` (per match and totals, including
 `flags_total`). Games are unrated and play one at a time.

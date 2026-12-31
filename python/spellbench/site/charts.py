@@ -10,12 +10,13 @@ says it is not on the board. The anchor sits at 1000.
 Human games come from ``benchmarks/<id>/human/<session>/`` (a ledger and a
 ``SESSION.json``). They never enter the rating fit. On the chart each opponent
 row carries the human's natural-game record against it, with forfeits and
-other endings counted beside it by who lost them, not scored. A record whose
-opponent's bot id differs from the board row's is marked "other build" and
-never enters the estimate. From ``HUMAN_ESTIMATE_GAMES`` matching natural games
-on, a descriptive human row shows a one-parameter fit against the bots'
-ratings held fixed, with a 95% likelihood interval, or, when every such game
-is a win (or every one a loss), the matching one-sided bound (97.5%).
+other endings counted beside it by who lost them, not scored. Games against a
+build whose bot id differs from the board row's are a record of their own,
+marked "other build", and never enter the estimate. From
+``HUMAN_ESTIMATE_GAMES`` matching natural games on, a descriptive human row
+shows a one-parameter fit against the bots' ratings held fixed, with a 95%
+likelihood interval, or, when every such game is a win (or every one a loss),
+a one-sided bound (97.5%).
 
 A track chart (``benchmarks/tracks.json``) applies the Hero method
 (:mod:`spellbench.site.hero`) to the track's boards: a descriptive average of
@@ -32,7 +33,7 @@ import re
 from dataclasses import dataclass
 from html import escape
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Container, Mapping, Sequence
 
 from ..arena import store
 from ..arena.ledger import parse_ledger
@@ -50,6 +51,7 @@ HEURISTIC = "heuristic"
 ANCHOR_ELO = 1000.0
 _LOG_TO_ELO = 400 / math.log(10)
 _CHI2_95 = 3.841458820694124  # 1 degree of freedom
+_SWEEP = math.log(0.025)  # at a one-sided 97.5% bound, winning (or losing) every game has this chance
 
 _WIDTH = 760
 _LABEL_W = 230
@@ -77,7 +79,7 @@ class ChartError(ValueError):
 
 @dataclass(frozen=True)
 class HumanRecord:
-    """One human's games against one bot, over the sessions filed under a board."""
+    """One human's games against one build of one bot, over the sessions filed under a board."""
 
     human: str
     opponent: str
@@ -86,7 +88,7 @@ class HumanRecord:
     losses: int
     other: dict[str, int]  # endings that are not natural results, by classification and who lost them
     sessions: tuple[str, ...]
-    opponent_ids: frozenset[str] = frozenset()  # the opponent's bot ids in these games
+    opponent_id: str | None = None  # the build: the opponent's bot id
 
 
 @dataclass(frozen=True)
@@ -115,6 +117,8 @@ def load_tracks(benchmarks_dir: Path) -> list[dict[str, Any]]:
                 or not isinstance(track["benchmarks"], list) or not track["benchmarks"]
                 or any(not isinstance(item, str) for item in track["benchmarks"])):
             raise ChartError(f"{path}: every track needs an id (a-z, 0-9, '-'), a title and a nonempty benchmarks list")
+        if len(set(track["benchmarks"])) != len(track["benchmarks"]):
+            raise ChartError(f"{path}: track {track['id']} lists a board twice, which would count it twice")
         tracks.append(track)
     if len({track["id"] for track in tracks}) != len(tracks):
         raise ChartError(f"{path}: track ids must be distinct")
@@ -142,21 +146,27 @@ def load_human_sessions(benchmark_dir: Path) -> list[HumanSession]:
         if any([seat["name"] for seat in row["seats"]].count(info["human"]) != 1 for row in rows):
             raise ChartError(f"{path}: every game must seat {info['human']!r} exactly once")
         sessions.append(HumanSession(path.name, info["human"], info["conditions"], rows))
+    filed: dict[str, str] = {}
+    for session in sessions:
+        for row in session.rows:
+            if row["game_id"] in filed:
+                raise ChartError(f"{folder}: game {row['game_id']} is filed in {filed[row['game_id']]} and again in "
+                                 f"{session.name}, which would count it twice")
+            filed[row["game_id"]] = session.name
     return sessions
 
 
 def human_records(sessions: Sequence[HumanSession]) -> list[HumanRecord]:
-    """Each human's record against each bot: natural wins, draws and losses, other endings counted apart."""
-    tallies: dict[tuple[str, str], dict[str, Any]] = {}
+    """Each human's record against each build of a bot: natural wins, draws and losses, other endings counted apart."""
+    tallies: dict[tuple[str, str, str | None], dict[str, Any]] = {}
     for session in sessions:
         for row in session.rows:
             seats = {seat["seat"]: seat["name"] for seat in row["seats"]}
             mine = next(seat for seat, name in seats.items() if name == session.human)
-            opponent = next(name for seat, name in seats.items() if seat != mine)
-            tally = tallies.setdefault((session.human, opponent), {"wins": 0, "draws": 0, "losses": 0, "other": {},
-                                                                   "sessions": set(), "ids": set()})
+            opponent, build = next((seat["name"], seat.get("bot_id")) for seat in row["seats"] if seat["seat"] != mine)
+            tally = tallies.setdefault((session.human, opponent, build), {"wins": 0, "draws": 0, "losses": 0, "other": {},
+                                                                          "sessions": set()})
             tally["sessions"].add(session.name)
-            tally["ids"].update(seat.get("bot_id") for seat in row["seats"] if seat["seat"] != mine)
             if row["classification"] != "natural":
                 side = ("lost by " + session.human if row["winner"] not in (None, mine) else
                         "won by " + session.human if row["winner"] == mine else "no winner")
@@ -169,8 +179,8 @@ def human_records(sessions: Sequence[HumanSession]) -> list[HumanRecord]:
             else:
                 tally["losses"] += 1
     return [HumanRecord(human, opponent, t["wins"], t["draws"], t["losses"], dict(sorted(t["other"].items())),
-                        tuple(sorted(t["sessions"])), frozenset(i for i in t["ids"] if i is not None))
-            for (human, opponent), t in sorted(tallies.items())]
+                        tuple(sorted(t["sessions"])), build)
+            for (human, opponent, build), t in sorted(tallies.items(), key=lambda item: tuple(str(part) for part in item[0]))]
 
 
 def human_estimate(games: Sequence[tuple[float, float]]) -> tuple[float | None, float | None, float | None, str | None]:
@@ -178,7 +188,8 @@ def human_estimate(games: Sequence[tuple[float, float]]) -> tuple[float | None, 
 
     Returns (estimate, lower, upper, bound). The interval is the likelihood
     ratio interval at 95%. With every score 1 (or 0) there is no finite
-    estimate: the result is a lower (upper) bound alone.
+    estimate: the result is a lower (upper) bound alone, the rating at which
+    such a sweep has a chance of 2.5%.
     """
     def loglik(elo: float) -> float:
         total = 0.0
@@ -199,9 +210,9 @@ def human_estimate(games: Sequence[tuple[float, float]]) -> tuple[float | None, 
     total = sum(score for _, score in games)
     span = (min(o for o, _ in games) - 4000, max(o for o, _ in games) + 4000)
     if total == len(games):
-        return None, solve(-_CHI2_95 / 2, *span, rising=True), None, "lower"
+        return None, solve(_SWEEP, *span, rising=True), None, "lower"
     if total == 0:
-        return None, None, solve(-_CHI2_95 / 2, *span, rising=False), "upper"
+        return None, None, solve(_SWEEP, *span, rising=False), "upper"
     low, high = span
     for _ in range(200):  # the log-likelihood is concave: bisect its slope
         mid = (low + high) / 2
@@ -279,6 +290,12 @@ def _interval(kind: str, x: Any, y: float, lower: float | None, upper: float | N
     return out
 
 
+def _range(lower: float, upper: float, *, exact: bool) -> str:
+    """An interval's text. Only the anchor's rating is ``exact``: any other interval has no width because every
+    resampled pair came out the same, and the pages call that not estimable too."""
+    return "[not estimable]" if lower == upper and not exact else f"[{_num(lower)}, {_num(upper)}]"
+
+
 def _legend(y: int, items: Sequence[tuple[str, str]]) -> list[str]:
     out, cx = [], 16.0
     for kind, label in items:
@@ -293,12 +310,18 @@ def _legend(y: int, items: Sequence[tuple[str, str]]) -> list[str]:
     return out
 
 
-def _record_text(record: HumanRecord, same_build: bool = True) -> str:
-    text = f"{record.human} {record.wins}-{record.losses}" + (f"-{record.draws}" if record.draws else "")
-    if not same_build:
-        text += ", other build"
-    others = ", ".join(f"{count} {kind}" for kind, count in record.other.items())
-    return text + (f" (+{others})" if others else "")
+def _human_texts(records: Sequence[HumanRecord], opponent: str, builds: Container[str | None]) -> list[str]:
+    """One text per human who played ``opponent``: the record against the board's own ``builds``, then any other."""
+    texts: dict[str, list[tuple[bool, str]]] = {}
+    for record in records:
+        if record.opponent != opponent:
+            continue
+        other = record.opponent_id is not None and record.opponent_id not in builds
+        text = f"{record.wins}-{record.losses}" + (f"-{record.draws}" if record.draws else "")
+        text += ", other build" if other else ""
+        endings = ", ".join(f"{count} {kind}" for kind, count in record.other.items())
+        texts.setdefault(record.human, []).append((other, text + (f" (+{endings})" if endings else "")))
+    return [f"{human} " + "; ".join(text for _, text in sorted(parts)) for human, parts in sorted(texts.items())]
 
 
 def benchmark_chart(benchmark_id: str, title: str, board: Mapping[str, Any], *, label: str,
@@ -325,7 +348,7 @@ def benchmark_chart(benchmark_id: str, title: str, board: Mapping[str, Any], *, 
                     games.append((elo[opponent], score))
         if len(games) >= HUMAN_ESTIMATE_GAMES:
             estimates.append((human, len(games), *human_estimate(games)))
-    ordered = sorted(rows, key=lambda row: (-row["elo_milli"], row["name"]))
+    ordered = sorted(rows, key=lambda row: -row["elo_milli"])  # equal ratings keep the board's order
     lines = len(ordered) + len(estimates)
     values = [ANCHOR_ELO]
     for row in ordered:
@@ -349,14 +372,14 @@ def benchmark_chart(benchmark_id: str, title: str, board: Mapping[str, Any], *, 
     if heuristic is not None:
         hx = x(heuristic["elo_milli"] / 1000)
         body.append(f'<line class="ref" x1="{_num(hx)}" y1="{top - 6}" x2="{_num(hx)}" y2="{bottom}"/>')
-    by_opponent = {record.opponent: [r for r in records if r.opponent == record.opponent] for record in records}
     for index, row in enumerate(ordered):
         y = top + index * _ROW_H + _ROW_H / 2
         kind = "reference" if row["name"] in references else "entrant"
         value = row["elo_milli"] / 1000
         interval = row["ci95_elo_milli"]
-        bound = hero.rating_bound(row) if row["name"] != board["anchor"]["name"] else None
-        detail = (f"{_num(value)} [{_num(interval[0] / 1000)}, {_num(interval[1] / 1000)}]"
+        anchor = row["name"] == board["anchor"]["name"]
+        bound = None if anchor else hero.rating_bound(row)
+        detail = (f"{_num(value)} {_range(interval[0] / 1000, interval[1] / 1000, exact=anchor)}"
                   if interval is not None and bound is None else
                   (f"{'>' if bound == 'lower' else '<'} {_num(value)} (bound)" if bound else _num(value)))
         name = row["name"] + (" (reference)" if kind == "reference" else "")
@@ -370,9 +393,8 @@ def benchmark_chart(benchmark_id: str, title: str, board: Mapping[str, Any], *, 
         body.append(_mark(kind, x(value), y))
         body.append(f'<text class="note" x="{plot_right + 10}" y="{_num(y + 4)}">{escape(detail)}</text>')
         body.append("</g>")
-        for offset, record in enumerate(by_opponent.get(row["name"], ())):
+        for offset, text in enumerate(_human_texts(records, row["name"], {row.get("bot_id")})):
             hx = x(value) + 14 + 12 * offset
-            text = _record_text(record, row.get("bot_id") in record.opponent_ids or not record.opponent_ids)
             body.append(f'<g><title>{escape(text)} against {escape(row["name"])}</title>'
                         f'{_mark("human", hx, y)}</g>')
             body.append(f'<text class="note" x="{_num(hx + 9)}" y="{_num(y - 8)}">{escape(text)}</text>')
@@ -443,7 +465,8 @@ def track_chart(track: Mapping[str, Any], boards: Sequence[tuple[str, Mapping[st
         y = top + index * _ROW_H + _ROW_H / 2
         coverage = f"{len(row.chips)}/{len(included)} boards"
         detail = (f"{'>' if row.bound == 'lower' else '<'} {_num(row.score)} (bound)" if row.bound else
-                  f"{_num(row.score)}" + (f" [{_num(row.lower)}, {_num(row.upper)}]" if row.lower is not None else ""))
+                  _num(row.score) + (f" {_range(row.lower, row.upper, exact=row.reference)}"
+                                     if row.lower is not None else ""))
         if row.approximate and row.bound is None:
             detail += " approx."
         body.append(f'<g><title>{escape(row.name)}: {escape(detail)}, {coverage}: '
@@ -459,10 +482,8 @@ def track_chart(track: Mapping[str, Any], boards: Sequence[tuple[str, Mapping[st
         body.append(f'<text class="note" x="{plot_right + 10}" y="{_num(y + 4)}">{escape(detail)}, '
                     f'{coverage}</text>')
         body.append("</g>")
-        for offset, record in enumerate(r for r in records if r.opponent == row.name):
+        for offset, text in enumerate(_human_texts(records, row.name, track_ids.get(row.name, set()))):
             hx = x(row.score) + 14 + 12 * offset
-            text = _record_text(record, bool(track_ids.get(row.name, set()) & record.opponent_ids)
-                                or not record.opponent_ids)
             body.append(f'<g><title>{escape(text)} against {escape(row.name)}</title>{_mark("human", hx, y)}</g>')
             body.append(f'<text class="note" x="{_num(hx + 9)}" y="{_num(y - 8)}">{escape(text)}</text>')
     legend_y = bottom + 50
