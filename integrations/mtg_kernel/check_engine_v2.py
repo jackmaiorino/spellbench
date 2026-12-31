@@ -28,9 +28,11 @@ def assert_no_native_identity(message):
         raise AssertionError(f"bot-facing message carries native identity: {', '.join(found)}")
 
 
-# Choices for which nobody has priority, whoever makes them: turn-based actions, the opening hand, and what only
-# happens while something resolves.
-NO_PRIORITY = {"mulligan", "declare_attack", "declare_block", "arrange_card", "optional_cast"}
+# Choices for which nobody has priority, whoever makes them: turn-based actions, the opening hand, the order of
+# triggers, and what only happens while something resolves, in part told by the purpose or the cost.
+NO_PRIORITY = {"mulligan", "declare_attack", "declare_block", "arrange_card", "order_pick", "optional_cast"}
+RESOLVING = {("choose_boolean", "may_ability"), ("choose_boolean", "change_copy_targets"), ("select_object", "search"),
+             ("finish_selection", "search"), ("optional_cost", "copy"), ("optional_cost", "unless_payment")}
 # Choices that announce a spell or an ability. A cost can belong to an announcement or to an effect.
 ANNOUNCEMENT = {"choose_cast_method", "choose_spell_mode", "choose_number", "choose_target", "finish_target_selection"}
 COSTS = {"choose_cost_target", "choose_cost_option", "optional_cost"}
@@ -42,9 +44,9 @@ class ViewCheck:
     - Turn: odd exactly on the starting seat's turns (the catalog has no extra turns), and it never falls.
     - Stack: from one view of a seat to its next, what stays keeps its order and what is new comes after it.
     - Priority: no holder has passed. A seat has it at its priority decisions and while it announces what it chose
-      there. Nobody has it for a choice in NO_PRIORITY, a choice of a triggered ability or a copy, or while a madness
-      cast is announced. In any other choice it is with the seat that chooses or with nobody, and the messages do not
-      say which, so both pass.
+      there. Nobody has it for a choice in NO_PRIORITY or RESOLVING, a choice of a triggered ability or a copy, or
+      while a madness cast is announced. What is left, for example a sacrifice, can belong to an announcement or to an
+      effect. The messages do not say which, so there both the seat that chooses and nobody pass.
     - Modes and X: nothing until they are picked, then what was picked, for both seats. No other object shows any.
     """
 
@@ -53,7 +55,7 @@ class ViewCheck:
         self.count, self.turn, self.stacks, self.modal = 0, 0, {}, set()
         self.announcing = None              # (seat, who has priority while that seat announces what it chose)
         self.picked = {}                    # (seat, object, field) -> what this seat must see there
-        self.unseen = {"p0": [], "p1": []}  # what the other seat picked since this seat's last view
+        self.unseen = {"p0": [], "p1": []}  # what the other seat picked since this seat's last view, by its object id
 
     def check(self, decision):
         view, item = decision["observation"], self.item(decision)
@@ -65,6 +67,8 @@ class ViewCheck:
         stayed = [key for key in self.stacks.get(viewer, ()) if key in stack]
         assert stack[:len(stayed)] == stayed, f"the stack {self.stacks[viewer]} became {stack}"
         self.stacks[viewer] = stack
+        other = "p1" if viewer == "p0" else "p0"  # it never saw what has left the stack by now
+        self.unseen[other] = [pick for pick in self.unseen[other] if pick[0] in stack]
         self.check_priority(decision, item)
         for entry in view["stack"]:
             self.check_picks(decision, item, entry)
@@ -74,10 +78,12 @@ class ViewCheck:
     def check_priority(self, decision, item):
         view = decision["observation"]
         viewer, holder = view["viewer"], view["priority_seat"]
-        kinds = {candidate["semantic"]["kind"] for candidate in decision["candidates"]}
+        asked = [candidate["semantic"] for candidate in decision["candidates"]]
+        kinds = {semantic["kind"] for semantic in asked}
+        resolving = {(semantic["kind"], semantic.get("cost", semantic.get("purpose"))) for semantic in asked} & RESOLVING
         if decision["context"]["kind"] == "priority":
             allowed = [viewer]
-        elif kinds & NO_PRIORITY or item and (item["copy"] or item["stack_kind"] == "triggered_ability"):
+        elif kinds & NO_PRIORITY or resolving or item and (item["copy"] or item["stack_kind"] == "triggered_ability"):
             allowed = [None]
         elif item and kinds <= ANNOUNCEMENT and self.announcing and self.announcing[0] == viewer:
             allowed = [self.announcing[1]]
@@ -103,7 +109,7 @@ class ViewCheck:
             elif announces and shown == unpicked:
                 continue  # its question is still to come
             else:  # this seat's first view of the other's spell, or an X that had only one possible value
-                options = [value for what, value in self.unseen[viewer] if what == (name, field)]
+                options = [value for _, what, value in self.unseen[viewer] if what == (name, field)]
                 good = shown in options if options or field == "modes" else type(shown) is int
                 self.picked[key] = shown
             assert good, f"{name} shows {field} {shown}"
@@ -121,7 +127,7 @@ class ViewCheck:
         if item and field and (field == "x_value" or item["card_name"] in self.modal):
             value = [semantic["mode_index"]] if field == "modes" else semantic["value"]
             self.picked[viewer, item["object_id"], field] = value
-            self.unseen["p1" if viewer == "p0" else "p0"].append(((item["card_name"], field), value))
+            self.unseen["p1" if viewer == "p0" else "p0"].append((item["object_id"], (item["card_name"], field), value))
 
     @staticmethod
     def item(decision):

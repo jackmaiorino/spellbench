@@ -107,6 +107,7 @@ def test_views_that_follow_the_protocol_pass():
     watch(CAST, seen(on_stack("a", "Fireball"), picks="choose_cost_target", of="a"),  # its X is still to come
           seen(on_stack("a", "Fireball"), of="a", **NUMBER), seen(on_stack("a", "Fireball", x_value=3)))
     watch(CAST, seen(on_stack("a", "Fireball", x_value=0), picks="choose_target", of="a"))  # its only possible X
+    watch(seen(on_stack("a", "Fireball"), of="a", **NUMBER), seen(), seen(on_stack("z", "Fireball", x_value=0), **OTHER))
     watch(seen(on_stack("a", types=("creature",)), of="a", **MODE), seen(on_stack("a")))  # two forms, no modes
 
 
@@ -119,11 +120,18 @@ def test_who_has_priority_during_a_choice():
                    [seen(picks="arrange_card", holder=None)], [seen(trigger, picks="choose_target", of="t", holder=None)],
                    [CAST, seen(copied, **target, holder=None)],
                    [seen(picks="optional_cast", cast_it=True, holder=None), seen(bolt, **target, holder=None)],
+                   [seen(picks="order_pick", purpose="triggers", holder=None)],
+                   [seen(picks="order_pick", purpose="mulligan_bottom", holder=None)],
+                   [CAST, seen(bolt, picks="optional_cost", cost="copy", of="a", holder=None)],
+                   [CAST, seen(bolt, picks="optional_cost", cost="unless_payment", of="a", holder=None)],
+                   [CAST, seen(bolt, picks="choose_boolean", purpose="may_ability", of="a", holder=None)],
+                   [CAST, seen(bolt, picks="select_object", purpose="search", of="a", holder=None)],
                    [seen(picks="select_object", viewer="p1", holder=None)]):
         watch(*nobody)
         *before, last = nobody
         for seat in ("p0", "p1"):
-            if seat == last["observation"]["viewer"] and last["candidates"][0]["semantic"]["kind"] == "select_object":
+            if last["observation"]["viewer"] == seat == "p1" and "purpose" not in last["candidates"][0]["semantic"] \
+                    and last["candidates"][0]["semantic"]["kind"] == "select_object":
                 continue  # the messages alone do not say whether a cost or an effect asks for it
             wrong = {**last, "observation": {**last["observation"], "priority_seat": seat}}
             with pytest.raises(AssertionError, match="priority"):

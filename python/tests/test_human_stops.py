@@ -373,7 +373,7 @@ def test_the_new_rule_replayed_over_the_recorded_games_asks_exactly_where_it_was
 
 
 # -- a stack of two objects: the TOP object decides ----------------------------------------------------------------------
-# A recorded stack (the Spellstutter game, turn 3, the human at seat p0, engine order: index 0 is the top): the human's
+# A recorded stack (the Spellstutter game, turn 3, the human at seat p0, protocol order: the last is the top): the human's
 # Spellstutter Sprite trigger sits on the opponent's Grab the Prize. Seen from p0 the top is ours and the bottom is the
 # opponent's; seen from p1 (the same stack, the other seat) the top is the opponent's and the bottom is ours.
 
