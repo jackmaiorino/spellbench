@@ -102,7 +102,8 @@ def refuse_replay(directory: Path, benchmark: definition.Benchmark) -> None:
 
 def prepare_benchmark(directory: Path, *, unrated: bool = False,
                       environ: Mapping[str, str] | None = None) -> tuple[str, ...]:
-    """Fingerprint the current inputs and write the missing targets into benchmark.json.
+    """Fingerprint the current inputs and write the missing targets into benchmark.json, with the missing matchups
+    (``evaluation_matchups``) where the targets alone would play others again.
 
     Review and commit this definition before bench commit. No bot, engine or
     inference process starts here, including already evaluated LLM entrants.
@@ -232,7 +233,7 @@ def _prepared(directory: Path, *, unrated: bool, environ: Mapping[str, str]) -> 
         pending.update(panel)
     raw["evaluation_targets"] = sorted(pending)
     if updated.ladder is None:
-        # Targets alone schedule all of their matchups; after a shard or a changed reference, some are already played.
+        # Targets alone schedule all of their matchups; after a shard, some of those are already played.
         scheduled = definition.parse_benchmark(raw).tournament_config("runs/check")["matchups"]
         if {frozenset(pair) for pair in scheduled} - {frozenset(pair) for pair in missing}:
             raw["evaluation_matchups"] = [list(pair) for pair in sorted(missing)]
