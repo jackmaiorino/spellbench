@@ -18,7 +18,7 @@ capacity while it happens, R3-6) and is collected in the result's ``warnings``.
 On an abort the worker processes are terminated and the pool is shut down
 without waiting, so Ctrl+C never waits minutes for running games (R3-31).
 One that arrives inside the pool's own code is raised right after that call
-(``_undisturbed``), which takes a quarter of a second at most.
+(``_undisturbed``), so no single call waits for a game.
 Workers are spawned, so a caller using ``workers > 1`` must run under
 ``if __name__ == "__main__":``.
 
@@ -113,6 +113,23 @@ def _abort(pool: ProcessPoolExecutor) -> None:
     pool.shutdown(wait=False, cancel_futures=True)
 
 
+def _finish(pool: ProcessPoolExecutor) -> None:
+    """Cancel the queued games and wait for the running ones, whose results are dropped. That can take minutes, so a
+    Ctrl+C ends them."""
+    manager = getattr(pool, "_executor_manager_thread", None)  # as private as _processes, but needed to wait in slices
+    if manager is None:
+        pool.shutdown(wait=True, cancel_futures=True)
+        return
+    processes = list((pool._processes or {}).values())
+    try:
+        _undisturbed(pool.shutdown, wait=False, cancel_futures=True)
+        while manager.is_alive():
+            _undisturbed(manager.join, INTERRUPT_SLICE_S)
+    except BaseException:
+        _undisturbed(_terminate, processes)
+        raise
+
+
 def _terminate_workers(pool: ProcessPoolExecutor) -> None:
     """Kill the pool's worker processes at once, without their atexit handlers.
 
@@ -128,7 +145,11 @@ def _terminate_workers(pool: ProcessPoolExecutor) -> None:
         except Exception:
             pass
         return
-    for process in list((pool._processes or {}).values()):
+    _terminate(list((pool._processes or {}).values()))
+
+
+def _terminate(processes: Sequence[Any]) -> None:
+    for process in processes:
         try:
             process.terminate()
         except Exception:
@@ -262,9 +283,7 @@ def execute(
             if stopped == "aborted":
                 _undisturbed(_abort, pool)
             else:
-                # A violation cancels the queued games and lets the running ones finish (their results are dropped).
-                # That can take minutes, so a Ctrl+C is not held here.
-                pool.shutdown(wait=True, cancel_futures=True)
+                _finish(pool)
     return ExecutionResult(tuple(outcomes), stopped, error, tuple(warnings))
 
 
