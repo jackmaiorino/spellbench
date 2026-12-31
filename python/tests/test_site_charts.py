@@ -9,6 +9,9 @@ import pytest
 
 from spellbench.site import charts
 
+FILED_SESSION = (Path(__file__).resolve().parents[2] / "benchmarks" / "pauper-kernel-v2" / "human"
+                 / "session-20261030-082938")
+
 
 def row(name, elo, ci=(None, None), *, wins=10, losses=10, draws=0, rated=True, games=None):
     return {"name": name, "elo_milli": round(elo * 1000), "rated": rated, "wins": wins, "losses": losses,
@@ -30,6 +33,17 @@ def ledger_row(human_seat, winner, classification="natural", opponent="strong"):
     seats = [{"seat": "p0", "name": "human" if human_seat == "p0" else opponent},
              {"seat": "p1", "name": opponent if human_seat == "p0" else "human"}]
     return {"seats": seats, "winner": winner, "classification": classification}
+
+
+def against(build, winner):
+    """A game of the human (at p0) against one build of ``strong``."""
+    return dict(ledger_row("p0", winner), seats=[{"seat": "p0", "name": "human", "bot_id": "h"},
+                                                 {"seat": "p1", "name": "strong", "bot_id": build}])
+
+
+def rated_build(build):
+    """A board that rates one build of ``strong``."""
+    return board(row("uniform", 1000, (1000, 1000)), dict(row("strong", 1500, (1440, 1560)), bot_id=build))
 
 
 def session(rows, name="s1"):
@@ -75,24 +89,47 @@ def test_human_records_count_natural_results_and_other_endings_apart():
 
 
 def test_a_record_against_another_build_is_marked_and_kept_out_of_the_estimate():
-    rows = [dict(ledger_row("p0", "p0"), seats=[{"seat": "p0", "name": "human", "bot_id": "h"},
-                                                {"seat": "p1", "name": "strong", "bot_id": "old-build"}])] * 10
+    rows = [against("old-build", "p0")] * 10
     svg = charts.benchmark_chart("fixture", "t", BOARD, label="x", sessions=[session(rows)])
     assert "human 10-0, other build" in svg and "(human, descriptive)" not in svg
 
 
 def test_records_against_two_builds_of_one_bot_stay_apart():
-    def game(winner, build):
-        return dict(ledger_row("p0", winner), seats=[{"seat": "p0", "name": "human", "bot_id": "h"},
-                                                     {"seat": "p1", "name": "strong", "bot_id": build}])
-    current = board(row("uniform", 1000, (1000, 1000)), dict(row("strong", 1500, (1440, 1560)), bot_id="new-build"))
-    played = session([game("p0", "old-build")] * 9 + [game("p1", "new-build")])
-    records = charts.human_records([played])
-    assert sorted((r.opponent_id, r.wins, r.losses) for r in records) == [("new-build", 0, 1), ("old-build", 9, 0)]
+    current = rated_build("new-build")
+    played = session([against("old-build", "p0")] * 9 + [against("new-build", "p1")])
     for svg in (charts.benchmark_chart("fixture", "t", current, label="x", sessions=[played]),
                 charts.track_chart({"id": "t", "title": "Track"}, [("one", current)], [played])[0]):
         assert "human 0-1; 9-0, other build" in svg and "human 9-1" not in svg
         assert svg.count('class="human ring"') == 2    # one mark for this person, and the legend's
+    records = charts.human_records([played])
+    assert sorted((r.opponent_id, r.wins, r.losses) for r in records) == [("new-build", 0, 1), ("old-build", 9, 0)]
+
+
+def test_a_track_adds_up_the_records_against_its_boards_builds():
+    """The boards rate different builds of the bot and the track has one row for it, so they share one record."""
+    played = session([against("one", "p0")] * 9 + [against("two", "p1")] * 2
+                     + [against("older", "p0")] * 3 + [against("oldest", "p1")])
+    boards = [("first", rated_build("one")), ("second", rated_build("two"))]
+    svg, _ = charts.track_chart({"id": "t", "title": "Track"}, boards, [played])
+    assert "human 9-2; 3-1, other builds<" in svg
+
+
+def test_a_track_counts_a_game_filed_under_two_of_its_boards_once(tmp_path):
+    for bench_id in ("one", "two"):
+        run = tmp_path / f"run-{bench_id}"
+        run.mkdir()
+        (run / "matches.jsonl").write_bytes((FILED_SESSION / "matches.jsonl").read_bytes())
+        charts.write_session(run, tmp_path / "boards" / bench_id / "human" / "s", human="human", conditions="fixture",
+                             note="filed under both")
+        (tmp_path / "boards" / bench_id / "benchmark.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "boards" / "tracks.json").write_text(json.dumps({"schema": "spellbench-tracks/v1", "tracks": [
+        {"id": "t", "title": "Track", "benchmarks": ["one", "two"]}]}), encoding="utf-8")
+    played = charts.human_records(charts.load_human_sessions(tmp_path / "boards" / "one"))[0]
+    rated = board(row("uniform", 1000, (1000, 1000)),
+                  dict(row(played.opponent, 1500, (1440, 1560)), bot_id=played.opponent_id))
+    files, _ = charts.site_charts(tmp_path / "boards", {name: (name, "x", rated, ()) for name in ("one", "two")})
+    for name in ("charts/one.svg", "charts/two.svg", "charts/tracks/t.svg"):
+        assert "human 2-0 (+6 forfeit lost by human)" in files[name].decode("utf-8"), name
 
 
 @pytest.mark.parametrize(("score", "direction"), [(1.0, "lower"), (0.0, "upper")])
@@ -168,10 +205,9 @@ def test_a_malformed_session_is_a_chart_error(tmp_path):
 
 
 def test_filed_session_round_trips(tmp_path):
-    filed = Path(__file__).resolve().parents[2] / "benchmarks" / "pauper-kernel-v2" / "human" / "session-20261030-082938"
     run = tmp_path / "session-x"
     run.mkdir()
-    (run / "matches.jsonl").write_bytes((filed / "matches.jsonl").read_bytes())
+    (run / "matches.jsonl").write_bytes((FILED_SESSION / "matches.jsonl").read_bytes())
     target = tmp_path / "bench" / "human" / "s1"
     charts.write_session(run, target, human="human", conditions="fixture", note="evaluation only")
     assert json.loads((target / "SESSION.json").read_text(encoding="utf-8"))["source"]["run"] == "session-x"

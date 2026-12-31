@@ -130,18 +130,20 @@ def test_seats_alternate_every_game_and_every_match() -> None:
         "search", "b512", "search", "b512", "search", "b512"]
 
 
-@pytest.mark.parametrize("count", [1, 2, 3, 8])
-def test_a_deck_played_twice_gives_both_players_its_extra_start(count: int) -> None:
-    decks = [f"deck {number}" for number in range(count)]
-    script = Script([({}, "draw")] * 6 * count)
-    match.play_series(PLAYERS, decks, 2 * count, BANK, script)
-    starts = {deck: [[plan.seats[0] for plan in script.plans if plan.deck == deck and plan.match_index == index]
-                     for index in range(2 * count) if decks[index % count] == deck] for deck in decks}
-    for deck, (first, second) in starts.items():
-        assert first[0] != first[1] != first[2] == first[0], deck      # seats alternate within a match
-        assert second == [first[1], first[0], first[1]], deck
-    openers = [starts[deck][0][0] for deck in decks]
-    assert all(a != b for a, b in zip(openers, openers[1:]))           # and between the matches of one pass
+@pytest.mark.parametrize("decks", ["A", "AB", "ABC", "ABCDEFGH", "AA", "ABA", "AAB", "ABCA"])
+def test_a_deck_played_twice_gives_both_players_its_extra_start(decks: str) -> None:
+    matches = 2 * len(decks)
+    script = Script([({}, "draw")] * 3 * matches)
+    match.play_series(PLAYERS, list(decks), matches, BANK, script)
+    starts = [[plan.seats[0] for plan in script.plans if plan.match_index == index] for index in range(matches)]
+    assert all(first != second != third for first, second, third in starts)     # seats alternate within a match
+    openers = [first for first, _, _ in starts]
+    for deck in set(decks):
+        own = [opener for index, opener in enumerate(openers) if decks[index % len(decks)] == deck]
+        assert all(a != b for a, b in zip(own, own[1:])), deck                  # and between a deck's matches
+    if len(set(decks)) == len(decks):
+        in_pass = openers[:len(decks)]
+        assert all(a != b for a, b in zip(in_pass, in_pass[1:]))                # and within a pass over the decks
 
 
 def test_a_series_plays_one_deck_per_match_and_counts_flags() -> None:
