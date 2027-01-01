@@ -107,6 +107,9 @@ def check_server(build, db, report):
         assert hello["engine"][key] == manifest[key]
     assert hello["formats"] == [FORMAT] and hello["deck_sources"] == ["decklist"] and hello["catalog"] == []
     assert hello["rules_supported"] == {"starting_player": ["host_assigned"], "mulligan": ["london"]}
+    assert hello["engine_defaults"] == {"trigger_order": None, "replacement_order": "engine_order",
+                                        "combat_damage_assignment": None, "mana_payment": "engine_autopay"}
+    assert "order_pick" in hello["decision_kinds"] and "choose_replacement" not in hello["decision_kinds"]
     assert replies["reordered"]["response_type"] == "deck_ok", replies["reordered"]
 
     def rejected(label, code):

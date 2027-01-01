@@ -81,6 +81,37 @@ permanent. The duel tests inspect both seats' real observations, including
 after Gollum leaves and returns. Public choices beyond the dated board have
 not been audited.
 
+## Ordering prompts (version 0.2.0)
+
+Version 0.1.0 told a bot little about these choices, as the published engine
+does ([#418](https://github.com/jackmaiorino/spellbench/issues/418)). XMage now
+keeps the facts (patch 0008), as
+[ruling R6](../../../docs/design/2026-10-09-xmage-protocol-rulings.md) asks.
+
+- `order_pick` for triggers: `event_objects` lists what took part in the event
+  and is visible to the seat now, once each and in the observation's order. A
+  creature that died is its card in the graveyard, a token that died is gone.
+  When an event covers more than the ability cares about, for example several
+  creatures that attack or die together, it lists only those the ability is
+  about. A "When you do" ability lists what was acted on, for example the
+  discarded card. `instance` counts triggers that are otherwise the same.
+- `ability_index`: abilities an object gained follow its own in timestamp order
+  (rule 613.7). An Aura or Equipment counts from when it was last attached.
+- Replacement effects are not a prompt any more. The engine orders them and
+  declares that (`engine_defaults.replacement_order` is `"engine_order"`).
+  `choose_replacement` must name what the event happens to, and a token that is
+  about to enter has no reference yet; R6 names this default for such a case.
+  An effect that makes a card enter as a copy comes first, as rule 616.1c
+  demands. The others follow in XMage's order. Where two of them can meet in a
+  pairing of this board's lists, they come to the same in any order.
+
+The triggers were checked against the events behind every trigger of the board's
+cards, and `SpellbenchPromptsTest` plays the kinds that need special care.
+
+The adapters for the maintainer's network ([models](../models) and
+`python/tools/xmage_maintainer_native_agent.py`) rebuild the published engine's
+prompts and refuse these.
+
 ## What the candidate checks
 
 The build stages the existing XMage patches outside the repository. It replaces
