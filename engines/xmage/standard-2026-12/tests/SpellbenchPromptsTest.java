@@ -96,7 +96,7 @@ public final class SpellbenchPromptsTest extends CardTestPlayerBase {
         addCard(Zone.BATTLEFIELD, playerB, "Island");
         addCard(Zone.HAND, playerB, "Careful Study");
         addCard(Zone.HAND, playerB, "Swamp");
-        library(playerB, "Mountain", "Forest", "Plains"); // the Mountain is for the turn
+        library(playerB, "Forest", "Plains", "Mountain"); // the Mountain lies on top and is drawn for the turn
         castSpell(2, PhaseStep.PRECOMBAT_MAIN, playerB, "Careful Study");
         setChoice(playerB, "Swamp^Forest"); // discard these
         play(2, PhaseStep.BEGIN_COMBAT);
