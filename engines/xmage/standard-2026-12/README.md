@@ -81,6 +81,31 @@ permanent. The duel tests inspect both seats' real observations, including
 after Gollum leaves and returns. Public choices beyond the dated board have
 not been audited.
 
+## Ordering prompts (version 0.2.0)
+
+Version 0.1.0 left most of these prompts blank, as the published engine does
+([#418](https://github.com/jackmaiorino/spellbench/issues/418)). XMage now keeps
+the facts (patch 0008) and the seat gets them, as
+[ruling R6](../../../docs/design/2026-10-09-xmage-protocol-rulings.md) asks.
+
+- `order_pick` for triggers: `event_objects` lists what took part in the event
+  and is visible to the seat now, once each and in the observation's order. A
+  creature that died is its card in the graveyard, a token that died is gone.
+  When one trigger covers several events, for example creatures that died
+  together, it lists the ones the ability cares about. `instance` counts
+  triggers that are otherwise the same.
+- `choose_replacement`: `affected` is what the event happens to and `event`
+  says what happens.
+- `ability_index`: abilities an object gained follow its own in timestamp order.
+
+One gap remains. A token that is about to be created and a card hidden in a
+library have no reference, and the protocol does not let `affected` be empty.
+There the choosing player stands in, while `event` still says what happens.
+
+The adapters for the maintainer's network ([models](../models) and
+`python/tools/xmage_maintainer_native_agent.py`) rebuild the published engine's
+prompts and refuse these.
+
 ## What the candidate checks
 
 The build stages the existing XMage patches outside the repository. It replaces

@@ -10,7 +10,7 @@ diff --git a/src/main/java/mage/player/spellbench/server/EngineProfile.java b/sr
 -
 -    static final List<String> FORMATS = Arrays.asList("fdn-limited-bo1", "standard-2022-25-bo1");
 +    public static final String NAME = "xmage-spellbench-standard-2026-12";
-+    public static final String VERSION = "0.1.0";
++    public static final String VERSION = "0.2.0";
 +
 +    static final List<String> FORMATS = Collections.singletonList("standard-2026-12-bo1");
 +    final StandardBoard board;
@@ -168,3 +168,123 @@ diff --git a/src/main/java/mage/player/spellbench/observe/ObservationBuilder.jav
              r.put("permanent", pm);
              r.put("exiled_by", null);
              permanents.add(new Object[]{perm, pm});
+diff --git a/src/main/java/mage/player/spellbench/decide/Exchange.java b/src/main/java/mage/player/spellbench/decide/Exchange.java
+--- a/src/main/java/mage/player/spellbench/decide/Exchange.java
++++ b/src/main/java/mage/player/spellbench/decide/Exchange.java
+@@ -501,7 +501,7 @@ public final class Exchange {
+     }
+ 
+     /** The order of every object the observation holds: zone records seat by seat, then the stack, then known. */
+-    private static Map<String, Integer> positions(Map<String, Object> obs) {
++    static Map<String, Integer> positions(Map<String, Object> obs) {
+         Map<String, Integer> out = new LinkedHashMap<>();
+         for (Object p : castList(obs.get("players"))) {
+             Map<String, Object> player = castMap(p);
+diff --git a/src/main/java/mage/player/spellbench/decide/SeatPlayer.java b/src/main/java/mage/player/spellbench/decide/SeatPlayer.java
+--- a/src/main/java/mage/player/spellbench/decide/SeatPlayer.java
++++ b/src/main/java/mage/player/spellbench/decide/SeatPlayer.java
+@@ -496,12 +496,12 @@ final class SeatPlayer extends AutoPayPlayer {
+     /**
+      * An object's abilities in the order every {@code ability_index} counts them (Sections 7.2, 7.3): the abilities
+      * it has of its own (its card's or token's, or, for a copy, those of the object it copies) in XMage's order,
+-     * which is Oracle order, then every ability other effects grant it, ordered by public keys: rule text in code
+-     * point order, then the original ability's id. The id only orders abilities whose text is identical, so it
+-     * tells the seat nothing. XMage itself lists granted abilities in the order its effects added them, and
+-     * several effects iterate a hash set of abilities (Agatha's Soul Cauldron, Hazel's Brewmaster, Necrotic Ooze,
+-     * Mirran Safehouse, ...), so that order followed identity hash codes and changed from run to run (X5). XMage
+-     * does not record which effect granted an ability, so the granting card's name cannot be a key.
++     * which is Oracle order, then every ability other effects grant it, by the timestamp of the effect (patch 0008
++     * records it). Abilities one effect grants are ordered by public keys: rule text in code point order, then the
++     * original ability's id. The id only orders abilities whose text is identical, so it tells the seat nothing.
++     * XMage's own list cannot be used for them: several effects iterate a hash set of abilities (Agatha's Soul
++     * Cauldron, Hazel's Brewmaster, Necrotic Ooze, Mirran Safehouse, ...), so that order followed identity hash
++     * codes and changed from run to run (X5).
+      */
+     static List<Ability> orderedAbilities(Game game, UUID sourceId) {
+         MageObject object = game.getPermanent(sourceId);
+@@ -554,10 +554,12 @@ final class SeatPlayer extends AutoPayPlayer {
+         for (Ability ab : abilities) {
+             (ownIds.contains(ab.getOriginalId()) ? out : granted).add(ab);
+         }
+-        granted.sort((x, y) -> {
++        mage.abilities.effects.ContinuousEffects effects = game.getState().getContinuousEffects();
++        granted.sort(java.util.Comparator.comparing(effects::getGrantedAt,
++                java.util.Comparator.nullsFirst(java.util.Comparator.<Long>naturalOrder())).thenComparing((x, y) -> {
+             int c = HiddenOrder.codePoints(rule(x), rule(y));
+             return c != 0 ? c : x.getOriginalId().toString().compareTo(y.getOriginalId().toString());
+-        });
++        }));
+         out.addAll(granted);
+         return out;
+     }
+@@ -2654,26 +2656,16 @@ final class SeatPlayer extends AutoPayPlayer {
+                 pose.sort = false;
+                 long position = p;
+                 long count = n;
+-                Map<String, Integer> instances = new LinkedHashMap<>();
+-                for (TriggeredAbility t : left) {
+-                    UUID sourceId = t.getSourceId();
+-                    long abilityIndex = triggerIndex(game, t);
+-                    String sourceName = sourceNameFor(game, t);
++                StandardPrompts.Triggers triggers = new StandardPrompts.Triggers();
++                for (int i = 0; i < left.size(); i++) {
++                    TriggeredAbility t = left.get(i);
+                     MageObject stillThere = t.getSourceObjectIfItStillExists(game);
+-                    String instanceKey = (stillThere == null ? "gone:" + sourceName : stillThere.getId().toString())
+-                            + ":" + abilityIndex;
+-                    long instance = instances.merge(instanceKey, 1, Integer::sum) - 1;
++                    triggers.add(stillThere == null ? null : stillThere.getId(), sourceNameFor(game, t),
++                            triggerIndex(game, t), t.getTriggerObjects());
++                    int row = i;
+                     pose.add(o -> {
+-                        Map<String, Object> trigger = new LinkedHashMap<>();
+-                        Map<String, Object> src = stillThere == null ? null : o.reference(stillThere.getId());
+-                        trigger.put("source", src);
+-                        trigger.put("source_name", src != null ? src.get("card_name") : sourceName);
+-                        trigger.put("ability_index", abilityIndex < 0 ? null : abilityIndex);
+-                        trigger.put("event_objects", new ArrayList<>());
+-                        trigger.put("instance", instance);
+-                        trigger.put("label", null);
+                         Map<String, Object> item = new LinkedHashMap<>();
+-                        item.put("trigger", trigger);
++                        item.put("trigger", triggers.item(row, o));
+                         Map<String, Object> s = sem("order_pick");
+                         s.put("source", null);
+                         s.put("purpose", "triggers");
+@@ -2738,6 +2730,12 @@ final class SeatPlayer extends AutoPayPlayer {
+     @Override
+     public int chooseReplacementEffect(Map<String, String> effectsMap, Map<String, MageObject> objectsMap,
+                                        Game game) {
++        return chooseReplacementEffect(null, effectsMap, objectsMap, game);
++    }
++
++    @Override
++    public int chooseReplacementEffect(GameEvent event, Map<String, String> effectsMap,
++                                       Map<String, MageObject> objectsMap, Game game) {
+         if (effectsMap == null || effectsMap.size() <= 1) {
+             return 0;
+         }
+@@ -2748,16 +2746,19 @@ final class SeatPlayer extends AutoPayPlayer {
+             List<String> keys = new ArrayList<>(effectsMap.keySet());
+             long count = keys.size();
+             String me = seat();
++            String what = StandardPrompts.event(event);
++            Card entering = "enter_battlefield".equals(what) ? game.getCard(event.getTargetId()) : null;
++            if (entering != null && !entering.isFaceDown(game)) {
++                pose.shown.add(entering.getId()); // it becomes public as it enters, wherever it comes from
++            }
+             for (int i = 0; i < keys.size(); i++) {
+                 MageObject obj = objectsMap == null ? null : objectsMap.get(keys.get(i));
+                 UUID objId = obj == null ? null : obj.getId();
+                 long index = i;
+                 pose.add(o -> {
+                     Map<String, Object> s = sem("choose_replacement");
+-                    Map<String, Object> affected = new LinkedHashMap<>();
+-                    affected.put("player", me);
+-                    s.put("affected", affected);
+-                    s.put("event", "other");
++                    s.put("affected", StandardPrompts.affected(event, me, o));
++                    s.put("event", what);
+                     s.put("replacement_source", objId == null ? null : o.reference(objId));
+                     s.put("replacement_index", index);
+                     s.put("replacement_count", count);

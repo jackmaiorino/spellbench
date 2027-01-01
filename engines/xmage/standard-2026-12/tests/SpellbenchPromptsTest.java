@@ -285,6 +285,18 @@ public final class SpellbenchPromptsTest extends CardTestPlayerBase {
     }
 
     @Test
+    public void aCardThatEntersFaceDownStaysHidden() {
+        enterTapped();
+        library(playerA, "Forest", "Plains");
+        addCard(Zone.BATTLEFIELD, playerA, "Plains", 2);
+        addCard(Zone.HAND, playerA, "Soul Summons");
+        castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Soul Summons");
+        play(PhaseStep.BEGIN_COMBAT);
+        assertReplacement("p0", "enter_battlefield", "player p0", "Authority of the Consuls", "Orb of Dreams");
+        assertEquals(Collections.emptyList(), observation(0).get("known"));
+    }
+
+    @Test
     public void aTokenThatWouldEnterDoesNotExistYet() {
         enterTapped();
         addCard(Zone.BATTLEFIELD, playerA, "Mountain", 2);
