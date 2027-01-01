@@ -1072,8 +1072,10 @@ class HostSlotsTests(unittest.TestCase):
             with slots.Mutex():
                 lock(self.host, cores=[core])
             self.assertTrue(wait_for(lambda: (slots.read_json(claim) or {}).get("state") == "suspended", timeout=5))
-            stat = Path(f"/proc/{counter(helper_pid_file)}/stat").read_text()
-            self.assertEqual(stat.rsplit(")", 1)[1].split()[0], "T")
+            # The stop signal is out before the claim says suspended. A helper that waits for a CPU at that moment shows
+            # R until it gets one, but it runs no more of its own code.
+            stat = Path(f"/proc/{counter(helper_pid_file)}/stat")
+            self.assertTrue(wait_for(lambda: stat.read_text().rsplit(")", 1)[1].split()[0] == "T", timeout=5))
             ordinary = subprocess.Popen([sys.executable, ordinary_runner, str(helper_done), str(ordinary_polled)],
                                         stderr=subprocess.PIPE, text=True)
             self.assertTrue(wait_for(lambda: list(slots.slots_dir().glob(f"queue-*-{ordinary_id}.json")), timeout=5))
