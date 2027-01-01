@@ -35,14 +35,26 @@ def _ms(seconds: float | None) -> int | None:
 
 
 class _Arrivals(queue.Queue):
-    """A peer's queue of lines that notes when each came in. ``taken_ns`` is that time for the one taken last."""
+    """A peer's queue of lines that notes when each came in. ``taken_ns`` is that time for the one taken last.
+
+    One line can wait here. The thread that reads the process's output goes no further until it is taken, so a bot
+    that never stops writing fills its own pipe and not the host's memory.
+    """
 
     def __init__(self, clock_ns: Callable[[], int]) -> None:
-        super().__init__()
+        super().__init__(maxsize=1)
         self._clock_ns = clock_ns
         self.taken_ns: int | None = None
 
+    def release(self) -> None:
+        """No more lines are wanted. A new one now replaces the one that waits, so the reading thread need not wait and
+        gets to the end of the output."""
+        with self.mutex:
+            self.maxsize = 2            # there is never more than one line, so there is always room
+            self.not_full.notify()
+
     def _put(self, item: Any) -> None:  # called on the thread that reads the process's output
+        self.queue.clear()              # empty anyway, except after release()
         super()._put((self._clock_ns(), item))
 
     def _get(self) -> Any:
@@ -73,6 +85,10 @@ class _BotPeer(wire.SubprocessPeer):
     @property
     def arrived_ns(self) -> int | None:
         return self._lines.taken_ns
+
+    def _finish_close(self) -> None:  # close() and a write that took too long both come here
+        self._lines.release()
+        super()._finish_close()
 
 
 class AgentProcess:
