@@ -352,7 +352,6 @@ public final class Sampler {
         } else if (!poolDecks.isEmpty()) {
             out.flags.add("approximate:hidden_list_pool_none_fit:" + opp);
         }
-        Map<String, Integer> drawnCounts = counts(drawnList);
         boolean copies = false;
         for (Map<String, Object> rec : visible) {
             if (Json.bool(rec, "token")) {
@@ -369,9 +368,7 @@ public final class Sampler {
             } else {
                 Map<String, Object> deck = owner.equals(viewer) ? Json.obj(gameStart, "own_deck")
                         : drawnList != null ? drawnList : Json.obj(gameStart, "opponent_deck");
-                String row = owner.equals(opp) && drawnList != null ? poolName(rec, drawnCounts)
-                        : listName(name, Json.str(rec, "full_name"), counts(deck));
-                publicCards.get(owner).merge(row, 1, Integer::sum);
+                publicCards.get(owner).merge(poolName(rec, counts(deck)), 1, Integer::sum);
             }
         }
         if (copies) {
@@ -427,15 +424,15 @@ public final class Sampler {
                 ss.sampledList = Json.str(drawnList, "name");
                 ss.listCandidates = candidates.size();
             }
-            TreeMap<String, Integer> pool = listHidden ? new TreeMap<String, Integer>() : counts(list);
+            TreeMap<String, Integer> rows = counts(list);
+            TreeMap<String, Integer> pool = listHidden ? new TreeMap<String, Integer>() : new TreeMap<>(rows);
             if (!listHidden) {
                 for (Map.Entry<String, Integer> e : publicCards.get(seat).entrySet()) {
                     pool.merge(e.getKey(), -e.getValue(), Integer::sum);
                 }
                 for (List<Map<String, Object>> pins : java.util.Arrays.asList(kh, kl)) {
                     for (Map<String, Object> k : pins) {
-                        String row = !isViewer && drawnList != null ? poolName(k, drawnCounts) : Json.str(k, "card_name");
-                        pool.merge(row, -1, Integer::sum);
+                        pool.merge(poolName(k, rows), -1, Integer::sum);
                     }
                 }
             }

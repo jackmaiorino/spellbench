@@ -17,7 +17,7 @@ import java.util.Map;
  */
 public final class Entries {
 
-    public static final String KIT_VERSION = "0.3.0";
+    public static final String KIT_VERSION = "0.4.0";
 
     private Entries() {
     }

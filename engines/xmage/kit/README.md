@@ -81,7 +81,7 @@ refusals that cannot be matched to a game. Hello-only preflight agents have no `
 ### Entries
 
 Entries (frozen in `Entries.java`, A1 result review change 6). The identity is the name plus a digest of the whole
-configuration (`bot.version` = `0.3.0+DIGEST`); any override of a frozen value adds `-custom` to the name and changes
+configuration (`bot.version` = `0.4.0+DIGEST`); any override of a frozen value adds `-custom` to the name and changes
 the digest.
 
 | `--entry` | Name | Bot and dispatch | K | Budgets |
@@ -113,6 +113,18 @@ Clock (change 2): each `choose` has one answer time, `min(max_decision_ms, remai
 (1500). Waiting for a booting runner, the search (runner deadline = time left minus `--grace-ms`, 5000), a failed
 continuation's current-dialog search, diagnostics and a kill all share it; `--kill-reserve-ms` (300) is kept for
 the kill and the fallback.
+
+### Version 0.4.0
+
+What an entry does differently than in 0.3.0 (spellbench#418). Published boards keep the builds they pinned.
+
+- **Two-faced cards:** a deck list names them `A // B`, the game shows one face. Known cards, spells on the stack and,
+  with visible lists, the opponent's cards now count against that row too. Before, a sampled world could hold one copy
+  too many and miss another card. Model bots built with this kit use the same sampler.
+- **Interrupted searches:** one that is stopped before its first world is answered by the fallback (`cap`). In combat it
+  used to count as the bot's own "no attack" or "no block". A combat answer from a search that was stopped later is
+  tagged `cap`, as a priority answer already was. A search that ends just as its time runs out no longer stops the next.
+- **Several games:** an agent process can play another game after `game_over`. It used to play fallback moves only.
 
 ## Mechanics register
 
@@ -167,7 +179,7 @@ against a uniform seat) ended naturally with no halts or validator violations; t
 ## Games through P's host
 
 ```bash
-PYTHONPATH=P2/python python kit/tests/play.py --games 4 --out games.jsonl --kit-name kit-mad-1 --kit-version 0.2.0+DIGEST \
+PYTHONPATH=P2/python python kit/tests/play.py --games 4 --out games.jsonl --kit-name kit-mad-1 --kit-version 0.4.0+DIGEST \
   --kit-cmd '["bash", "kit/scripts/agent.sh", "--kit", ...]' --opponent heuristic -- ENGINE_COMMAND...
 ```
 

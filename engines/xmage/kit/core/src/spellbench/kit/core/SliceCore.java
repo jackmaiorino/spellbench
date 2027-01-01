@@ -37,6 +37,7 @@ public final class SliceCore {
         s8Aggregation();
         samplerFaceDown();
         samplerPins();
+        samplerFaces();
         logicalDialogs();
         rebinding();
         methodNullCasts();
@@ -221,6 +222,50 @@ public final class SliceCore {
             ok &= refutes == 2;
         }
         check("K1.sampler.pins_honored_20_seeds", ok, null);
+    }
+
+    /**
+     * spellbench#418: a list names a two-faced card "A // B"; known cards and spells show one face and no full name.
+     * Each still counts against its row, so a world holds neither a copy too many nor a card too few.
+     */
+    static void samplerFaces() {
+        String saga = "The Modern Age // Vector Glider";
+        String druid = "Questing Druid // Seek the Beast";
+        Map<String, Object> gs = Json.map("own_deck", deck("own", saga, 4L, "Island", 16L),
+                "opponent_deck", deck("opp", druid, 2L, "Forest", 18L), "rules", Json.map("opponent_decklist", "visible"));
+        List<Object> known = Arrays.asList(
+                Json.map("owner_seat", "p0", "zone", "library", "card_name", "The Modern Age", "object_id", null,
+                        "position_from_top", 0L, "position_from_bottom", null, "how", "looked_at"),
+                Json.map("owner_seat", "p1", "zone", "hand", "card_name", "Questing Druid", "object_id", "o-look",
+                        "position_from_top", null, "position_from_bottom", null, "how", "revealed"));
+        List<Object> stack = Arrays.asList(
+                Json.map("object_id", "o-saga", "stack_kind", "spell", "owner_seat", "p0", "card_name", "The Modern Age"),
+                Json.map("object_id", "o-beast", "stack_kind", "spell", "owner_seat", "p1", "card_name", "Seek the Beast"));
+        Map<String, Object> obs = Json.map("viewer", "p0", "players", Arrays.asList(
+                player("p0", 0, 19, new ArrayList<>(), new ArrayList<>(), new ArrayList<>()),
+                player("p1", 3, 16, null, new ArrayList<>(), new ArrayList<>())), "stack", stack, "known", known);
+        Sampler.Sample s = Sampler.sample(gs, obs, new Random(5));
+        Map<String, Integer> own = unpinned(s.seats.get("p0"));
+        Map<String, Integer> opp = unpinned(s.seats.get("p1"));
+        Map<String, Integer> ownExpected = new LinkedHashMap<>();
+        ownExpected.put(saga, 2);
+        ownExpected.put("Island", 16);
+        check("sampler.faces_count_against_their_row", s.flags.isEmpty() && own.equals(ownExpected)
+                        && opp.equals(java.util.Collections.singletonMap("Forest", 18)),
+                Json.map("flags", new ArrayList<Object>(s.flags), "own_unknown", own, "opponent_unknown", opp));
+    }
+
+    /** The names a world put into the slots no observation names. */
+    static Map<String, Integer> unpinned(Sampler.SeatSample seat) {
+        Map<String, Integer> out = new java.util.TreeMap<>();
+        for (List<Sampler.Slot> slots : Arrays.asList(seat.hand, seat.library)) {
+            for (Sampler.Slot slot : slots) {
+                if (!slot.pinned) {
+                    out.merge(slot.name, 1, Integer::sum);
+                }
+            }
+        }
+        return out;
     }
 
     // ------------------------------------------------------------------ logical dialogs (addendum change 5)

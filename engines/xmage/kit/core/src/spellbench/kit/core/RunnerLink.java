@@ -102,6 +102,34 @@ public final class RunnerLink {
         return process != null && process.isAlive();
     }
 
+    /** True after {@link #close}: this link never starts a runner again. */
+    public boolean isClosed() {
+        return closed;
+    }
+
+    /**
+     * The link for this process's next game: the closed link's command and files, none of its requests or counters.
+     * The next runner opens the same private card database, so this waits up to 30 s for the closed runner's exit and
+     * removes the lock file it may have left. An exit that is still not confirmed latches the new link as well.
+     */
+    public RunnerLink forNextGame() {
+        Process old = unconfirmed;
+        if (old != null) {
+            try {
+                old.waitFor(30, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        RunnerLink next = new RunnerLink(command, workDir, stderrLog);
+        if (exitLatched()) {
+            next.unconfirmed = unconfirmed;
+        } else {
+            removeStaleLocks();
+        }
+        return next;
+    }
+
     /** The game message every fresh runner receives after its boot. */
     public void setGame(Map<String, Object> game) {
         this.gameMessage = game;
@@ -407,6 +435,7 @@ public final class RunnerLink {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
+            if (p.isAlive()) unconfirmed = p; // a later close and the next game's link must still see it
         }
         Process pending = unconfirmed;
         return (p == null || !p.isAlive()) && (pending == null || !pending.isAlive());

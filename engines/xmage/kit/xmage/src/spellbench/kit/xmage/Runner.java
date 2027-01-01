@@ -14,6 +14,7 @@ import spellbench.kit.core.Offers;
 import spellbench.kit.core.ObsIndex;
 import spellbench.kit.core.Sampler;
 import spellbench.kit.core.Seeds;
+import spellbench.kit.core.Watchdog;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -211,37 +212,7 @@ public final class Runner {
             KitRandom.installBoot();
         }
         return Json.map("ok", true, "worlds", worlds, "ms", (System.nanoTime() - t0) / 1_000_000,
-                "interrupted", interrupted || (dog != null && dog.fired));
-    }
-
-    /** Interrupts the world thread at the safety deadline (design 5.4 item 2d). */
-    static final class Watchdog {
-        final Thread target;
-        volatile boolean cancelled;
-        volatile boolean fired;
-        final Thread thread;
-
-        Watchdog(Thread target, long ms) {
-            this.target = target;
-            this.thread = new Thread(() -> {
-                try {
-                    Thread.sleep(ms);
-                } catch (InterruptedException e) {
-                    return;
-                }
-                if (!cancelled) {
-                    fired = true;
-                    target.interrupt();
-                }
-            }, "kit-watchdog");
-            thread.setDaemon(true);
-            thread.start();
-        }
-
-        void cancel() {
-            cancelled = true;
-            thread.interrupt();
-        }
+                "interrupted", interrupted || (dog != null && dog.fired()));
     }
 
     /** Flags whose world is not searched (E4 outcome; the register, A1 result review change 3). */
