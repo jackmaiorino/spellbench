@@ -20,7 +20,7 @@ db="$root/scan/db"
 python python/tools/check_standard.py --engine bash engines/xmage/scripts/engine.sh --build "$build" --db "$db" > "$root/imports.json"
 python engines/xmage/standard-2026-12/check.py --build "$build" --db "$db" --report "$root/imports.json"
 bash engines/xmage/standard-2026-12/test_cards.sh "$build" "$root/xmage-src"
-python engines/xmage/standard-2026-12/check_games.py --build "$build" --db "$db"
+python engines/xmage/standard-2026-12/check_games.py --every-list 4 --build "$build" --db "$db"
 ```
 
 The public checker and the independent import regression require 65 accepted,
@@ -131,6 +131,8 @@ Startup constructs one representative of every distinct name using the
 repository factory and checks both parts of multi-face cards. Validation and
 reset check the deck digest and cached import results. Only reset builds the
 actual decks, keeping validation independent of a running game.
-There is no class-name fallback. The two-deck replay fixture and individual
-card tests leave broader behavior, timing, information boundaries and the
-full preflight to qualify under [#407](https://github.com/jackmaiorino/spellbench/issues/407).
+There is no class-name fallback. With `--every-list`, the game check also plays
+33 games in which every list appears, and names each game that does not end
+naturally. Broader behavior, timing, information boundaries and the full
+preflight still have to qualify under
+[#407](https://github.com/jackmaiorino/spellbench/issues/407).
