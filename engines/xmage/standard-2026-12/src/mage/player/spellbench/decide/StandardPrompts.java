@@ -83,11 +83,12 @@ final class StandardPrompts {
     }
 
     /**
-     * {@code choose_replacement.affected}. The choosing seat stands in where the seat has nothing to refer to: a token
-     * that does not exist yet, or a card still hidden in a library. {@code event} says what happens to it even then.
+     * {@code choose_replacement.affected}. The choosing seat stands in where it has nothing to refer to: a token that
+     * does not exist yet, or a card that is hidden in a library (also one that enters from there face down).
+     * {@code event} says what happens to it even then.
      */
     static Map<String, Object> affected(GameEvent event, String chooser, Observation o) {
-        Map<String, Object> target = event == null || event.getTargetId() == null ? null : o.target(event.getTargetId());
+        Map<String, Object> target = event.getTargetId() == null ? null : o.target(event.getTargetId());
         if (target == null) {
             target = new LinkedHashMap<>();
             target.put("player", chooser);
@@ -97,9 +98,6 @@ final class StandardPrompts {
 
     /** {@code choose_replacement.event} (Section 7.4). */
     static String event(GameEvent event) {
-        if (event == null) {
-            return "other";
-        }
         switch (event.getType()) {
             case ZONE_CHANGE:
                 return ((ZoneChangeEvent) event).getToZone() == Zone.BATTLEFIELD ? "enter_battlefield" : "zone_change";

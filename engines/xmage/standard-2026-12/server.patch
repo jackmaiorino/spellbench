@@ -183,7 +183,31 @@ diff --git a/src/main/java/mage/player/spellbench/decide/Exchange.java b/src/mai
 diff --git a/src/main/java/mage/player/spellbench/decide/SeatPlayer.java b/src/main/java/mage/player/spellbench/decide/SeatPlayer.java
 --- a/src/main/java/mage/player/spellbench/decide/SeatPlayer.java
 +++ b/src/main/java/mage/player/spellbench/decide/SeatPlayer.java
-@@ -496,12 +496,12 @@ final class SeatPlayer extends AutoPayPlayer {
+@@ -477,6 +477,7 @@ final class SeatPlayer extends AutoPayPlayer {
+     static long abilityIndex(Game game, Ability a) {
+         boolean mana = a.getAbilityType() == AbilityType.ACTIVATED_MANA;
+         long index = 0;
++        long equal = -1; // an effect that was applied twice grants equal abilities
+         for (Ability ab : orderedAbilities(game, a.getSourceId())) {
+             AbilityType t = ab.getAbilityType();
+             if (t != AbilityType.ACTIVATED_NONMANA && t != AbilityType.ACTIVATED_MANA) {
+@@ -485,23 +486,26 @@ final class SeatPlayer extends AutoPayPlayer {
+             if ((t == AbilityType.ACTIVATED_MANA) != mana) {
+                 continue;
+             }
+-            if (ab.getId().equals(a.getId()) || ab.getOriginalId().equals(a.getOriginalId())) {
++            if (ab.getId().equals(a.getId())) {
+                 return index;
+             }
++            if (equal < 0 && ab.getOriginalId().equals(a.getOriginalId())) {
++                equal = index;
++            }
+             index++;
+         }
+-        return -1;
++        return equal;
+     }
+ 
      /**
       * An object's abilities in the order every {@code ability_index} counts them (Sections 7.2, 7.3): the abilities
       * it has of its own (its card's or token's, or, for a copy, those of the object it copies) in XMage's order,
@@ -193,16 +217,16 @@ diff --git a/src/main/java/mage/player/spellbench/decide/SeatPlayer.java b/src/m
 -     * several effects iterate a hash set of abilities (Agatha's Soul Cauldron, Hazel's Brewmaster, Necrotic Ooze,
 -     * Mirran Safehouse, ...), so that order followed identity hash codes and changed from run to run (X5). XMage
 -     * does not record which effect granted an ability, so the granting card's name cannot be a key.
-+     * which is Oracle order, then every ability other effects grant it, by the timestamp of the effect (patch 0008
-+     * records it). Abilities one effect grants are ordered by public keys: rule text in code point order, then the
-+     * original ability's id. The id only orders abilities whose text is identical, so it tells the seat nothing.
++     * which is Oracle order, then every ability other effects grant it, by the age of the effect (patch 0008 records
++     * it). Abilities one effect grants are ordered by public keys: rule text in code point order, then the original
++     * ability's id. The id only orders abilities whose text is identical, so it tells the seat nothing.
 +     * XMage's own list cannot be used for them: several effects iterate a hash set of abilities (Agatha's Soul
 +     * Cauldron, Hazel's Brewmaster, Necrotic Ooze, Mirran Safehouse, ...), so that order followed identity hash
 +     * codes and changed from run to run (X5).
       */
      static List<Ability> orderedAbilities(Game game, UUID sourceId) {
          MageObject object = game.getPermanent(sourceId);
-@@ -554,10 +554,12 @@ final class SeatPlayer extends AutoPayPlayer {
+@@ -554,10 +558,12 @@ final class SeatPlayer extends AutoPayPlayer {
          for (Ability ab : abilities) {
              (ownIds.contains(ab.getOriginalId()) ? out : granted).add(ab);
          }
@@ -217,7 +241,7 @@ diff --git a/src/main/java/mage/player/spellbench/decide/SeatPlayer.java b/src/m
          out.addAll(granted);
          return out;
      }
-@@ -2654,26 +2656,16 @@ final class SeatPlayer extends AutoPayPlayer {
+@@ -2654,26 +2660,16 @@ final class SeatPlayer extends AutoPayPlayer {
                  pose.sort = false;
                  long position = p;
                  long count = n;
@@ -251,11 +275,41 @@ diff --git a/src/main/java/mage/player/spellbench/decide/SeatPlayer.java b/src/m
                          Map<String, Object> s = sem("order_pick");
                          s.put("source", null);
                          s.put("purpose", "triggers");
-@@ -2738,6 +2730,12 @@ final class SeatPlayer extends AutoPayPlayer {
+@@ -2704,16 +2700,25 @@ final class SeatPlayer extends AutoPayPlayer {
+             return -1;
+         }
+         long index = 0;
++        long found = -1;
++        long apart = Long.MAX_VALUE;
+         for (Ability ab : orderedAbilities(game, t.getSourceId())) {
+             if (!(ab instanceof TriggeredAbility)) {
+                 continue;
+             }
+-            if (ab.getOriginalId().equals(t.getOriginalId()) || ab.getId().equals(t.getId())) {
+-                return index;
++            if (ab.getOriginalId().equals(t.getOriginalId())) {
++                // an effect that was applied twice grants equal abilities: take the one granted when the trigger's was
++                Long granted = game.getState().getContinuousEffects().getGrantedAt(ab);
++                long distance = granted == null || t.getTriggerGrantedAt() == null ? 0
++                        : Math.abs(granted - t.getTriggerGrantedAt());
++                if (distance < apart) {
++                    apart = distance;
++                    found = index;
++                }
+             }
+             index++;
+         }
+-        return -1;
++        return found;
+     }
+ 
+     /** The source's public name when its object is gone (Section 6.6); null for an object hidden from both. */
+@@ -2738,6 +2743,13 @@ final class SeatPlayer extends AutoPayPlayer {
      @Override
      public int chooseReplacementEffect(Map<String, String> effectsMap, Map<String, MageObject> objectsMap,
                                         Game game) {
-+        return chooseReplacementEffect(null, effectsMap, objectsMap, game);
++        // XMage passes the event since patch 0008; without it the seat could not be told what the choice is about
++        throw fail(new IllegalStateException("a replacement choice without its event"));
 +    }
 +
 +    @Override
@@ -264,14 +318,15 @@ diff --git a/src/main/java/mage/player/spellbench/decide/SeatPlayer.java b/src/m
          if (effectsMap == null || effectsMap.size() <= 1) {
              return 0;
          }
-@@ -2748,16 +2746,19 @@ final class SeatPlayer extends AutoPayPlayer {
+@@ -2748,16 +2760,20 @@ final class SeatPlayer extends AutoPayPlayer {
              List<String> keys = new ArrayList<>(effectsMap.keySet());
              long count = keys.size();
              String me = seat();
 +            String what = StandardPrompts.event(event);
 +            Card entering = "enter_battlefield".equals(what) ? game.getCard(event.getTargetId()) : null;
 +            if (entering != null && !entering.isFaceDown(game)) {
-+                pose.shown.add(entering.getId()); // it becomes public as it enters, wherever it comes from
++                // it becomes public as it enters, and no card of this board would keep it hidden instead
++                pose.shown.add(entering.getId());
 +            }
              for (int i = 0; i < keys.size(); i++) {
                  MageObject obj = objectsMap == null ? null : objectsMap.get(keys.get(i));

@@ -24,6 +24,7 @@ for test in "$HERE"/tests/Spellbench*Test.java; do
     mkdir -p "$folder"
     cp "$test" "$folder/"
 done
+rm -rf "$SRC/Mage.Tests/target/surefire-reports" # only this run's results count
 export MAVEN_OPTS=${MAVEN_OPTS:--Xmx5g}
 mvn -B -q -f "$SRC/pom.xml" -pl Mage.Tests -am test \
     -Djacoco.skip=true -Dtest='Spellbench*Test' -Dsurefire.failIfNoSpecifiedTests=false

@@ -104,6 +104,29 @@ public final class SpellbenchPromptsTest extends CardTestPlayerBase {
     }
 
     @Test
+    public void anAttackTriggerNamesOnlyItsOwnCreature() {
+        // XMage checks "whenever this creature attacks" when all attackers are declared
+        addCard(Zone.BATTLEFIELD, playerA, "Borderland Marauder", 2);
+        attack(1, playerA, "Borderland Marauder");
+        attack(1, playerA, "Borderland Marauder");
+        attackWith("Grizzly Bears");
+        String own = "Borderland Marauder [Borderland Marauder in battlefield] #0";
+        assertTriggers(0, own, own);
+        for (int i = 0; i < 2; i++) {
+            assertEquals(Collections.singletonList(trigger(0, i).get("source")), trigger(0, i).get("event_objects"));
+        }
+    }
+
+    @Test
+    public void anAttackTriggerNamesOnlyTheAttackersItCounts() {
+        addCard(Zone.BATTLEFIELD, playerA, "Hired Claw"); // "whenever you attack with one or more Lizards"
+        attackWith("Hired Claw", "Grizzly Bears");
+        String lizard = "Hired Claw [Hired Claw in battlefield] #0";
+        assertTriggers(0, lizard, lizard);
+        assertEquals(trigger(0, 0).get("event_objects"), trigger(0, 1).get("event_objects"));
+    }
+
+    @Test
     public void attackedPlayerTriggersNameTheAttackers() {
         addCard(Zone.BATTLEFIELD, playerA, "Bitter Work", 2);
         attackWith("Craw Wurm", "Grizzly Bears");
@@ -122,6 +145,41 @@ public final class SpellbenchPromptsTest extends CardTestPlayerBase {
         castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Planar Cleansing");
         play(PhaseStep.BEGIN_COMBAT);
         String both = "Chainsaw [Grizzly Bears in graveyard, Silvercoat Lion in graveyard] #0";
+        assertTriggers(0, both, both);
+    }
+
+    @Test
+    public void aDamageTriggerNamesEveryCreatureItIsAbout() {
+        addCard(Zone.BATTLEFIELD, playerA, "Professional Face-Breaker", 2);
+        attackWith("Grizzly Bears", "Silvercoat Lion");
+        String both = "Professional Face-Breaker [Grizzly Bears in battlefield, Silvercoat Lion in battlefield] #0";
+        assertTriggers(0, both, both);
+    }
+
+    @Test
+    public void aDiscardTriggerNamesEveryCard() {
+        addCard(Zone.BATTLEFIELD, playerA, "Marauding Mako", 2);
+        addCard(Zone.BATTLEFIELD, playerA, "Island");
+        addCard(Zone.HAND, playerA, "Careful Study");
+        library(playerA, "Forest", "Plains");
+        castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Careful Study");
+        play(PhaseStep.BEGIN_COMBAT);
+        assertEquals(2, candidates(0).size());
+        for (int i = 0; i < 2; i++) {
+            List<String> cards = names(trigger(0, i));
+            Collections.sort(cards);
+            assertEquals("[Forest in graveyard, Plains in graveyard]", cards.toString());
+            assertHeldInOrder(0, castList(trigger(0, i).get("event_objects")));
+        }
+    }
+
+    @Test
+    public void anActivatedAbilityStandsForItself() {
+        addCard(Zone.GRAVEYARD, playerA, "Forsaken Miner", 2); // "whenever you commit a crime"
+        addCard(Zone.BATTLEFIELD, playerA, "Prodigal Sorcerer");
+        activateAbility(1, PhaseStep.PRECOMBAT_MAIN, playerA, "{T}:", playerB);
+        play(PhaseStep.BEGIN_COMBAT);
+        String both = "Forsaken Miner [Prodigal Sorcerer in stack] #0";
         assertTriggers(0, both, both);
     }
 
@@ -171,6 +229,18 @@ public final class SpellbenchPromptsTest extends CardTestPlayerBase {
         castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerB, "Lightning Bolt", "Grizzly Bears");
         play(PhaseStep.BEGIN_COMBAT);
         String objects = " [Grizzly Bears in battlefield, Lightning Bolt in stack] #0";
+        assertTriggers(0, "Leovold, Emissary of Trest" + objects, "Rayne, Academy Chancellor" + objects);
+    }
+
+    @Test
+    public void aTargetTriggerNamesAnAbilityNotItsPermanent() {
+        addCard(Zone.BATTLEFIELD, playerA, "Rayne, Academy Chancellor");
+        addCard(Zone.BATTLEFIELD, playerA, "Leovold, Emissary of Trest");
+        addCard(Zone.BATTLEFIELD, playerA, "Grizzly Bears");
+        addCard(Zone.BATTLEFIELD, playerB, "Prodigal Sorcerer");
+        activateAbility(1, PhaseStep.PRECOMBAT_MAIN, playerB, "{T}:", "Grizzly Bears");
+        play(PhaseStep.BEGIN_COMBAT);
+        String objects = " [Grizzly Bears in battlefield, Prodigal Sorcerer in stack] #0";
         assertTriggers(0, "Leovold, Emissary of Trest" + objects, "Rayne, Academy Chancellor" + objects);
     }
 
@@ -323,6 +393,10 @@ public final class SpellbenchPromptsTest extends CardTestPlayerBase {
 
     private static final String STUDY = "{T}: {this} deals 1 damage to any target.";
     private static final String GOND = "{T}: Create a 1/1 green Elf Warrior creature token.";
+    private static final String KNACK = "{T}: Return target nonland permanent to its owner's hand.";
+    private static final String VITAE = "{0}: Untap {this}. Activate only once.";
+    private static final String GREEN = "{T}: Add {G}.";
+    private static final String ANY_COLOR = "{T}: Add one mana of any color.";
 
     @Test
     public void gainedAbilitiesAreInTheOrderTheyWereGained() {
@@ -344,8 +418,59 @@ public final class SpellbenchPromptsTest extends CardTestPlayerBase {
         addCard(Zone.HAND, playerA, "Cryptolith Rite");
         castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Citanul Hierophants", true);
         castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Cryptolith Rite", true);
-        assertIndexes("Grizzly Bears", AbilityType.ACTIVATED_MANA,
-                "{T}: Add {G}.", "{T}: Add one mana of any color.");
+        assertIndexes("Grizzly Bears", AbilityType.ACTIVATED_MANA, GREEN, ANY_COLOR);
+    }
+
+    @Test
+    public void spellsAndPermanentsShareOneClock() {
+        enchantBears("Hermetic Study", "Touch of Vitae");
+        assertIndexes("Grizzly Bears", AbilityType.ACTIVATED_NONMANA, STUDY, VITAE);
+    }
+
+    @Test
+    public void spellsAndPermanentsShareOneClockTheOtherWay() {
+        enchantBears("Touch of Vitae", "Hermetic Study");
+        assertIndexes("Grizzly Bears", AbilityType.ACTIVATED_NONMANA, VITAE, STUDY);
+    }
+
+    @Test
+    public void twoSpellsInARowKeepTheirOrder() {
+        // no permanent enters in between
+        enchantBears("Banishing Knack", "Touch of Vitae");
+        assertIndexes("Grizzly Bears", AbilityType.ACTIVATED_NONMANA, KNACK, VITAE);
+    }
+
+    @Test
+    public void aLandsTypeIsOlderThanWhatItGainsLater() {
+        // the Guide was created first, and its effect is the first one that adds an ability in its layer
+        addCard(Zone.HAND, playerA, "Great Divide Guide");
+        addCard(Zone.BATTLEFIELD, playerA, "Forest", 2);
+        playPassage();
+        castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Great Divide Guide", true);
+        assertIndexes("Multiversal Passage", AbilityType.ACTIVATED_MANA, GREEN, ANY_COLOR);
+    }
+
+    @Test
+    public void aCopyIsAsOldAsItsPermanent() {
+        addCard(Zone.BATTLEFIELD, playerB, "Great Divide Guide");
+        addCard(Zone.BATTLEFIELD, playerA, "Island", 4);
+        addCard(Zone.HAND, playerA, "Clone");
+        castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Clone", true);
+        setChoice(playerA, true);
+        setChoice(playerA, "Great Divide Guide");
+        playPassage();
+        assertIndexes("Multiversal Passage", AbilityType.ACTIVATED_MANA, ANY_COLOR, GREEN);
+    }
+
+    @Test
+    public void anOldPermanentThatBecomesACopyIsNot() {
+        addCard(Zone.BATTLEFIELD, playerB, "Great Divide Guide");
+        addCard(Zone.BATTLEFIELD, playerA, "Mirage Mirror");
+        addCard(Zone.BATTLEFIELD, playerA, "Island", 2);
+        playPassage();
+        activateAbility(1, PhaseStep.PRECOMBAT_MAIN, playerA, "{2}", "Great Divide Guide");
+        waitStackResolved(1, PhaseStep.PRECOMBAT_MAIN);
+        assertIndexes("Multiversal Passage", AbilityType.ACTIVATED_MANA, GREEN, ANY_COLOR);
     }
 
     @Test
@@ -363,6 +488,40 @@ public final class SpellbenchPromptsTest extends CardTestPlayerBase {
         }
         assertEquals("[Whenever {this} deals damage to an opponent, you may draw a card., "
                 + "Whenever this creature deals combat damage to a player, you may draw a card.]", byIndex.values().toString());
+    }
+
+    @Test
+    public void anAbilityThatIsGainedTwiceHasTwoIndexes() {
+        addCard(Zone.BATTLEFIELD, playerA, "Grizzly Bears");
+        addCard(Zone.BATTLEFIELD, playerA, "Forest", 3);
+        addCard(Zone.BATTLEFIELD, playerA, "Mountain", 4);
+        addCard(Zone.HAND, playerA, "Touch of Vitae");
+        addCard(Zone.HAND, playerA, "Reverberate");
+        castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Touch of Vitae", "Grizzly Bears");
+        castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Reverberate", "Touch of Vitae", "Touch of Vitae");
+        setChoice(playerA, false); // no new target
+        waitStackResolved(1, PhaseStep.PRECOMBAT_MAIN);
+        assertIndexes("Grizzly Bears", AbilityType.ACTIVATED_NONMANA, VITAE, VITAE);
+    }
+
+    @Test
+    public void aTriggerThatIsGainedTwiceHasTwoIndexes() {
+        addCard(Zone.BATTLEFIELD, playerA, "Simic Basilisk");
+        addCard(Zone.BATTLEFIELD, playerA, "Grizzly Bears");
+        addCard(Zone.BATTLEFIELD, playerA, "Forest", 5);
+        addCard(Zone.HAND, playerA, "Battlegrowth");
+        addCard(Zone.BATTLEFIELD, playerB, "Ornithopter");
+        castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Battlegrowth", "Grizzly Bears", true); // its target needs a counter
+        for (int i = 0; i < 2; i++) {
+            activateAbility(1, PhaseStep.PRECOMBAT_MAIN, playerA, "{1}{G}:", "Grizzly Bears");
+            waitStackResolved(1, PhaseStep.PRECOMBAT_MAIN);
+        }
+        attack(1, playerA, "Grizzly Bears");
+        block(1, playerB, "Ornithopter", "Grizzly Bears");
+        play(PhaseStep.POSTCOMBAT_MAIN);
+        String both = "Grizzly Bears [Grizzly Bears in battlefield, Ornithopter in graveyard] #0";
+        assertTriggers(0, both, both);
+        assertEquals("[0, 1]", Arrays.asList(trigger(0, 0).get("ability_index"), trigger(0, 1).get("ability_index")).toString());
     }
 
     @Test
@@ -421,6 +580,14 @@ public final class SpellbenchPromptsTest extends CardTestPlayerBase {
         addCard(Zone.HAND, playerA, second);
         castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, first, "Grizzly Bears", true);
         castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, second, "Grizzly Bears", true);
+    }
+
+    /** A land that gives itself a mana ability by becoming a Forest. */
+    private void playPassage() {
+        addCard(Zone.HAND, playerA, "Multiversal Passage");
+        playLand(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Multiversal Passage");
+        setChoice(playerA, "Forest");
+        setChoice(playerA, false); // it enters tapped
     }
 
     private void library(TestPlayer player, String... cards) {

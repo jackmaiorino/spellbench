@@ -91,16 +91,22 @@ the facts (patch 0008) and the seat gets them, as
 - `order_pick` for triggers: `event_objects` lists what took part in the event
   and is visible to the seat now, once each and in the observation's order. A
   creature that died is its card in the graveyard, a token that died is gone.
-  When one trigger covers several events, for example creatures that died
-  together, it lists the ones the ability cares about. `instance` counts
-  triggers that are otherwise the same.
+  When an event covers more than the ability cares about, for example several
+  creatures that attack or die together, it lists only those the ability is
+  about. `instance` counts triggers that are otherwise the same.
 - `choose_replacement`: `affected` is what the event happens to and `event`
   says what happens.
-- `ability_index`: abilities an object gained follow its own in timestamp order.
+- `ability_index`: abilities an object gained follow its own in timestamp order
+  (rule 613.7). An Equipment counts from when it entered, not from when it was
+  attached, because XMage does not record the latter.
 
-One gap remains. A token that is about to be created and a card hidden in a
-library have no reference, and the protocol does not let `affected` be empty.
-There the choosing player stands in, while `event` still says what happens.
+These rules were checked against the events behind every trigger of the board's
+cards, and `SpellbenchPromptsTest` plays the kinds that need special care.
+
+One gap remains. A token that is about to be created has no reference, and
+neither has a card that is hidden in a library, also when it enters face down.
+The protocol does not let `affected` be empty, so the choosing player stands in
+there, while `event` still says what happens.
 
 The adapters for the maintainer's network ([models](../models) and
 `python/tools/xmage_maintainer_native_agent.py`) rebuild the published engine's
