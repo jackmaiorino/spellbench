@@ -313,14 +313,34 @@ def test_stdio_reports_any_failure_of_its_reading_thread():
         peer.read_line()
 
 
+def test_stdio_does_not_collect_the_lines_of_a_guest_that_never_stops_writing():
+    """Otherwise the host reads them all as fast as it can, until it has no memory left."""
+    class Endless(io.BytesIO):
+        lines = 0
+
+        def readline(self, size):
+            self.lines += 1
+            return b"more\n" if self.lines < 100_000 else b""
+
+    guest = Endless()
+    peer = StdioPeer(guest, io.BytesIO())
+    peer.set_timeout(5)
+    assert peer.read_line() == b"more"
+    time.sleep(0.5)
+    assert guest.lines <= 3                                   # one was read, one waits, and the thread holds one
+    assert peer.read_line() == b"more"
+
+
 @pytest.mark.parametrize("read", [True, False])
 def test_stdio_timeout_abandons_a_blocked_pipe(read):
     release = threading.Event()
 
     class Blocked(io.BytesIO):
+        late = [b"late\n"]
+
         def readline(self, size):
             release.wait(5)
-            return b"late\n"
+            return self.late.pop() if self.late else b""
 
         def write(self, data):
             release.wait(5)
