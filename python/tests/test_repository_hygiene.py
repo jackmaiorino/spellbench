@@ -12,7 +12,6 @@ import spellbench
 
 REPO = Path(__file__).resolve().parents[2]
 EM_DASH = "\u2014"
-K2_SKIP = "the kernel bot speaks protocol v1; K2 ports it to spellbench.bot"
 
 
 @pytest.mark.parametrize("module", ["spellbench.models", "spellbench.engine_client", "spellbench.agent_client",
@@ -33,12 +32,10 @@ def _module_level_skips(path: Path) -> list[str]:
     return messages
 
 
-def test_the_only_module_level_skips_left_are_the_kernel_bots_for_k2() -> None:
+def test_no_test_module_skips_itself() -> None:
     modules = [path for root in (REPO / "python" / "tests", REPO / "integrations") if root.is_dir()
                for path in sorted(root.rglob("test_*.py"))]
-    left = {path.relative_to(REPO).as_posix(): _module_level_skips(path) for path in modules if _module_level_skips(path)}
-    expected = {"integrations/mtg_kernel/tests/test_kernel_flat_bot.py": [K2_SKIP]}
-    assert left == expected  # Only the legacy v1 module waits for K2; v2 integration tests run.
+    assert {path.relative_to(REPO).as_posix(): _module_level_skips(path) for path in modules if _module_level_skips(path)} == {}
 
 
 def test_the_version_and_the_exports() -> None:
