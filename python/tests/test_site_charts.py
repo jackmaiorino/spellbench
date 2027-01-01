@@ -182,6 +182,15 @@ def test_track_chart_reports_coverage_and_warnings(tmp_path):
     assert warnings == ()
 
 
+def test_track_chart_claims_no_interval_for_a_bot_bounded_in_both_directions():
+    boards = [("one", board(row("uniform", 1000, (1000, 1000)), row("bot", 1400, (1400, 1400), wins=64, losses=0))),
+              ("two", board(row("uniform", 1000, (1000, 1000)), row("bot", 660, (660, 660), wins=0, losses=64))),
+              ("three", board(row("uniform", 1000, (1000, 1000)), row("bot", 1120, (1040, 1200))))]
+    svg, _ = charts.track_chart({"id": "t", "title": "Track"}, boards)
+    drawn = svg.split("<g><title>bot: ")[1].split("</g>")[0]
+    assert drawn.startswith("60 [not estimable] approx., 3/3 boards") and 'class="ci' not in drawn
+
+
 def test_tracks_file_is_checked(tmp_path):
     assert charts.load_tracks(tmp_path) == []
     (tmp_path / "tracks.json").write_text(json.dumps({"schema": "spellbench-tracks/v1", "tracks": [

@@ -128,9 +128,11 @@ def hero_table(
 def _combine(name: str, chips: tuple[HeroChip, ...]) -> HeroRow:
     count = len(chips)
     score = math.fsum(chip.margin for chip in chips) / count
-    # The mean of lower bounds and estimates is a lower bound (likewise upper); mixed bounds bound nothing.
+    # The mean of lower bounds and estimates is a lower bound (likewise upper). Mixed bounds bound nothing, and they
+    # leave no interval either.
     bounds = {chip.bound for chip in chips} - {None}
-    bound = bounds.pop() if len(bounds) == 1 else None
+    mixed = len(bounds) > 1
+    bound = None if mixed or not bounds else bounds.pop()
     if count == 1:
         return HeroRow(
             name=name, score=score, lower=chips[0].lower, upper=chips[0].upper,
@@ -138,7 +140,7 @@ def _combine(name: str, chips: tuple[HeroChip, ...]) -> HeroRow:
         )
     halves: list[float] = []
     for chip in chips:
-        if chip.lower is None or chip.upper is None:
+        if mixed or chip.lower is None or chip.upper is None:
             return HeroRow(
                 name=name, score=score, lower=None, upper=None, approximate=True, reference=False, chips=chips,
                 bound=bound,

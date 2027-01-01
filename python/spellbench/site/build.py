@@ -25,7 +25,9 @@ download of its public inline lists in the kit's deck format.
   name and version.
 - Runs published after the board run are unrated protocol v2 runs (aborted,
   invalid, or complete without everything Decision 3 asks): the page lists
-  them with their status, and the build warns. Every committed run is
+  them with their status, and the build warns. When the page shows a snapshot,
+  the newest run it was composed from counts as the board run, so a rated run
+  that no snapshot holds yet is listed too. Every committed run is
   published (spec 11.6), so the page lists two more kinds of run directory,
   unrated, when newer than the board run: a run revealed without a manifest
   (``REVEAL.json``, validated like a published run; status ``aborted``) and a
@@ -350,7 +352,9 @@ def _load_benchmarks(benchmarks_dir: Path) -> tuple[list[definition.Benchmark], 
         benchmarks.append(benchmark)
         excluded = {run for run, _ in definition.excluded_runs(folder, benchmark)}
         published = definition.published_runs(folder)
-        board = _board_of([path for path in published if path.name not in excluded])
+        board = board_run_dir(folder)
+        if board is not None and board.parent.name == panel.SNAPSHOTS_DIR:
+            board = next((path for path in reversed(published) if _cites(board, [path.name])), None)
         newer = published if board is None else published[published.index(board) + 1 :]
         newer = [path for path in newer if path.name not in excluded]  # listed apart, with their reasons
         listings[benchmark.id] = _Listing(board, tuple(newer), tuple(definition.unpublished_runs(folder)))
@@ -364,7 +368,7 @@ def _listing_warnings(
 
     A directory without a manifest was revealed after an abort (it holds
     ``REVEAL.json``, by name alone) or is unfinished; a run published after
-    the board run is unrated.
+    the board run is unrated, or rated and not in the shown snapshot.
     """
     showing = "no run" if run is None else f"{'snapshots' if run.snapshot else 'runs'}/{run.name}"
     warnings = []
@@ -377,9 +381,10 @@ def _listing_warnings(
         else:
             detail = f"has no {store.MANIFEST_NAME} (an unfinished run)"
         warnings.append(f"{bench_id}: runs/{run_dir.name} {detail}; showing {showing}")
-    warnings += [
-        f"{bench_id}: runs/{item['name']} is {item['status']} and not rated; showing {showing}" for item in newer_runs
-    ]
+    for item in newer_runs:
+        state = ("rated but not in the snapshot (is a bench compose missing?)" if item["rated"]
+                 else f"{item['status']} and not rated")
+        warnings.append(f"{bench_id}: runs/{item['name']} is {state}; showing {showing}")
     if listing.board is None and not listing.newer:
         warnings.append(f"{bench_id}: no published run yet")
     return warnings

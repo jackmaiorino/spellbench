@@ -217,6 +217,25 @@ def test_unrated_sources_need_an_explicit_preview_and_do_not_enter_the_site(comp
     assert "2026-10-03" not in (site / "b" / directory.name / "index.html").read_text().split("Evaluation runs:")[1].split("</p>")[0]
 
 
+def test_a_rated_run_that_no_snapshot_holds_yet_is_listed_as_not_shown(completed, tmp_path):
+    directory = copied(completed, tmp_path)
+    raw = json.loads((directory / "benchmark.json").read_bytes())
+    raw["bots"][-1]["seed"] = 9
+    write_definition(directory, raw)
+    panel.prepare_benchmark(directory)
+    play(directory, "2026-10-03", secret=RunSecret(b"x" * 32))
+    warnings = build_site(tmp_path, tmp_path / "site")
+    page = (tmp_path / "site" / "b" / directory.name / "index.html").read_text(encoding="utf-8")
+    assert "snapshots/2026-10-02" in page and "Newer runs not shown: 2026-10-03 (complete)" in page
+    assert (f"{directory.name}: runs/2026-10-03 is rated but not in the snapshot (is a bench compose missing?); "
+            "showing snapshots/2026-10-02") in warnings
+    panel.compose_benchmark(directory, date="2026-10-03")
+    warnings = build_site(tmp_path, tmp_path / "composed")
+    page = (tmp_path / "composed" / "b" / directory.name / "index.html").read_text(encoding="utf-8")
+    assert "snapshots/2026-10-03" in page and "Newer runs not shown" not in page
+    assert not [warning for warning in warnings if "2026-10-03" in warning]
+
+
 def test_site_labels_indirect_ratings_and_exports_validated_sources(completed, tmp_path):
     directory = copied(completed, tmp_path)
     site = tmp_path / "site"
