@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import random
 from fractions import Fraction
 from typing import Any
 
@@ -98,6 +99,52 @@ def test_rating_bootstrap_refits_carry_the_virtual_draws() -> None:
     assert intervals["beta"] == pytest.approx((math.log(1 / 13), math.log(1 / 13)), abs=1e-9)
     with pytest.raises(ratings.BtRatingError, match="degenerate"):
         ratings.paired_rating_bootstrap(matchups, "alpha", bootstrap_seed=5, bootstrap_replicates=1000)
+
+
+def test_the_written_out_draws_are_the_plain_ones() -> None:
+    last = 0x31628af67b2131ab  # its first value is 2**64 - 1, which every count but a power of two rejects
+    for count, seed in ((1, 7), (2, last), (3, last), (17, 99), (50, last), (401, 2**64 - 1)):
+        values = [(index * 7) % 5 for index in range(count)]
+        plain, fast = ratings._SplitMix64(seed), ratings._SplitMix64(seed)
+        for _ in range(3):  # one stream goes through all matchups and replicates
+            expected = sum(values[ratings._unbiased_index(count, plain.next_u64)] for _ in range(count))
+            assert ratings._resampled_sum(values, fast) == expected
+        assert fast.next_u64() == plain.next_u64()
+    assert ratings._SplitMix64(last).next_u64() == 2**64 - 1
+
+
+def _textbook_fit(records: list[ratings.PairRecord], reference: str) -> dict[str, float]:
+    """The MM iteration as the formula reads, adding one by one in the order of ``records``."""
+    bots = sorted({bot for record in records for bot in (record.a_id, record.b_id)})
+    strength = dict.fromkeys(bots, 1.0)
+    while True:
+        updated = {}
+        for bot in bots:
+            score = expected = 0.0
+            for r in records:
+                if bot in (r.a_id, r.b_id):
+                    score += (r.a_wins if bot == r.a_id else r.b_wins) + r.draws / 2.0
+                    expected += (r.a_wins + r.b_wins + r.draws) / (strength[r.a_id] + strength[r.b_id])
+            updated[bot] = score / expected
+        updated = {bot: value / updated[reference] for bot, value in updated.items()}
+        moved = max(abs(math.log(updated[bot]) - math.log(strength[bot])) for bot in bots)
+        strength = updated
+        if moved < ratings.LOG_CONVERGENCE_EPSILON:
+            return {bot: math.log(value) for bot, value in strength.items()}
+
+
+def test_the_fit_is_the_textbook_one_to_the_last_bit() -> None:
+    # Published boards are checked byte for byte, so a faster fit must not change any bit.
+    rng = random.Random(20270101)
+    for count in (2, 3, 8, 20):
+        bots = [f"bot-{index}" for index in range(count)]
+        rng.shuffle(bots)
+        pairs = [(a, b) for index, a in enumerate(bots) for b in bots[index + 1:] if index == 0 or rng.random() < 0.6]
+        rng.shuffle(pairs)
+        records = [ratings.PairRecord(a, b, rng.randint(0, 90), rng.randint(0, 90), rng.randint(1, 9))
+                   for a, b in pairs]
+        fit = ratings.fit_bt_ratings(records, bots[-1])
+        assert dict(fit.ratings_log_units) == _textbook_fit(records, bots[-1])
 
 
 def test_elo_display_scale() -> None:

@@ -124,38 +124,43 @@ def _fit_score_pairs(pairs: Sequence[_ScorePair], reference_id: str) -> BtFit:
         if score[model_id] == 0.0 or counter[model_id] == 0.0:
             raise BtRatingError(f"degenerate record for {model_id}")
 
-    strengths = {model_id: 1.0 for model_id in ids}
+    # Bootstraps run this loop thousands of times, so bots are numbered (in the order of ``ids``) and each bot's
+    # opponents and game counts are listed once. Published boards are checked byte for byte, so the terms are added
+    # one by one in the order of ``pairs``: another order rounds differently, and so does ``sum`` since Python 3.12.
+    place = {model_id: i for i, model_id in enumerate(ids)}
+    played: list[list[tuple[int, float]]] = [[] for _ in ids]
+    for pair in pairs:
+        a, b, games = place[pair.a_id], place[pair.b_id], pair.a_score + pair.b_score
+        played[a].append((b, games))
+        played[b].append((a, games))
+    rows = [(score[model_id], opponents) for model_id, opponents in zip(ids, played)]
+    reference = place[reference_id]
+    log = math.log
+
+    strengths = [1.0] * len(ids)
+    logs = [0.0] * len(ids)
     iterations = 0
     for iteration in range(1, MAX_ITERATIONS + 1):
         iterations = iteration
-        updated: dict[str, float] = {}
-        for model_id in ids:
+        updated = []
+        for own, (points, opponents) in zip(strengths, rows):
             denominator = 0.0
-            for pair in pairs:
-                if model_id == pair.a_id:
-                    other = pair.b_id
-                elif model_id == pair.b_id:
-                    other = pair.a_id
-                else:
-                    continue
-                games = pair.a_score + pair.b_score
-                denominator += games / (strengths[model_id] + strengths[other])
-            updated[model_id] = score[model_id] / denominator
-        normalizer = updated[reference_id]
-        updated = {model_id: value / normalizer for model_id, value in updated.items()}
-        delta = max(abs(math.log(updated[model_id]) - math.log(strengths[model_id])) for model_id in ids)
-        strengths = updated
-        if delta < LOG_CONVERGENCE_EPSILON:
+            for other, games in opponents:
+                denominator += games / (own + strengths[other])
+            updated.append(points / denominator)
+        normalizer = updated[reference]
+        strengths = [value / normalizer for value in updated]
+        before, logs = logs, [log(value) for value in strengths]
+        if max([abs(new - old) for new, old in zip(logs, before)]) < LOG_CONVERGENCE_EPSILON:
             break
     else:
         raise BtRatingError("MM iteration did not converge")
 
-    ratings = {model_id: math.log(strengths[model_id]) for model_id in ids}
     return BtFit(
         reference_id=reference_id,
         iterations=iterations,
-        ratings_log_units=tuple((model_id, ratings[model_id]) for model_id in sorted(ratings)),
-        strengths=tuple((model_id, strengths[model_id]) for model_id in sorted(strengths)),
+        ratings_log_units=tuple(zip(ids, logs)),
+        strengths=tuple(zip(ids, strengths)),
     )
 
 
@@ -276,6 +281,29 @@ def _unbiased_index(population_size: int, next_u64: Callable[[], int]) -> int:
             return value % population_size
 
 
+def _resampled_sum(values: Sequence[int], rng: _SplitMix64) -> int:
+    """The sum of ``len(values)`` draws from ``values`` with replacement.
+
+    The draws of ``values[_unbiased_index(len(values), rng.next_u64)]``, with both functions written out: a board's
+    intervals take tens of millions of them.
+    """
+    count = len(values)
+    limit = (_UINT64_CARDINALITY // count) * count
+    state = rng._state
+    total = 0
+    for _ in range(count):
+        while True:
+            state = (state + 0x9E37_79B9_7F4A_7C15) & 0xFFFF_FFFF_FFFF_FFFF
+            value = ((state ^ (state >> 30)) * 0xBF58_476D_1CE4_E5B9) & 0xFFFF_FFFF_FFFF_FFFF
+            value = ((value ^ (value >> 27)) * 0x94D0_49BB_1331_11EB) & 0xFFFF_FFFF_FFFF_FFFF
+            value ^= value >> 31
+            if value < limit:
+                break
+        total += values[value % count]
+    rng._state = state
+    return total
+
+
 def splitmix64_next(seed: int) -> int:
     """One SplitMix64 draw from a raw seed; used for deterministic subseed derivation."""
     return _SplitMix64(seed).next_u64()
@@ -327,13 +355,7 @@ def bootstrap_pair_half_points(
     bootstrap_seed = _validate_uint64(bootstrap_seed, "bootstrap_seed")
     bootstrap_replicates = _validate_bootstrap_replicates(bootstrap_replicates, pair_count)
     rng = _SplitMix64(bootstrap_seed)
-    replicate_sums: list[int] = []
-    for _ in range(bootstrap_replicates):
-        replicate_sum = 0
-        for _ in range(pair_count):
-            replicate_sum += values[_unbiased_index(pair_count, rng.next_u64)]
-        replicate_sums.append(replicate_sum)
-    ordered_sums = sorted(replicate_sums)
+    ordered_sums = sorted(_resampled_sum(values, rng) for _ in range(bootstrap_replicates))
     lower_index = (bootstrap_replicates - 1) // 40
     upper_index = (39 * (bootstrap_replicates - 1) + 39) // 40
     return BootstrapSummary(
@@ -527,9 +549,7 @@ def paired_rating_bootstrap(
             score_pairs: list[_ScorePair] = []
             for matchup in matchups:
                 totals = matchup.pair_totals
-                a_score = 0.0
-                for _ in range(len(totals)):
-                    a_score += totals[_unbiased_index(len(totals), rng.next_u64)]
+                a_score = float(_resampled_sum(totals, rng))
                 # Half-point units: a drawn game is one half-point per side.
                 score_pairs.append(
                     _ScorePair(
