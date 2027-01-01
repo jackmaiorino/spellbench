@@ -93,15 +93,17 @@ keeps the facts (patch 0008), as
   creature that died is its card in the graveyard, a token that died is gone.
   When an event covers more than the ability cares about, for example several
   creatures that attack or die together, it lists only those the ability is
-  about. `instance` counts triggers that are otherwise the same.
+  about. A "When you do" ability lists what was acted on, for example the
+  discarded card. `instance` counts triggers that are otherwise the same.
 - `ability_index`: abilities an object gained follow its own in timestamp order
   (rule 613.7). An Aura or Equipment counts from when it was last attached.
-- Replacement effects are not a prompt any more. The engine applies them in
-  XMage's order and declares that (`engine_defaults.replacement_order` is
-  `"engine_order"`). `choose_replacement` must name what the event happens to,
-  and a token that is about to enter has no reference yet; R6 names this default
-  for such a case. It changes no result on this board: where two of these
-  effects can meet in a pairing of its lists, they come to the same in any order.
+- Replacement effects are not a prompt any more. The engine orders them and
+  declares that (`engine_defaults.replacement_order` is `"engine_order"`).
+  `choose_replacement` must name what the event happens to, and a token that is
+  about to enter has no reference yet; R6 names this default for such a case.
+  An effect that makes a card enter as a copy comes first, as rule 616.1c
+  demands. The others follow in XMage's order. Where two of them can meet in a
+  pairing of this board's lists, they come to the same in any order.
 
 The triggers were checked against the events behind every trigger of the board's
 cards, and `SpellbenchPromptsTest` plays the kinds that need special care.

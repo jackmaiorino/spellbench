@@ -8,6 +8,7 @@ import mage.constants.MultiplayerAttackOption;
 import mage.constants.PhaseStep;
 import mage.constants.RangeOfInfluence;
 import mage.constants.Zone;
+import mage.counters.CounterType;
 import mage.game.Game;
 import mage.game.GameException;
 import mage.game.TwoPlayerDuel;
@@ -30,6 +31,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
@@ -127,6 +129,19 @@ public final class SpellbenchPromptsTest extends CardTestPlayerBase {
     }
 
     @Test
+    public void attackTriggersNameTheAttackedPlaneswalker() {
+        addCard(Zone.BATTLEFIELD, playerB, "Jace Beleren");
+        addCard(Zone.BATTLEFIELD, playerA, "Hired Claw", 2);
+        addCard(Zone.BATTLEFIELD, playerA, "Borderland Marauder");
+        attack(1, playerA, "Hired Claw", "Jace Beleren");
+        attack(1, playerA, "Borderland Marauder", "Jace Beleren");
+        attackWith("Grizzly Bears");
+        String lizard = "Hired Claw [Hired Claw in battlefield, Jace Beleren in battlefield] #0";
+        assertTriggers(0, lizard, lizard,
+                "Borderland Marauder [Borderland Marauder in battlefield, Jace Beleren in battlefield] #0");
+    }
+
+    @Test
     public void attackedPlayerTriggersNameTheAttackers() {
         addCard(Zone.BATTLEFIELD, playerA, "Bitter Work", 2);
         attackWith("Craw Wurm", "Grizzly Bears");
@@ -164,13 +179,8 @@ public final class SpellbenchPromptsTest extends CardTestPlayerBase {
         library(playerA, "Forest", "Plains");
         castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Careful Study");
         play(PhaseStep.BEGIN_COMBAT);
-        assertEquals(2, candidates(0).size());
-        for (int i = 0; i < 2; i++) {
-            List<String> cards = names(trigger(0, i));
-            Collections.sort(cards);
-            assertEquals("[Forest in graveyard, Plains in graveyard]", cards.toString());
-            assertHeldInOrder(0, castList(trigger(0, i).get("event_objects")));
-        }
+        String both = "Marauding Mako [Forest in graveyard, Plains in graveyard] #0";
+        assertTriggers(0, both, both);
     }
 
     @Test
@@ -244,6 +254,96 @@ public final class SpellbenchPromptsTest extends CardTestPlayerBase {
         assertTriggers(0, "Leovold, Emissary of Trest" + objects, "Rayne, Academy Chancellor" + objects);
     }
 
+    @Test
+    public void aReflexiveTriggerNamesTheDiscardedCard() {
+        addCard(Zone.BATTLEFIELD, playerA, "Inti, Seneschal of the Sun");
+        addCard(Zone.HAND, playerA, "Mountain");
+        attack(1, playerA, "Inti, Seneschal of the Sun");
+        setChoice(playerA, true); // discard
+        play(PhaseStep.DECLARE_BLOCKERS);
+        String both = "Inti, Seneschal of the Sun [Mountain in graveyard] #0";
+        assertTriggers(0, both, both);
+    }
+
+    @Test
+    public void aReflexiveTriggerNamesEveryDiscardedCard() {
+        addCard(Zone.BATTLEFIELD, playerA, "Inti, Seneschal of the Sun");
+        addCard(Zone.BATTLEFIELD, playerA, "Island", 3);
+        addCard(Zone.BATTLEFIELD, playerA, "Mountain", 3);
+        addCard(Zone.HAND, playerA, "Ill-Timed Explosion");
+        library(playerA, "Forest", "Plains");
+        castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Ill-Timed Explosion");
+        setChoice(playerA, true); // discard two
+        setChoice(playerA, "Forest^Plains");
+        play(PhaseStep.BEGIN_COMBAT);
+        assertTriggers(0, "Ill-Timed Explosion [Forest in graveyard, Plains in graveyard] #0",
+                "Inti, Seneschal of the Sun [Forest in graveyard, Plains in graveyard] #0");
+    }
+
+    @Test
+    public void aReflexiveTriggerNamesOnlyTheCardsItCounts() {
+        addCard(Zone.BATTLEFIELD, playerA, "Inti, Seneschal of the Sun");
+        addCard(Zone.BATTLEFIELD, playerA, "Island", 6);
+        addCard(Zone.HAND, playerA, "Seasoned Cryomancer");
+        library(playerA, "Forest", "Grizzly Bears");
+        castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Seasoned Cryomancer");
+        addTarget(playerA, TestPlayer.TARGET_SKIP);
+        play(PhaseStep.BEGIN_COMBAT);
+        assertTriggers(0, "Seasoned Cryomancer [Grizzly Bears in graveyard] #0",
+                "Inti, Seneschal of the Sun [Forest in graveyard, Grizzly Bears in graveyard] #0");
+    }
+
+    @Test
+    public void aCopiedCardTakesPartInTheCopy() {
+        addCard(Zone.GRAVEYARD, playerA, "Elvish Visionary"); // has a trigger of its own
+        addCard(Zone.BATTLEFIELD, playerA, "Island", 3);
+        addCard(Zone.BATTLEFIELD, playerA, "Swamp", 3);
+        addCard(Zone.HAND, playerA, "Superior Spider-Man");
+        castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Superior Spider-Man");
+        setChoice(playerA, true);
+        setChoice(playerA, "Elvish Visionary");
+        play(PhaseStep.BEGIN_COMBAT);
+        assertTriggers(0, "Superior Spider-Man [Superior Spider-Man in battlefield] #0",
+                "Superior Spider-Man [Elvish Visionary in graveyard, Superior Spider-Man in battlefield] #0");
+    }
+
+    @Test
+    public void aReflexiveTriggerNamesThePermanentThatGotACounter() {
+        addCard(Zone.BATTLEFIELD, playerA, "Earthbender Ascension");
+        addCard(Zone.BATTLEFIELD, playerA, "Grizzly Bears");
+        addCard(Zone.HAND, playerA, "Forest");
+        addCounters(1, PhaseStep.UPKEEP, playerA, "Earthbender Ascension", CounterType.QUEST, 3);
+        playLand(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Forest");
+        waitStackResolved(1, PhaseStep.PRECOMBAT_MAIN, 1);
+        assertTopTrigger(PhaseStep.PRECOMBAT_MAIN, "Earthbender Ascension");
+    }
+
+    @Test
+    public void aReflexiveTriggerNamesThePermanentThatLostACounter() {
+        addCard(Zone.BATTLEFIELD, playerA, "Leatherhead, Swamp Stalker");
+        addCard(Zone.BATTLEFIELD, playerB, "Chainsaw");
+        attack(1, playerA, "Leatherhead, Swamp Stalker");
+        setChoice(playerA, true); // remove a counter
+        waitStackResolved(1, PhaseStep.COMBAT_DAMAGE, 1);
+        assertTopTrigger(PhaseStep.COMBAT_DAMAGE, "Leatherhead, Swamp Stalker");
+    }
+
+    @Test
+    public void aReflexiveTriggerNamesTheEquipmentThatWasAttached() {
+        addCard(Zone.BATTLEFIELD, playerA, "Umbral Mantle");
+        addCard(Zone.BATTLEFIELD, playerA, "Grizzly Bears");
+        addCard(Zone.BATTLEFIELD, playerA, "Mountain", 4);
+        addCard(Zone.BATTLEFIELD, playerB, "Silvercoat Lion");
+        addCard(Zone.HAND, playerA, "Thorin, Mountain-king");
+        castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Thorin, Mountain-king");
+        addTarget(playerA, "Umbral Mantle");
+        addTarget(playerA, "Grizzly Bears");
+        addTarget(playerA, "Silvercoat Lion");
+        waitStackResolved(1, PhaseStep.PRECOMBAT_MAIN, 1);
+        waitStackResolved(1, PhaseStep.PRECOMBAT_MAIN, 1);
+        assertTopTrigger(PhaseStep.PRECOMBAT_MAIN, "Grizzly Bears", "Umbral Mantle");
+    }
+
     // ---------------------------------------------------------------------------------------------
     // replacement effects: the engine declares that it orders them itself
 
@@ -256,8 +356,39 @@ public final class SpellbenchPromptsTest extends CardTestPlayerBase {
         castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Dragon Fodder");
         play(PhaseStep.BEGIN_COMBAT);
         assertTappedCount("Goblin Token", true, 2);
-        assertEquals("[p1 0 of 2, p0 0 of 2, p0 0 of 2]", replacements.toString()); // the second Orb, then the tokens
+        String token = "p0: Orb of Dreams, 0 of 2";
+        assertEquals(Arrays.asList("p1: Orb of Dreams, 0 of 2", token, token), replacements); // the second Orb comes first
         assertEquals(Collections.emptyList(), decisions);
+    }
+
+    @Test
+    public void aCopyComesBeforeOtherReplacementEffects() {
+        copyACrewedVehicle(playerA, playerB);
+    }
+
+    @Test
+    public void aCopyComesBeforeOtherReplacementEffectsTheOtherWay() {
+        copyACrewedVehicle(playerB, playerA);
+    }
+
+    @Test
+    public void everyCopyOfTheBoardComesFirst() {
+        addCard(Zone.BATTLEFIELD, playerB, "Authority of the Consuls");
+        addCard(Zone.GRAVEYARD, playerB, "Silvercoat Lion");
+        addCard(Zone.BATTLEFIELD, playerA, "Island", 6);
+        addCard(Zone.BATTLEFIELD, playerA, "Swamp", 3);
+        addCard(Zone.HAND, playerA, "Superior Spider-Man");
+        addCard(Zone.HAND, playerA, "Visage Bandit");
+        castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Superior Spider-Man", true);
+        setChoice(playerA, true);
+        setChoice(playerA, "Silvercoat Lion");
+        castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Visage Bandit", true);
+        setChoice(playerA, true);
+        setChoice(playerA, "Superior Spider-Man");
+        play(PhaseStep.BEGIN_COMBAT);
+        assertEquals(2, replacements.size());
+        assertTrue(replacements.toString(), replacements.get(0).startsWith("p0: Superior Spider-Man, "));
+        assertTrue(replacements.toString(), replacements.get(1).startsWith("p0: Visage Bandit, "));
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -312,7 +443,7 @@ public final class SpellbenchPromptsTest extends CardTestPlayerBase {
         // an Aura would count from when it was attached
         addCard(Zone.BATTLEFIELD, playerA, "Metallic Sliver");
         addCard(Zone.BATTLEFIELD, playerA, "Forest", 3);
-        addCard(Zone.BATTLEFIELD, playerA, "Swamp", 2);
+        addCard(Zone.BATTLEFIELD, playerA, "Swamp", 3);
         addCard(Zone.HAND, playerA, "Touch of Vitae");
         addCard(Zone.HAND, playerA, "Crypt Sliver");
         castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Touch of Vitae", "Metallic Sliver", true);
@@ -403,8 +534,7 @@ public final class SpellbenchPromptsTest extends CardTestPlayerBase {
 
     @Test
     public void gainedTriggersAreInTheOrderTheyWereGained() {
-        addCard(Zone.BATTLEFIELD, playerA, "Forest", 3);
-        addCard(Zone.BATTLEFIELD, playerA, "Island", 3);
+        addCard(Zone.BATTLEFIELD, playerA, "Forest", 4);
         addCard(Zone.HAND, playerA, "Snake Umbra");
         addCard(Zone.HAND, playerA, "Sixth Sense");
         castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Snake Umbra", "Grizzly Bears", true);
@@ -484,6 +614,26 @@ public final class SpellbenchPromptsTest extends CardTestPlayerBase {
         play(PhaseStep.POSTCOMBAT_MAIN);
     }
 
+    /** The Mockingbird enters as a Vehicle that is no creature, and Authority of the Consuls only taps creatures (616.1c). */
+    private void copyACrewedVehicle(TestPlayer copier, TestPlayer other) {
+        int turn = copier == playerA ? 1 : 2;
+        addCard(Zone.BATTLEFIELD, other, "Authority of the Consuls");
+        addCard(Zone.BATTLEFIELD, copier, "Smuggler's Copter");
+        addCard(Zone.BATTLEFIELD, copier, "Silvercoat Lion");
+        addCard(Zone.BATTLEFIELD, copier, "Island", 2);
+        addCard(Zone.HAND, copier, "Mockingbird");
+        activateAbility(turn, PhaseStep.PRECOMBAT_MAIN, copier, "Crew 1");
+        setChoice(copier, "Silvercoat Lion");
+        waitStackResolved(turn, PhaseStep.PRECOMBAT_MAIN);
+        castSpell(turn, PhaseStep.PRECOMBAT_MAIN, copier, "Mockingbird");
+        setChoice(copier, "X=1");
+        setChoice(copier, true);
+        setChoice(copier, "Smuggler's Copter");
+        play(turn, PhaseStep.BEGIN_COMBAT);
+        assertPermanentCount(copier, "Smuggler's Copter", 2);
+        assertTappedCount("Smuggler's Copter", true, 0);
+    }
+
     private void enchantBears(String first, String second) {
         addCard(Zone.BATTLEFIELD, playerA, "Grizzly Bears");
         addCard(Zone.BATTLEFIELD, playerA, "Island", 3);
@@ -535,6 +685,19 @@ public final class SpellbenchPromptsTest extends CardTestPlayerBase {
             assertHeldInOrder(decision, castList(trigger.get("event_objects")));
         }
         assertEquals(lines(Arrays.asList(expected)), lines(told));
+    }
+
+    /** What the trigger on top of the stack is about, where no second one asks for an order. */
+    private void assertTopTrigger(PhaseStep step, String... expected) {
+        List<String> told = new ArrayList<>();
+        runCode("top trigger", 1, step, playerA, (info, player, game) -> {
+            for (UUID id : ((TriggeredAbility) game.getStack().getFirst().getStackAbility()).getTriggerObjects()) {
+                told.add(game.getObject(id).getName());
+            }
+        });
+        play(PhaseStep.POSTCOMBAT_MAIN);
+        Collections.sort(told);
+        assertEquals(Arrays.asList(expected), told);
     }
 
     /** The texts of a permanent's abilities of one type, by the index a seat names them with, also after a rewind. */
@@ -623,13 +786,10 @@ public final class SpellbenchPromptsTest extends CardTestPlayerBase {
     private List<String> names(Map<String, Object> trigger) {
         List<String> out = new ArrayList<>();
         for (Map<String, Object> reference : this.<Map<String, Object>>castList(trigger.get("event_objects"))) {
-            out.add(name(reference));
+            out.add(reference.get("card_name") + " in " + reference.get("zone"));
         }
+        Collections.sort(out);
         return out;
-    }
-
-    private static String name(Map<String, Object> reference) {
-        return reference.get("card_name") + " in " + reference.get("zone");
     }
 
     private static String lines(List<String> items) {
@@ -708,7 +868,8 @@ public final class SpellbenchPromptsTest extends CardTestPlayerBase {
         @Override
         public int chooseReplacementEffect(Map<String, String> effects, Map<String, MageObject> objects, Game game) {
             int chosen = pose(getName(), game, seat -> seat.chooseReplacementEffect(effects, objects, game), null);
-            replacements.add(getName() + " " + chosen + " of " + effects.size());
+            String source = new ArrayList<>(effects.values()).get(chosen).split(" \\[")[0];
+            replacements.add(getName() + ": " + source + ", " + chosen + " of " + effects.size());
             return chosen;
         }
     }
