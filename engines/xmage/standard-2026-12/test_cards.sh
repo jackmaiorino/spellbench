@@ -19,21 +19,25 @@ SRC="$BUILD/src"
 # patched player, engine and set files when adding XMage's test dependencies.
 git -C "$XMAGE_REPO" -c core.autocrlf=false archive --format=tar "$XMAGE_COMMIT" -- \
     Mage.Server Mage.Tests Mage.Server.Plugins ':(exclude)Mage.Server.Plugins/Mage.Player.AI' | tar -x -C "$SRC"
-TESTS="$SRC/Mage.Tests/src/test/java/org/mage/test/cards/single/spellbench"
-mkdir -p "$TESTS"
-cp "$HERE"/tests/Spellbench*Test.java "$TESTS/"
+for test in "$HERE"/tests/Spellbench*Test.java; do
+    folder="$SRC/Mage.Tests/src/test/java/$(sed -n 's/^package \(.*\);.*/\1/p' "$test" | tr . /)"
+    mkdir -p "$folder"
+    cp "$test" "$folder/"
+done
 export MAVEN_OPTS=${MAVEN_OPTS:--Xmx5g}
 mvn -B -q -f "$SRC/pom.xml" -pl Mage.Tests -am test \
     -Djacoco.skip=true -Dtest='Spellbench*Test' -Dsurefire.failIfNoSpecifiedTests=false
 # The reactor also includes modules without our tests. Check results explicitly.
-python3 - "$TESTS" "$SRC/Mage.Tests/target/surefire-reports" <<'PY'
+python3 - "$HERE/tests" "$SRC/Mage.Tests/target/surefire-reports" <<'PY'
+import re
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 sources, reports = map(Path, sys.argv[1:])
 for source in sorted(sources.glob("Spellbench*Test.java")):
-    root = ET.parse(reports / f"TEST-org.mage.test.cards.single.spellbench.{source.stem}.xml").getroot()
+    package = re.search(r"^package (.+);", source.read_text(encoding="utf-8"), re.MULTILINE)[1]
+    root = ET.parse(reports / f"TEST-{package}.{source.stem}.xml").getroot()
     cases = root.findall("testcase")
     if not cases or any(case.find(tag) is not None for case in cases for tag in ("skipped", "failure", "error")):
         sys.exit(f"{source.stem} did not pass completely")

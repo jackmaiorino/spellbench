@@ -1,0 +1,385 @@
+Keep the facts the ordering prompts of protocol v2 are about (Section 7.3, spellbench#418): the objects of the event
+an ability triggered on, the event a replacement choice is about, and the timestamp of the effect that granted an
+ability. XMage itself reads none of them, so its games do not change.
+
+diff --git a/Mage/src/main/java/mage/abilities/TriggeredAbility.java b/Mage/src/main/java/mage/abilities/TriggeredAbility.java
+--- a/Mage/src/main/java/mage/abilities/TriggeredAbility.java
++++ b/Mage/src/main/java/mage/abilities/TriggeredAbility.java
+@@ -5,6 +5,7 @@ import mage.game.Game;
+ import mage.game.events.GameEvent;
+ import mage.util.CardUtil;
+ 
++import java.util.List;
+ import java.util.Optional;
+ import java.util.UUID;
+ 
+@@ -130,6 +131,13 @@ public interface TriggeredAbility extends Ability {
+ 
+     GameEvent getTriggerEvent();
+ 
++    /**
++     * The objects of the event this ability triggered on, see {@link mage.game.events.EventObjects}
++     */
++    void setTriggerObjects(List<UUID> objects);
++
++    List<UUID> getTriggerObjects();
++
+     TriggeredAbility setTriggerPhrase(String triggerPhrase);
+ 
+     String getTriggerPhrase();
+diff --git a/Mage/src/main/java/mage/abilities/TriggeredAbilityImpl.java b/Mage/src/main/java/mage/abilities/TriggeredAbilityImpl.java
+--- a/Mage/src/main/java/mage/abilities/TriggeredAbilityImpl.java
++++ b/Mage/src/main/java/mage/abilities/TriggeredAbilityImpl.java
+@@ -15,6 +15,8 @@ import mage.game.permanent.PermanentToken;
+ import mage.players.Player;
+ import mage.util.CardUtil;
+ 
++import java.util.Collections;
++import java.util.List;
+ import java.util.Locale;
+ import java.util.Optional;
+ import java.util.Set;
+@@ -34,6 +36,7 @@ public abstract class TriggeredAbilityImpl extends AbilityImpl implements Trigge
+     private boolean doOnlyOnceEachTurn = false;
+     private boolean replaceRuleText = false; // if true, replace "{this}" with "it" in effect text
+     private GameEvent triggerEvent = null;
++    private List<UUID> triggerObjects = Collections.emptyList();
+     private String triggerPhrase = null;
+ 
+     protected TriggeredAbilityImpl(Zone zone, Effect effect) {
+@@ -65,6 +68,7 @@ public abstract class TriggeredAbilityImpl extends AbilityImpl implements Trigge
+         this.doOnlyOnceEachTurn = ability.doOnlyOnceEachTurn;
+         this.replaceRuleText = ability.replaceRuleText;
+         this.triggerEvent = ability.triggerEvent;
++        this.triggerObjects = ability.triggerObjects;
+         this.triggerPhrase = ability.triggerPhrase;
+     }
+ 
+@@ -149,6 +153,16 @@ public abstract class TriggeredAbilityImpl extends AbilityImpl implements Trigge
+         return triggerEvent;
+     }
+ 
++    @Override
++    public void setTriggerObjects(List<UUID> objects) {
++        this.triggerObjects = Collections.unmodifiableList(objects);
++    }
++
++    @Override
++    public List<UUID> getTriggerObjects() {
++        return triggerObjects;
++    }
++
+     @Override
+     public boolean checkTriggeredLimit(Game game) {
+         return getRemainingTriggersLimitEachGame(game) > 0 && getRemainingTriggersLimitEachTurn(game) > 0;
+diff --git a/Mage/src/main/java/mage/abilities/effects/ContinuousEffects.java b/Mage/src/main/java/mage/abilities/effects/ContinuousEffects.java
+--- a/Mage/src/main/java/mage/abilities/effects/ContinuousEffects.java
++++ b/Mage/src/main/java/mage/abilities/effects/ContinuousEffects.java
+@@ -56,6 +56,10 @@ public class ContinuousEffects implements Serializable {
+ 
+     private final Map<String, ContinuousEffectsList<ContinuousEffect>> lastEffectsListOnLayer = new HashMap<>(); // helps to find out new effect timestamps on layers
+ 
++    // ability id -> timestamp of the effect that granted it, for the abilities the last apply() granted
++    private final Map<UUID, Long> grantedAt = new HashMap<>();
++    private ContinuousEffect applying = null; // the effect apply() is working on
++
+     public ContinuousEffects() {
+         applyStatus = new ApplyStatusEffect();
+         auraReplacementEffect = new AuraReplacementEffect();
+@@ -83,6 +87,7 @@ public class ContinuousEffects implements Serializable {
+         }
+         collectAllEffects();
+         order = effect.order;
++        grantedAt.putAll(effect.grantedAt);
+     }
+ 
+     private synchronized void collectAllEffects() {
+@@ -896,7 +901,7 @@ public class ContinuousEffects implements Serializable {
+                 Map<String, String> effectsMap = new LinkedHashMap<>();
+                 Map<String, MageObject> objectsMap = new LinkedHashMap<>();
+                 prepareReplacementEffectMaps(rEffects, game, effectsMap, objectsMap);
+-                index = player.chooseReplacementEffect(effectsMap, objectsMap, game);
++                index = player.chooseReplacementEffect(event, effectsMap, objectsMap, game);
+             }
+             // get the selected effect
+             int checked = 0;
+@@ -969,6 +974,7 @@ public class ContinuousEffects implements Serializable {
+ 
+     //20091005 - 613
+     public synchronized void apply(Game game) {
++        grantedAt.clear();
+         removeInactiveEffects(game);
+         List<ContinuousEffect> activeLayerEffects = getLayeredEffects(game); // main call
+ 
+@@ -976,13 +982,13 @@ public class ContinuousEffects implements Serializable {
+         for (ContinuousEffect effect : layer) {
+             Set<Ability> abilities = layeredEffects.getAbility(effect.getId());
+             for (Ability ability : abilities) {
+-                effect.apply(Layer.CopyEffects_1, SubLayer.CopyEffects_1a, ability, game);
++                apply(effect, Layer.CopyEffects_1, SubLayer.CopyEffects_1a, ability, game);
+             }
+         }
+         for (ContinuousEffect effect : layer) {
+             Set<Ability> abilities = layeredEffects.getAbility(effect.getId());
+             for (Ability ability : abilities) {
+-                effect.apply(Layer.CopyEffects_1, SubLayer.FaceDownEffects_1b, ability, game);
++                apply(effect, Layer.CopyEffects_1, SubLayer.FaceDownEffects_1b, ability, game);
+             }
+         }
+         //Reload layerEffect if copy effects were applied
+@@ -998,7 +1004,7 @@ public class ContinuousEffects implements Serializable {
+             for (ContinuousEffect effect : layer) {
+                 Set<Ability> abilities = layeredEffects.getAbility(effect.getId());
+                 for (Ability ability : abilities) {
+-                    effect.apply(Layer.ControlChangingEffects_2, SubLayer.NA, ability, game);
++                    apply(effect, Layer.ControlChangingEffects_2, SubLayer.NA, ability, game);
+                 }
+             }
+             // if control over all permanent has not changed, we can no longer reapply control changing effects
+@@ -1073,7 +1079,7 @@ public class ContinuousEffects implements Serializable {
+                         appliedEffectAbilities.put(effect, appliedAbilities);
+                     }
+                     appliedAbilities.add(ability);
+-                    effect.apply(Layer.AbilityAddingRemovingEffects_6, SubLayer.NA, ability, game);
++                    apply(effect, Layer.AbilityAddingRemovingEffects_6, SubLayer.NA, ability, game);
+                     done = false;
+                     // list must be updated after each applied effect (eg. if "Turn to Frog" removes abilities)
+                     activeLayerEffects = getLayeredEffects(game, "apply");
+@@ -1100,7 +1106,7 @@ public class ContinuousEffects implements Serializable {
+                             appliedEffectAbilities.put(entry.getKey(), appliedAbilities);
+                         }
+                         appliedAbilities.add(ability);
+-                        entry.getKey().apply(Layer.AbilityAddingRemovingEffects_6, SubLayer.NA, ability, game);
++                        apply(entry.getKey(), Layer.AbilityAddingRemovingEffects_6, SubLayer.NA, ability, game);
+                         done = false;
+                         // list must be updated after each applied effect (eg. if "Turn to Frog" removes abilities)
+                         activeLayerEffects = getLayeredEffects(game, "apply");
+@@ -1116,20 +1122,20 @@ public class ContinuousEffects implements Serializable {
+             Set<Ability> abilities = layeredEffects.getAbility(effect.getId());
+             for (Ability ability : abilities) {
+                 if (abilityActive(ability, game)) {
+-                    effect.apply(Layer.PTChangingEffects_7, SubLayer.CharacteristicDefining_7a, ability, game);
++                    apply(effect, Layer.PTChangingEffects_7, SubLayer.CharacteristicDefining_7a, ability, game);
+                 }
+             }
+         }
+         for (ContinuousEffect effect : layer) {
+             Set<Ability> abilities = layeredEffects.getAbility(effect.getId());
+             for (Ability ability : abilities) {
+-                effect.apply(Layer.PTChangingEffects_7, SubLayer.SetPT_7b, ability, game);
++                apply(effect, Layer.PTChangingEffects_7, SubLayer.SetPT_7b, ability, game);
+             }
+         }
+         for (ContinuousEffect effect : layer) {
+             Set<Ability> abilities = layeredEffects.getAbility(effect.getId());
+             for (Ability ability : abilities) {
+-                effect.apply(Layer.PTChangingEffects_7, SubLayer.ModifyPT_7c, ability, game);
++                apply(effect, Layer.PTChangingEffects_7, SubLayer.ModifyPT_7c, ability, game);
+             }
+         }
+ 
+@@ -1140,25 +1146,53 @@ public class ContinuousEffects implements Serializable {
+         for (ContinuousEffect effect : layer) {
+             Set<Ability> abilities = layeredEffects.getAbility(effect.getId());
+             for (Ability ability : abilities) {
+-                effect.apply(Layer.PTChangingEffects_7, SubLayer.SwitchPT_e, ability, game);
++                apply(effect, Layer.PTChangingEffects_7, SubLayer.SwitchPT_e, ability, game);
+             }
+         }
+         layer = filterLayeredEffects(activeLayerEffects, Layer.PlayerEffects);
+         for (ContinuousEffect effect : layer) {
+             Set<Ability> abilities = layeredEffects.getAbility(effect.getId());
+             for (Ability ability : abilities) {
+-                effect.apply(Layer.PlayerEffects, SubLayer.NA, ability, game);
++                apply(effect, Layer.PlayerEffects, SubLayer.NA, ability, game);
+             }
+         }
+         layer = filterLayeredEffects(activeLayerEffects, Layer.RulesEffects);
+         for (ContinuousEffect effect : layer) {
+             Set<Ability> abilities = layeredEffects.getAbility(effect.getId());
+             for (Ability ability : abilities) {
+-                effect.apply(Layer.RulesEffects, SubLayer.NA, ability, game);
++                apply(effect, Layer.RulesEffects, SubLayer.NA, ability, game);
+             }
+         }
+     }
+ 
++    /**
++     * Applies one effect; an ability it adds to an object gets the effect's timestamp, see {@link #noteGranted}
++     */
++    private void apply(ContinuousEffect effect, Layer layer, SubLayer sublayer, Ability source, Game game) {
++        applying = effect;
++        try {
++            effect.apply(layer, sublayer, source, game);
++        } finally {
++            applying = null;
++        }
++    }
++
++    /**
++     * Called for every ability added to the game state
++     */
++    public void noteGranted(Ability ability) {
++        if (applying != null) {
++            grantedAt.put(ability.getId(), applying.getOrder());
++        }
++    }
++
++    /**
++     * @return timestamp of the effect that granted the ability, or null if no continuous effect did
++     */
++    public Long getGrantedAt(Ability ability) {
++        return grantedAt.get(ability.getId());
++    }
++
+     private boolean abilityActive(Ability ability, Game game) {
+         MageObject object = game.getObject(ability.getSourceId());
+         return object != null && object.hasAbility(ability, game);
+@@ -1222,7 +1256,7 @@ public class ContinuousEffects implements Serializable {
+         for (Ability ability : abilities) {
+             //effect.apply(currentLayer, SubLayer.NA, ability, game);
+             if (isAbilityStillExists(game, ability, effect)) {
+-                effect.apply(currentLayer, SubLayer.NA, ability, game);
++                apply(effect, currentLayer, SubLayer.NA, ability, game);
+             }
+         }
+     }
+diff --git a/Mage/src/main/java/mage/game/GameImpl.java b/Mage/src/main/java/mage/game/GameImpl.java
+--- a/Mage/src/main/java/mage/game/GameImpl.java
++++ b/Mage/src/main/java/mage/game/GameImpl.java
+@@ -2361,6 +2361,7 @@ public abstract class GameImpl implements Game {
+                 newAbility.setSourcePermanentTransformCount(this);
+             }
+             newAbility.setTriggerEvent(triggeringEvent);
++            newAbility.setTriggerObjects(EventObjects.of(triggeringEvent, ability, this));
+ 
+             // TODO: non-stack delayed triggers are xmage's workaround to support specific cards
+             //  instead replacement effects usage. That triggers must be executed immediately like mana abilities
+diff --git a/Mage/src/main/java/mage/game/GameState.java b/Mage/src/main/java/mage/game/GameState.java
+--- a/Mage/src/main/java/mage/game/GameState.java
++++ b/Mage/src/main/java/mage/game/GameState.java
+@@ -1177,6 +1177,7 @@ public class GameState implements Serializable, Copyable<GameState> {
+      * @param attachedTo
+      */
+     public void addAbility(Ability ability, UUID sourceId, MageObject attachedTo) {
++        effects.noteGranted(ability);
+         if (ability instanceof StaticAbility) {
+             for (UUID modeId : ability.getModes().getSelectedModes()) {
+                 Mode mode = ability.getModes().get(modeId);
+diff --git a/Mage/src/main/java/mage/game/events/EventObjects.java b/Mage/src/main/java/mage/game/events/EventObjects.java
+new file mode 100644
+--- /dev/null
++++ b/Mage/src/main/java/mage/game/events/EventObjects.java
+@@ -0,0 +1,95 @@
++package mage.game.events;
++
++import mage.MageObjectReference;
++import mage.abilities.BatchTriggeredAbility;
++import mage.abilities.TriggeredAbility;
++import mage.game.Game;
++import mage.game.stack.Spell;
++
++import java.util.ArrayList;
++import java.util.Collection;
++import java.util.Collections;
++import java.util.EnumSet;
++import java.util.HashSet;
++import java.util.List;
++import java.util.Set;
++import java.util.UUID;
++
++/**
++ * The objects that take part in the event an ability triggered on, by id and in no particular order, for the player
++ * who orders the abilities (Spellbench protocol v2, Section 7.3 {@code event_objects}). Collected when the ability
++ * triggers: its filter reads the game as it is then, and an attacker or a spell may be gone once triggers are ordered.
++ */
++public final class EventObjects {
++
++    /** Events whose source takes part itself. In any other event the source only says what caused it. */
++    private static final Set<GameEvent.EventType> SOURCE_TAKES_PART = EnumSet.of(
++            GameEvent.EventType.ATTACKER_DECLARED, GameEvent.EventType.BLOCKER_DECLARED,
++            GameEvent.EventType.DAMAGED_PLAYER, GameEvent.EventType.DAMAGED_PERMANENT,
++            GameEvent.EventType.TARGETED, GameEvent.EventType.ACTIVATED_ABILITY,
++            GameEvent.EventType.TAKEN_SPECIAL_ACTION, GameEvent.EventType.TAPPED_FOR_MANA,
++            GameEvent.EventType.ATTACHED, GameEvent.EventType.UNATTACHED,
++            GameEvent.EventType.CREWED_VEHICLE, GameEvent.EventType.SADDLED_MOUNT,
++            GameEvent.EventType.CREATURE_ENLISTED, GameEvent.EventType.CREATURE_CHAMPIONED,
++            GameEvent.EventType.EXPLOITED_CREATURE, GameEvent.EventType.MENTORED_CREATURE,
++            GameEvent.EventType.COPIED_STACKOBJECT);
++
++    private EventObjects() {
++    }
++
++    public static List<UUID> of(GameEvent event, TriggeredAbility ability, Game game) {
++        Set<UUID> ids = new HashSet<>();
++        for (GameEvent part : parts(event, ability, game)) {
++            ids.add(part.getTargetId());
++            if (SOURCE_TAKES_PART.contains(part.getType())) {
++                ids.add(part.getSourceId());
++            }
++            addListed(part, ids, game);
++        }
++        // a spell that has left the stack lives on as its card
++        for (UUID id : new ArrayList<>(ids)) {
++            Spell spell = id == null ? null : game.getSpellOrLKIStack(id);
++            if (spell != null && spell.getId().equals(id)) {
++                ids.add(spell.getSourceId());
++            }
++        }
++        ids.remove(null);
++        return new ArrayList<>(ids);
++    }
++
++    /** One event, or the events of a batch the ability cares about (a batch holds everything one effect moved). */
++    @SuppressWarnings({"unchecked", "rawtypes"})
++    private static Collection<? extends GameEvent> parts(GameEvent event, TriggeredAbility ability, Game game) {
++        if (event == null) {
++            return Collections.emptyList(); // a state trigger
++        }
++        if (!(event instanceof BatchEvent)) {
++            return Collections.singletonList(event);
++        }
++        if (ability instanceof BatchTriggeredAbility) {
++            // on a copy, as a filter may keep notes in its ability
++            return ((BatchTriggeredAbility) ability.copy()).getFilteredEvents((BatchEvent) event, game);
++        }
++        return ((BatchEvent<?>) event).getEvents();
++    }
++
++    /** What some events keep in a list of their own, and the creatures of a combat declaration. */
++    private static void addListed(GameEvent event, Set<UUID> ids, Game game) {
++        if (event instanceof DefenderAttackedEvent) {
++            ((DefenderAttackedEvent) event).getAttackers(game).forEach(permanent -> ids.add(permanent.getId()));
++        } else if (event instanceof CreatedTokensEvent) {
++            ((CreatedTokensEvent) event).getCreatedTokens().forEach(token -> ids.add(token.getId()));
++        } else if (event instanceof DiscardedCardsEvent) {
++            ids.addAll(((DiscardedCardsEvent) event).getDiscardedCards());
++        } else if (event instanceof SurveilledEvent) {
++            ids.addAll(((SurveilledEvent) event).getSurveilledToGraveyard());
++        } else if (event instanceof ManifestedDreadEvent) {
++            ((ManifestedDreadEvent) event).getGraveyardCards().stream()
++                    .map(MageObjectReference::getSourceId).forEach(ids::add);
++        } else if (event.getType() == GameEvent.EventType.DECLARED_ATTACKERS) {
++            ids.addAll(game.getCombat().getAttackers());
++        } else if (event.getType() == GameEvent.EventType.DECLARED_BLOCKERS) {
++            ids.addAll(game.getCombat().getBlockers());
++        }
++    }
++}
+diff --git a/Mage/src/main/java/mage/players/Player.java b/Mage/src/main/java/mage/players/Player.java
+--- a/Mage/src/main/java/mage/players/Player.java
++++ b/Mage/src/main/java/mage/players/Player.java
+@@ -802,6 +802,13 @@ public interface Player extends MageItem, Copyable<Player> {
+     // TODO: rework to use pair's list of effect + ability instead string's map
+     int chooseReplacementEffect(Map<String, String> effectsMap, Map<String, MageObject> objectsMap, Game game);
+ 
++    /**
++     * The same choice with the event the effects would replace
++     */
++    default int chooseReplacementEffect(GameEvent event, Map<String, String> effectsMap, Map<String, MageObject> objectsMap, Game game) {
++        return chooseReplacementEffect(effectsMap, objectsMap, game);
++    }
++
+     TriggeredAbility chooseTriggeredAbility(List<TriggeredAbility> abilities, Game game);
+ 
+     Mode chooseMode(Modes modes, Ability source, Game game);
