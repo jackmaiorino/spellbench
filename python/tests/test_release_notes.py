@@ -126,20 +126,25 @@ def test_wrong_checkout_cannot_generate_a_draft(notes, histories):
         notes.project(histories["spellbench"], "kernel", "HEAD", date(2027, 1, 1))
 
 
-def test_published_release_pages(notes, monkeypatch):
+@pytest.mark.parametrize(("token", "sign_in"), [(None, None), ("sample", "Bearer sample")])
+def test_published_release_pages(notes, monkeypatch, token, sign_in):
     published = dict(tag_name="kernel-v2027.1.0", draft=False, prerelease=False, published_at="2027-01-05")
     pages = [[dict(published, draft=True)] * 100,
              [dict(published, tag_name="preview", prerelease=True),
               dict(published, tag_name="pending", published_at=None), published]]
     calls = []
 
-    def get(url, timeout):
-        calls.append(url)
+    def get(request, timeout):
+        calls.append(request)
         return io.BytesIO(json.dumps(pages.pop(0)).encode())
 
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    if token:
+        monkeypatch.setenv("GITHUB_TOKEN", token)
     monkeypatch.setattr(notes, "urlopen", get)
     assert notes.published_tags("test/sample") == {"kernel-v2027.1.0"}
-    assert [url.rsplit("=", 1)[1] for url in calls] == ["1", "2"]
+    assert [request.full_url.rsplit("=", 1)[1] for request in calls] == ["1", "2"]
+    assert [request.get_header("Authorization") for request in calls] == [sign_in] * 2
 
 
 def test_unmerged_candidate_refused(notes, histories):

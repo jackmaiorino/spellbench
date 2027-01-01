@@ -61,6 +61,8 @@ jobs:
 
       - name: Prepare drafts without creating tags or releases
         shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           python python/tools/release_notes.py --kernel kernel --spellbench spellbench --out notes \
             | tee -a "$GITHUB_STEP_SUMMARY"
