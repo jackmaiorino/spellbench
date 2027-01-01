@@ -89,6 +89,24 @@ public final class SpellbenchPromptsTest extends CardTestPlayerBase {
     }
 
     @Test
+    public void aDiscardDoesNotTellWhichCardWasDrawn() {
+        // the Swamp was in hand before, the Forest was drawn: both lie face up in the graveyard when A orders
+        addCard(Zone.BATTLEFIELD, playerA, "Razorkin Needlehead");
+        addCard(Zone.BATTLEFIELD, playerB, "Psychosis Crawler");
+        addCard(Zone.BATTLEFIELD, playerB, "Island");
+        addCard(Zone.HAND, playerB, "Careful Study");
+        addCard(Zone.HAND, playerB, "Swamp");
+        library(playerB, "Mountain", "Forest", "Plains"); // the Mountain is for the turn
+        castSpell(2, PhaseStep.PRECOMBAT_MAIN, playerB, "Careful Study");
+        setChoice(playerB, "Swamp^Forest"); // discard these
+        play(2, PhaseStep.BEGIN_COMBAT);
+        assertGraveyardCount(playerB, "Swamp", 1);
+        assertGraveyardCount(playerB, "Forest", 1);
+        assertTriggers(0, "Psychosis Crawler [Forest in graveyard] #0", "Psychosis Crawler [Plains in hand] #0");
+        assertTriggers(1, "Razorkin Needlehead [] #0", "Razorkin Needlehead [] #1");
+    }
+
+    @Test
     public void combatDamageNamesItsSource() {
         addCard(Zone.BATTLEFIELD, playerA, "Coastal Piracy");
         attackWith("Grizzly Bears", "Silvercoat Lion");
