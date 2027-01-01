@@ -233,12 +233,14 @@ def test_a_session_that_ends_is_not_kept_until_its_game_is_judged(absent_guest, 
         play_against(60)
 
 
-def test_a_game_that_is_never_judged_does_not_keep_the_worker(absent_guest, monkeypatch):
+@pytest.mark.parametrize("seconds", [1, 60], ids=["judged while it is stopped", "never judged"])
+def test_a_game_that_is_not_judged_in_time_is_our_problem(absent_guest, monkeypatch, seconds):
+    """The worker waits no longer then. What the game still writes while it is being stopped counts for nothing."""
     _, play_against = absent_guest
     now = [0.0]
     monkeypatch.setattr(practice_worker, "time", SimpleNamespace(
-        monotonic=lambda: now[0], sleep=lambda seconds: now.append(now.pop() + 3600)))
-    result = play_against(60)
+        monotonic=lambda: now[0], sleep=lambda _: now.append(now.pop() + 3600)))
+    result = play_against(seconds)
     assert (result.result, result.reason) == ("not played", "a problem on our side")
 
 
