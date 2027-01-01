@@ -99,9 +99,10 @@ let combat = null;       // {seq, kind, attackers:Set} or {seq, kind, blocks:{},
 let manual = false;      // generic substep list instead of the combat screen
 let previews = localStorage.getItem("sb-previews") !== "0";
 const KEYS = "1234567890bcdfghjklopqrtuvwxyz".split("");
-const PH = {upkeep:"Upk", draw:"Draw", precombat_main:"Main1", beginning_of_combat:"BegC", declare_attackers:"Atk",
-  declare_blockers:"Blk", combat_damage:"Dmg", end_of_combat:"EndC", postcombat_main:"Main2", end_step:"End", cleanup:"Clean",
-  untap:"Untap", pregame:"Pre"};
+const PH = {pregame:"Pre", untap:"Untap", upkeep:"Upk", draw:"Draw", precombat_main:"Main1", beginning_of_combat:"BegC",
+  declare_attackers:"Atk", declare_blockers:"Blk", combat_damage:"Dmg", end_of_combat:"EndC", postcombat_main:"Main2",
+  end_step:"End", cleanup:"Clean"};  // in the order of a turn
+const RARE = ["pregame", "untap", "cleanup"];  // in the row only while they are the current step
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 
 async function api(path, body) {
@@ -187,14 +188,14 @@ function render() {
   const g = S.game;
   const you = player(true), opp = player(false);
   const active = o.active_seat === me() ? "you" : "opp";
-  const phases = ["upkeep","draw","precombat_main","beginning_of_combat","declare_attackers","declare_blockers","combat_damage","end_step"]
-    .map((p) => `<span class="pill ${p === o.phase_step || (p === "precombat_main" && o.phase_step === "postcombat_main") ? "on" : ""}">${PH[p]}</span>`).join("");
+  const phases = Object.keys(PH).filter((p) => p === o.phase_step || !RARE.includes(p))
+    .map((p) => `<span class="pill ${p === o.phase_step ? "on" : ""}">${PH[p]}</span>`).join("");
   const total = S.games_total ? ` / ${S.games_total}` : "";
   $("banner").innerHTML = g ? `<span>Game ${g.number}${total}</span>` +
     `<span><b class="you">You</b> ${esc(g.own_deck)} vs <b class="opp">${esc(S.opponent || "the bot")}</b> ${esc(g.opp_deck)}</span>` +
     `<span class="life you">${you.life ?? "-"}</span><span class="life opp">${opp.life ?? "-"}</span>` +
     `<span>Turn ${o.turn ?? "-"} · <b style="color:var(--${active})">${active === "you" ? "your turn" : "opp turn"}</b></span>` +
-    `<span id="phases">${phases}${o.phase_step === "postcombat_main" ? '<span class="pill on">Main2</span>' : ""}</span>` +
+    `<span id="phases">${phases}</span>` +
     `<span id="clock"></span><span>Session ${S.wins}-${S.losses}${S.draws ? "-" + S.draws : ""}</span>` +
     (S.skip ? `<span class="pill on">${S.skip.hard ? "skipping turn" : "passing to end of turn"}</span>` : "")
     : `<span>Spellbench play: ${esc(S.label)}</span><span>Session ${S.wins}-${S.losses}</span>`;
