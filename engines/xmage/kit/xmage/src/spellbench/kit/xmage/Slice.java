@@ -118,6 +118,7 @@ public final class Slice {
                     case "DFC": dfcBattlefield(); break;
                     case "EMBALM": embalmToken(); break;
                     case "H3COST": h3cost(); break;
+                    case "MCTSCUT": mctsCut(); break;
                     case "S2P": SliceProd.s2p(); break;
                     case "S3P": SliceProd.s3p(); break;
                     case "S4P": SliceProd.s4p(); break;
@@ -1758,6 +1759,64 @@ public final class Slice {
         KitContext.mctsIterations = 300;
         KitContext.rolloutCap = 2000;
         note("H3COST.cantrip", rows);
+    }
+
+    // =============================================================================================
+    // MCTSCUT (spellbench#418): a deadline before the first completed iteration leaves a world without a choice, so
+    // the runner leaves that world out. It used to fail the whole request, the answers of earlier worlds included
+
+    static void mctsCut() {
+        SeatSetup a = new SeatSetup().lib("Plains", 8);
+        a.hand.add("Helpful Hunter");
+        a.battlefield.addAll(Arrays.asList("Inspiring Paladin", "Plains", "Plains", "Plains"));
+        SeatSetup b = new SeatSetup().lib("Plains", 8);
+        b.battlefield.addAll(Arrays.asList("Youthful Valkyrie", "Plains"));
+        EnginePos e = EnginePos.start("MCTSCUT", a, b);
+        Map<String, Object> gs = gameStart("p0", a, b);
+        for (String path : new String[]{"priority", "attack"}) {
+            boolean attack = "attack".equals(path);
+            if (!e.advance(d -> attack ? "declare_attack".equals(Front_firstKind(d)) : priorityOf(d, "p0", "precombat_main"), 60)) {
+                check("MCTSCUT." + path, false, e.trail);
+                return;
+            }
+            Map<String, Object> d = e.decision();
+            Map<String, Object> rows = new LinkedHashMap<>();
+            for (boolean cut : new boolean[]{true, false}) {
+                KitContext.reset();
+                KitContext.mctsIterations = 20;
+                KitMcts[] m = new KitMcts[1];
+                KitRandom random = KitRandom.install(Seeds.worldSeed(GAME_KEY, Json.num(d, "seat_step", 0), 0), ID_SEED);
+                WorldBuilder.Spec spec = new WorldBuilder.Spec();
+                spec.gameStart = gs;
+                spec.observation = obsOf(d);
+                spec.sample = Sampler.sample(gs, obsOf(d), random.stream("sampler"));
+                spec.random = random;
+                spec.mode = attack ? WorldBuilder.Mode.ATTACK : WorldBuilder.Mode.PRIORITY;
+                spec.viewerFactory = seat -> {
+                    m[0] = new KitMcts(seat, 6);
+                    return m[0];
+                };
+                spec.otherFactory = Puppet::new;
+                World w = WorldBuilder.build(spec);
+                KnowledgeWatcher.install(w.game, w.player("p0"));
+                if (cut) {
+                    Thread.currentThread().interrupt(); // as the runner's watchdog does
+                }
+                Object chosen;
+                try {
+                    Map<String, Object> res = attack ? m[0].decideCombat(w, new ObsIndex(obsOf(d)), true)
+                            : m[0].decidePriority(w, new ObsIndex(obsOf(d)));
+                    chosen = res == null ? null : (long) Json.arr(res, "root_stats").size();
+                } catch (RuntimeException x) {
+                    chosen = x.toString();
+                } finally {
+                    Thread.interrupted();
+                }
+                rows.put(cut ? "cut" : "full", chosen);
+            }
+            check("MCTSCUT." + path, rows.get("cut") == null && rows.get("full") instanceof Long && (Long) rows.get("full") > 1, rows);
+        }
+        KitContext.mctsIterations = 300;
     }
 
     // =============================================================================================

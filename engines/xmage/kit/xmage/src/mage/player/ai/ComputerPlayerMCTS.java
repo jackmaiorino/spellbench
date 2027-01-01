@@ -125,6 +125,7 @@ public class ComputerPlayerMCTS extends KitPayPlayer { // KIT: deterministic pro
         sb.append(game.getTurn().getValue(game.getTurnNum())).append(" player ").append(name).append(" attacking with: ");
         getNextAction(game, NextAction.SELECT_ATTACKERS);
         Combat combat = root.getCombat();
+        if (combat == null) return; // KIT: stopped before its first iteration, nothing chosen (KitMcts.decideCombat)
         UUID opponentId = game.getCombat().getDefenders().iterator().next();
         for (UUID attackerId : combat.getAttackers()) {
             this.declareAttacker(attackerId, opponentId, game, false);
@@ -140,6 +141,7 @@ public class ComputerPlayerMCTS extends KitPayPlayer { // KIT: deterministic pro
         sb.append(game.getTurn().getValue(game.getTurnNum())).append(" player ").append(name).append(" blocking: ");
         getNextAction(game, NextAction.SELECT_BLOCKERS);
         Combat simulatedCombat = root.getCombat();
+        if (simulatedCombat == null) return; // KIT: as in selectAttackers
         List<CombatGroup> currentGroups = game.getCombat().getGroups();
         for (int i = 0; i < currentGroups.size(); i++) {
             if (i < simulatedCombat.getGroups().size() && !currentGroups.get(i).getAttackers().isEmpty()) { // KIT: no attacker left in the group

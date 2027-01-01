@@ -146,7 +146,8 @@ final class SliceProd {
         }
 
         void close() {
-            front.handle(Json.canonical(Json.map("protocol", "spellbench/v2", "request_type", "game_over", "request_id", "go")));
+            front.handle(Json.canonical(Json.map("protocol", "spellbench/v2", "request_type", "game_over", "request_id", "go",
+                    "game_id", gameId)));
             deleteTree(work);
         }
     }

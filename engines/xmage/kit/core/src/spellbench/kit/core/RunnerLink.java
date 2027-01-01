@@ -67,7 +67,8 @@ public final class RunnerLink {
     private final List<String> command;
     private final File workDir;
     private final File stderrLog;
-    private Process process;
+    /** The running child (package: the checks put one with a slow exit here). */
+    Process process;
     private Writer toRunner;
     private volatile BlockingQueue<String> replies;
     private long seq;
@@ -76,7 +77,7 @@ public final class RunnerLink {
     private volatile Thread starting;
     private volatile Thread reaper;
     /** The killed runner whose exit is not confirmed yet (the latch); null when every killed runner is confirmed gone. */
-    private volatile Process unconfirmed;
+    volatile Process unconfirmed;
     private volatile boolean closed;
     /** Fixture hook: kills report the exit as unconfirmed and the reaper gives up at once (latch tests). */
     public volatile boolean simulateUnconfirmedExit;
@@ -102,6 +103,41 @@ public final class RunnerLink {
         return process != null && process.isAlive();
     }
 
+    /** True after {@link #close}: this link never starts a runner again. */
+    public boolean isClosed() {
+        return closed;
+    }
+
+    /**
+     * The link for this process's next game: the closed link's command and files, none of its requests or counters.
+     * The next runner opens the same private card database, so this waits up to 30 s for the closed runner's exit and
+     * removes the lock file it may have left. An exit that is still not confirmed latches the new link as well.
+     */
+    public RunnerLink forNextGame() {
+        return forNextGame(30_000);
+    }
+
+    RunnerLink forNextGame(long waitMs) {
+        Process old = unconfirmed;
+        if (old != null) {
+            try {
+                old.waitFor(waitMs, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        RunnerLink next = new RunnerLink(command, workDir, stderrLog);
+        synchronized (this) {
+            if (exitLatched()) {
+                next.unconfirmed = unconfirmed;
+                unconfirmed = null; // handed on: this link's reaper must not remove the next runner's lock file
+            } else {
+                removeStaleLocks();
+            }
+        }
+        return next;
+    }
+
     /** The game message every fresh runner receives after its boot. */
     public void setGame(Map<String, Object> game) {
         this.gameMessage = game;
@@ -119,11 +155,18 @@ public final class RunnerLink {
     public synchronized boolean exitLatched() {
         Process u = unconfirmed;
         if (u != null && !u.isAlive() && !simulateUnconfirmedExit) {
-            unconfirmed = null;
             exitsConfirmedLate++;
-            removeStaleLocks();
+            confirmExit(u);
         }
         return unconfirmed != null;
+    }
+
+    /** {@code p} is gone: clears the latch and removes its lock files, unless another check or link already did. */
+    private synchronized void confirmExit(Process p) {
+        if (unconfirmed == p) {
+            unconfirmed = null;
+            removeStaleLocks();
+        }
     }
 
     private void start() throws IOException, Timeout {
@@ -326,6 +369,7 @@ public final class RunnerLink {
                 return true;
             }
             process = null;
+            unconfirmed = p; // latched until its exit is seen: a close meanwhile must not take it for gone
             replies = new ArrayBlockingQueue<>(64); // nothing the dead runner wrote can answer a later request
         }
         kills++;
@@ -340,11 +384,8 @@ public final class RunnerLink {
         }
         if (exited && !simulateUnconfirmedExit) {
             killToExitMs.add(ms(System.nanoTime() - t0));
-            removeStaleLocks();
+            confirmExit(p);
             return true;
-        }
-        synchronized (this) {
-            unconfirmed = p; // latched until the exit is seen
         }
         Thread r = new Thread(() -> {
             boolean gone;
@@ -407,6 +448,7 @@ public final class RunnerLink {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
+            if (p.isAlive()) unconfirmed = p; // a later close and the next game's link must still see it
         }
         Process pending = unconfirmed;
         return (p == null || !p.isAlive()) && (pending == null || !pending.isAlive());

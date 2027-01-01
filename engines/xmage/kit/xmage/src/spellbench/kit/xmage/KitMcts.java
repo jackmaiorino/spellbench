@@ -94,7 +94,8 @@ public class KitMcts extends ComputerPlayerMCTS {
     /**
      * Upstream dispatch for combat (A1 result review, change 6): {@code ComputerPlayerMCTS.selectAttackers} or
      * {@code selectBlockers} on the world, which search with MCTS and declare the best child's combat; root
-     * statistics per child (visits, wins, the child's combat).
+     * statistics per child (visits, wins, the child's combat). Null when the deadline came before the first completed
+     * iteration: this world has chosen nothing.
      */
     public Map<String, Object> decideCombat(World w, ObsIndex index, boolean attack) {
         Game game = w.game;
@@ -106,12 +107,18 @@ public class KitMcts extends ComputerPlayerMCTS {
         } else {
             selectBlockers(null, game, playerId);
         }
+        if (root.getCombat() == null) {
+            return null;
+        }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("root_stats", stats);
         return out;
     }
 
-    /** The search on the world: root statistics per child, and the upstream best child's action and payload. */
+    /**
+     * The search on the world: root statistics per child, and the upstream best child's action and payload. Null when
+     * the deadline came before the first completed iteration: this world has chosen nothing.
+     */
     public Map<String, Object> decidePriority(World w, ObsIndex index) {
         Game game = w.game;
         attach(w, index);
@@ -120,11 +127,14 @@ public class KitMcts extends ComputerPlayerMCTS {
         game.getState().setPriorityPlayerId(playerId);
         game.firePriorityEvent(playerId);
         getNextAction(game, MCTSPlayer.NextAction.PRIORITY);
+        Ability best = root.getAction();
+        if (best == null) {
+            return null;
+        }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("root_stats", stats);
-        Ability best = root == null ? null : root.getAction();
-        out.put("semantic", best == null ? Json.map("kind", "pass") : Mapping.prioritySemantic(w, game, best, index));
-        out.put("executed_payload", root == null ? null : root.kitPayload());
+        out.put("semantic", Mapping.prioritySemantic(w, game, best, index));
+        out.put("executed_payload", root.kitPayload());
         return out;
     }
 }

@@ -106,10 +106,12 @@ public final class FrontCheck {
                         w.put("diff", new ArrayList<>());
                         break;
                     default:
-                        w.put("pairs", new ArrayList<>());
+                        w.put("pairs", Json.arr(cfg, "pairs"));
                         w.put("keep", true);
                 }
-                res.put("worlds", new ArrayList<Object>(Arrays.asList(w)));
+                boolean beforeFirstWorld = Json.arr(cfg, "interrupt_before_world").contains(path);
+                res.put("worlds", beforeFirstWorld ? new ArrayList<Object>() : new ArrayList<Object>(Arrays.asList(w)));
+                res.put("interrupted", beforeFirstWorld || Json.arr(cfg, "interrupt_after_world").contains(path));
                 res.put("ms", 0L);
             }
             out.println(Json.canonical(res));
@@ -172,9 +174,13 @@ public final class FrontCheck {
                         cand(1, Json.map("kind", "choose_boolean", "value", false))));
     }
 
-    static Map<String, Object> choose(Map<String, Object> d, long maxDecision, long remaining, String rid) {
-        return Json.map("protocol", Front.PROTOCOL, "request_type", "choose", "request_id", rid, "game_id", "g-check",
+    static Map<String, Object> choose(String gameId, Map<String, Object> d, long maxDecision, long remaining, String rid) {
+        return Json.map("protocol", Front.PROTOCOL, "request_type", "choose", "request_id", rid, "game_id", gameId,
                 "decision", d, "clock", Json.map("max_decision_ms", maxDecision, "remaining_ms", remaining));
+    }
+
+    static Map<String, Object> gameOver(String gameId) {
+        return Json.map("protocol", Front.PROTOCOL, "request_type", "game_over", "request_id", "go", "game_id", gameId);
     }
 
     // =============================================================================================
@@ -182,6 +188,7 @@ public final class FrontCheck {
     static final class Agent {
         final Front front;
         final File work;
+        String gameId;
         int n;
 
         Agent(File root, String name, Map<String, Object> fake, String... extra) throws Exception {
@@ -204,8 +211,13 @@ public final class FrontCheck {
             }
             String cp = new File(FrontCheck.class.getProtectionDomain().getCodeSource().getLocation().toURI()).getPath();
             front = new Front(opts, Arrays.asList("java", "-cp", cp, "spellbench.kit.core.FrontCheck", "fake"));
+            start("g-check");
+        }
+
+        void start(String gameId) {
+            this.gameId = gameId;
             Map<String, Object> start = Json.map("protocol", Front.PROTOCOL, "request_type", "game_start", "request_id", "gs",
-                    "game_id", "g-check", "seat", "p0", "agent_seed", 7L, "engine_profile", Json.map());
+                    "game_id", gameId, "seat", "p0", "agent_seed", 7L, "engine_profile", Json.map());
             if (front.deckPool != null) {
                 start.put("own_deck", SliceCore.deck("wrong", "Swamp", 999L));
                 Map<String, Object> rejected = front.handle(Json.canonical(start));
@@ -222,7 +234,7 @@ public final class FrontCheck {
         /** Sends one choose; returns {candidate, path, tag, ms, line}. */
         Map<String, Object> choose(Map<String, Object> d, long maxDecision, long remaining) {
             long t0 = System.nanoTime();
-            Map<String, Object> resp = front.handle(Json.canonical(FrontCheck.choose(d, maxDecision, remaining, "r" + (n++))));
+            Map<String, Object> resp = front.handle(Json.canonical(FrontCheck.choose(gameId, d, maxDecision, remaining, "r" + (n++))));
             long ms = (System.nanoTime() - t0) / 1_000_000;
             front.afterAnswer();
             Map<String, Object> line = front.keptLines.isEmpty() ? null : front.keptLines.get(front.keptLines.size() - 1);
@@ -260,8 +272,8 @@ public final class FrontCheck {
             return k;
         }
 
-        void close() {
-            front.handle(Json.canonical(Json.map("protocol", Front.PROTOCOL, "request_type", "game_over", "request_id", "go")));
+        Map<String, Object> close() {
+            return front.handle(Json.canonical(gameOver(gameId)));
         }
     }
 
@@ -281,6 +293,12 @@ public final class FrontCheck {
         exitLatch(root);
         identities();
         skippedCombat(root);
+        watchdogCancel();
+        interruptedSearch(root);
+        secondGame(root);
+        secondGameAfterUnconfirmedExit(root);
+        closeDuringKill(root);
+        latchHasOneOwner(root);
         boolean all = true;
         for (Map<String, Object> r : results) {
             all &= Boolean.TRUE.equals(r.get("pass"));
@@ -472,7 +490,7 @@ public final class FrontCheck {
                 allDistinct && invalidSkillsRefused && "xmage-mad7-fair-s7-custom".equals(changed.get("name"))
                         && Json.num(shallower, "effective_depth", 0) == 4
                         && !Entries.digest(changed).equals(Entries.digest(Entries.frozen("mad7-s7")))
-                        && Entries.version(frozen).startsWith("0.3.0+"),
+                        && Entries.version(frozen).startsWith(Entries.KIT_VERSION + "+"),
                 Json.map("entries", skillNames, "invalid_skills_refused", invalidSkillsRefused,
                         "budget_override", changed.get("name"), "existing_h1", Entries.version(frozen)));
     }
@@ -480,14 +498,236 @@ public final class FrontCheck {
     /** Second review, item 2: a combat world skipped as unsupported is a wrapper answer (declining), not a bot plan. */
     static void skippedCombat(File root) throws Exception {
         Agent a = new Agent(root, "skipped-combat", Json.map("skip", Arrays.asList("attack")));
-        Map<String, Object> d = Json.map("seat_step", 80L, "acting_seat", "p0", "context", Json.map("kind", "choice"),
-                "group", group(11, 0, 1), "observation", observation(new ArrayList<>()),
-                "candidates", Arrays.asList(cand(0, Json.map("kind", "declare_attack", "attacker", ref("o-c"), "defender", Json.map("player", "p1"))),
-                        cand(1, Json.map("kind", "declare_attack", "attacker", ref("o-c"), "defender", null))));
-        Map<String, Object> r = a.choose(d, 20_000, 600_000);
+        Map<String, Object> r = a.choose(combat(80, "attack", group(11, 0, 1), "o-c", "p1"), 20_000, 600_000);
         check("FRONT.skip.combat_is_wrapper", "wrapper".equals(r.get("tag")) && Long.valueOf(1).equals(r.get("candidate")),
                 Json.map("tag", r.get("tag"), "path", r.get("path"), "candidate", r.get("candidate")));
         a.close();
+    }
+
+    /** One creature's combat decision: candidate 0 attacks {@code other} (or blocks it), candidate 1 stays home. */
+    static Map<String, Object> combat(long step, String path, Map<String, Object> group, String creature, String other) {
+        boolean attack = "attack".equals(path);
+        String kind = attack ? "declare_attack" : "declare_block";
+        String self = attack ? "attacker" : "blocker";
+        String target = attack ? "defender" : "attacker";
+        Object chosen = attack ? Json.map("player", other) : ref(other);
+        return Json.map("seat_step", step, "acting_seat", "p0", "context", Json.map("kind", "choice"),
+                "group", group, "observation", observation(new ArrayList<>()),
+                "candidates", Arrays.asList(cand(0, Json.map("kind", kind, self, ref(creature), target, chosen)),
+                        cand(1, Json.map("kind", kind, self, ref(creature), target, null))));
+    }
+
+    /**
+     * spellbench#418: a search that ends just as its deadline comes must not leave the interrupt for the next request,
+     * which it would stop before its first world. So an interrupt under way has arrived once cancel returns.
+     */
+    static void watchdogCancel() throws Exception {
+        java.util.concurrent.CountDownLatch firing = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean arrived = new java.util.concurrent.atomic.AtomicBoolean();
+        Watchdog dog = new Watchdog(new Thread() {
+            @Override
+            public void interrupt() { // a slow one: the other thread goes on meanwhile
+                firing.countDown();
+                for (long until = System.nanoTime() + 300_000_000L; System.nanoTime() < until; ) {
+                    Thread.yield();
+                }
+                arrived.set(true);
+            }
+        }, 1);
+        firing.await();
+        dog.cancel();
+        check("FRONT.watchdog.cancel_waits_for_an_interrupt_under_way", arrived.get() && dog.fired(), null);
+    }
+
+    /**
+     * spellbench#418: a search the deadline stops before its first world chose nothing, so the answer is a fallback
+     * (cap), not the bot's "no attack"; a combat search stopped later answers from its worlds, and is tagged cap as a
+     * priority search is.
+     */
+    static void interruptedSearch(File root) throws Exception {
+        for (String path : Arrays.asList("attack", "block", "priority")) {
+            Agent none = new Agent(root, "interrupted-" + path, Json.map("interrupt_before_world", Arrays.asList(path)));
+            boolean priority = "priority".equals(path);
+            Map<String, Object> r = none.choose(priority ? priority(100, new ArrayList<>())
+                    : combat(100, path, group(12, 0, 1), "o-c", "attack".equals(path) ? "p1" : "o-d"), 20_000, 600_000);
+            String expected = "fallback_declining:" + (priority ? "priority_failed" : "combat_failed");
+            check("FRONT.interrupt." + path + "_without_a_world_is_a_fallback", "cap".equals(r.get("tag"))
+                            && expected.equals(r.get("path")) && Long.valueOf(priority ? 0 : 1).equals(r.get("candidate")),
+                    Json.map("tag", r.get("tag"), "path", r.get("path"), "candidate", r.get("candidate")));
+            none.close();
+        }
+        Agent some = new Agent(root, "interrupted-later", Json.map("interrupt_after_world", Arrays.asList("attack"),
+                "pairs", Arrays.asList(Json.map("attacker", "o-c", "defender", Json.map("player", "p1")))));
+        Map<String, Object> r = some.choose(combat(102, "attack", group(13, 0, 1), "o-c", "p1"), 20_000, 600_000);
+        check("FRONT.interrupt.attack_from_a_world_is_kept", "cap".equals(r.get("tag"))
+                        && "combat_anchor".equals(r.get("path")) && Long.valueOf(0).equals(r.get("candidate")),
+                Json.map("tag", r.get("tag"), "path", r.get("path"), "candidate", r.get("candidate")));
+        Map<String, Object> first = some.choose(combat(104, "attack", group(14, 0, 2), "o-c", "p1"), 20_000, 600_000);
+        Map<String, Object> second = some.choose(combat(105, "attack", group(14, 1, 2), "o-e", "p1"), 20_000, 600_000);
+        check("FRONT.interrupt.whole_attack_has_one_tag", "cap".equals(first.get("tag")) && "cap".equals(second.get("tag"))
+                        && Long.valueOf(1).equals(second.get("candidate")) && some.decides("attack") == 2,
+                Json.map("tags", Arrays.asList(first.get("tag"), second.get("tag")), "candidate", second.get("candidate"),
+                        "searches", some.decides("attack")));
+        some.close();
+    }
+
+    /**
+     * spellbench#418: after game_over the process may play another game. It gets a runner of its own, and nothing the
+     * last game left behind (its combat plan, own history, statistics or the killed runner's lock file) reaches it.
+     */
+    static void secondGame(File root) throws Exception {
+        Agent a = new Agent(root, "second-game", Json.map(
+                "pairs", Arrays.asList(Json.map("attacker", "o-c", "defender", Json.map("player", "p1")))));
+        Map<String, Object> attack = combat(110, "attack", group(14, 0, 1), "o-c", "p1");
+        Map<String, Object> damage = priority(112, new ArrayList<>());
+        Json.obj(damage, "observation").put("phase_step", "combat_damage");
+        a.choose(attack, 20_000, 600_000);
+        a.choose(damage, 20_000, 600_000); // the pass that ends the first combat damage step
+        String lastGame = a.front.ownHistoryStep(damage);
+        a.front.answeredForTest(loyalty(114, 3), 1);
+        a.choose(loyalty(116, 4), 20_000, 600_000); // the cost is paid: the activation is confirmed
+        List<Object> usedLastGame = a.front.loyaltyUsed(observation(new ArrayList<>()));
+        a.close();
+        File lock = new File(a.work, "db/cards.lock.db");
+        lock.getParentFile().mkdirs();
+        Files.write(lock.toPath(), new byte[]{1});
+
+        a.start("g-second");
+        boolean lockRemoved = !lock.exists();
+        List<Object> refused = new ArrayList<>();
+        for (Map<String, Object> late : Arrays.asList(gameOver("g-check"), choose("g-check", attack, 20_000, 600_000, "late"))) {
+            Map<String, Object> error = Json.obj(a.front.handle(Json.canonical(late)), "error");
+            refused.add(error == null ? null : error.get("code"));
+        }
+        check("FRONT.second_game.refuses_the_last_game", refused.equals(Arrays.asList("unknown_game", "unknown_game"))
+                && a.front.runner.alive() && a.decides("attack") == 1, Json.map("codes", refused));
+        List<Object> usedThisGame = a.front.loyaltyUsed(observation(new ArrayList<>()));
+        String thisGame = a.front.ownHistoryStep(damage);
+        Map<String, Object> again = a.choose(attack, 20_000, 600_000);
+        Map<String, Object> searched = a.choose(priority(118, new ArrayList<>()), 20_000, 600_000);
+        long restarts = a.front.runner.restarts;
+        a.close();
+        Map<String, Object> over = a.front.keptLines.get(a.front.keptLines.size() - 1);
+        check("FRONT.second_game.searches", "priority_anchor".equals(searched.get("path")) && "bot".equals(searched.get("tag"))
+                        && "combat_anchor".equals(again.get("path")) && a.decides("attack") == 2 && restarts == 0 && lockRemoved,
+                Json.map("priority", searched.get("path"), "attack", again.get("path"), "attack_searches", a.decides("attack"),
+                        "restarts", restarts, "lock_removed", lockRemoved));
+        check("FRONT.second_game.remembers_nothing", "regular".equals(lastGame) && "first".equals(thisGame)
+                        && usedLastGame.equals(Arrays.asList("o-pw")) && usedThisGame.isEmpty()
+                        && "game_over".equals(over.get("event")) && Json.num(Json.obj(over, "stats"), "tag:bot", 0) == 2,
+                Json.map("damage_step", Arrays.asList(lastGame, thisGame), "loyalty_used", Arrays.asList(usedLastGame, usedThisGame),
+                        "stats", over.get("stats")));
+    }
+
+    /** A priority decision with the viewer's planeswalker at this loyalty; candidate 1 activates it. */
+    static Map<String, Object> loyalty(long step, long loyalty) {
+        Map<String, Object> d = priority(step, new ArrayList<>());
+        Json.obj(d, "observation").put("players", Arrays.asList(Json.map("seat", "p0", "battlefield", Arrays.asList(
+                Json.map("object_id", "o-pw", "permanent", Json.map("counters", Json.map("loyalty", loyalty)))))));
+        d.put("candidates", Arrays.asList(cand(0, Json.map("kind", "pass")),
+                cand(1, Json.map("kind", "activate_ability", "source", ref("o-pw"), "ability_index", 0L))));
+        return d;
+    }
+
+    /** The last game's runner was killed and never confirmed gone: the next game waits for that exit, then searches. */
+    static void secondGameAfterUnconfirmedExit(File root) throws Exception {
+        Agent a = new Agent(root, "second-game-latched", Json.map("hang", Arrays.asList("priority")));
+        a.front.runner.simulateUnconfirmedExit = true;
+        a.choose(priority(120, new ArrayList<>()), 4000, 600_000);
+        boolean latched = a.front.runner.exitLatched();
+        a.close();
+        a.start("g-second");
+        Map<String, Object> r = a.choose(priority(122, new ArrayList<>()), 20_000, 600_000);
+        check("FRONT.second_game.takes_over_the_latch", latched && a.front.runner.exitsConfirmedLate == 1
+                        && "priority_anchor".equals(r.get("path")) && "bot".equals(r.get("tag")),
+                Json.map("latched", latched, "exits_confirmed_late", a.front.runner.exitsConfirmedLate, "path", r.get("path"),
+                        "tag", r.get("tag")));
+        a.close();
+    }
+
+    /** A killed runner that takes its time: it is alive until {@link #exit}. */
+    static final class SlowExit extends Process {
+        final java.util.concurrent.CountDownLatch killed = new java.util.concurrent.CountDownLatch(1);
+        private final java.util.concurrent.CountDownLatch gone = new java.util.concurrent.CountDownLatch(1);
+
+        void exit() {
+            gone.countDown();
+        }
+
+        @Override
+        public void destroy() {
+            killed.countDown();
+        }
+
+        @Override
+        public int waitFor() throws InterruptedException {
+            gone.await();
+            return 1;
+        }
+
+        @Override
+        public int exitValue() {
+            if (gone.getCount() > 0) {
+                throw new IllegalThreadStateException();
+            }
+            return 1;
+        }
+
+        @Override
+        public java.io.OutputStream getOutputStream() {
+            return new java.io.ByteArrayOutputStream();
+        }
+
+        @Override
+        public java.io.InputStream getInputStream() {
+            return new java.io.ByteArrayInputStream(new byte[0]);
+        }
+
+        @Override
+        public java.io.InputStream getErrorStream() {
+            return getInputStream();
+        }
+    }
+
+    static RunnerLink link(File work, Process runner) {
+        RunnerLink link = new RunnerLink(Arrays.asList("none"), work, new File(work, "runner-stderr.log"));
+        link.process = runner;
+        return link;
+    }
+
+    /** The restart thread kills a runner that does not boot; a close meanwhile must not report that runner gone. */
+    static void closeDuringKill(File root) throws Exception {
+        SlowExit runner = new SlowExit();
+        RunnerLink link = link(new File(root, "close-during-kill"), runner);
+        Thread restart = new Thread(() -> link.kill(System.nanoTime() + 20_000_000_000L));
+        restart.start();
+        runner.killed.await();
+        boolean goneWhileAlive = link.close();
+        runner.exit();
+        restart.join();
+        check("FRONT.link.close_sees_a_runner_being_killed", !goneWhileAlive && link.close(),
+                Json.map("gone_while_alive", goneWhileAlive));
+    }
+
+    /** A runner handed on to the next game's link: the old link no longer removes lock files, which may be the next runner's. */
+    static void latchHasOneOwner(File root) throws Exception {
+        File work = new File(root, "latch-owner");
+        File lock = new File(work, "db/cards.lock.db");
+        lock.getParentFile().mkdirs();
+        Files.write(lock.toPath(), new byte[]{1});
+        SlowExit runner = new SlowExit();
+        RunnerLink last = link(work, null);
+        last.unconfirmed = runner;
+        last.close();
+        RunnerLink next = last.forNextGame(1);
+        boolean latched = next.exitLatched() && lock.exists();
+        runner.exit();
+        boolean cleared = !next.exitLatched() && !lock.exists();
+        Files.write(lock.toPath(), new byte[]{2}); // the next runner's own
+        last.exitLatched(); // what the last link's reaper does when it wakes up late
+        check("FRONT.link.latch_has_one_owner", latched && cleared && lock.exists(),
+                Json.map("latched", latched, "cleared", cleared, "next_lock_kept", lock.exists()));
+        lock.delete();
     }
 
     /** Change 2: diagnostics after the decision stay inside the decision's clock. */
