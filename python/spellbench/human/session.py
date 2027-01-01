@@ -45,10 +45,15 @@ REPO = Path(__file__).resolve().parents[3]
 HUMAN = "human"
 
 
+def every_bot(board: definition.Benchmark) -> definition.Benchmark:
+    """``board`` without the targets and matchups of its next rated evaluation, which would leave out its other bots."""
+    return dataclasses.replace(board, evaluation_targets=None, evaluation_matchups=None)
+
+
 def build_config(*, benchmark_dir: Path | definition.Benchmark, local: dict[str, str], opponent: str, games: int, run_dir: Path,
                  python: str, decision_log: Path, bank_minutes: int, decks: list[str] | None = None) -> dict[str, Any]:
     board = benchmark_dir if isinstance(benchmark_dir, definition.Benchmark) else definition.load_benchmark(benchmark_dir)
-    benchmark = dataclasses.replace(board, evaluation_targets=None, evaluation_matchups=None)
+    benchmark = every_bot(board)
     doc = benchmark.tournament_config(str(run_dir))
     # A ladder board's rungs and their panel are rated-run structure. The session plays its own matchup, so any bot of
     # the board, a ladder entrant included, can be the opponent.
@@ -95,7 +100,7 @@ def build_config(*, benchmark_dir: Path | definition.Benchmark, local: dict[str,
 def advisor_scorer(*, benchmark_dir: Path, local: dict[str, str], name: str, run_dir: Path) -> tuple[list[str], dict]:
     """The scorer command line of the board's bot NAME and the bot's entry; stops the session when NAME is not a
     kernel flat policy of the board."""
-    doc = definition.load_benchmark(benchmark_dir).tournament_config(str(run_dir))
+    doc = every_bot(definition.load_benchmark(benchmark_dir)).tournament_config(str(run_dir))
     bot = next((bot for bot in doc["bots"] if bot["name"] == name), None)
     if bot is None:
         raise SystemExit(f"advisor {name!r} is not a bot of {benchmark_dir.name}: "
