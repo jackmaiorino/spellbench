@@ -108,7 +108,7 @@ def advisor_scorer(*, benchmark_dir: Path, local: dict[str, str], name: str, run
         raise SystemExit(f"advisor {name!r} is not a bot of {benchmark_dir.name}: "
                          f"{sorted(bot['name'] for bot in doc['bots'])}")
     command = bot.get("command", [])  # a built-in bot has none
-    if "--pool" in command:
+    if any(word.partition("=")[0] == "--pool" for word in command):
         raise SystemExit(f"advisor {name!r} plays with search; name the bot that plays its network without search")
     try:
         return scorer_argv(resolve_local({"command": command}, local)["command"]), bot

@@ -51,27 +51,35 @@ class PracticeResult:
 
 
 class _OurBot:
-    """The driver of our own bot, which remembers that the bot started."""
+    """The driver of our own bot, which remembers that the bot is missing: its start failed, or the host closed it. The
+    host does that with a bot that it judged too late, and a start that still succeeds then changes nothing."""
 
     def __init__(self, driver: SeatDriver) -> None:
         self._driver = driver
-        self.started = False
+        self.missing = False
 
     def start(self, game_start: Mapping[str, Any], *, timeout_s: float) -> None:
-        self._driver.start(game_start, timeout_s=timeout_s)
-        self.started = True
+        try:
+            self._driver.start(game_start, timeout_s=timeout_s)
+        except BaseException:
+            self.missing = True
+            raise
+
+    def close(self) -> None:
+        self.missing = True
+        self._driver.close()
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._driver, name)
 
 
-def _report(result: GameResult, seat: str, *, ours_started: bool) -> tuple[str, str]:
+def _report(result: GameResult, seat: str, *, ours_missing: bool) -> tuple[str, str]:
     if result.classification == "natural":
         if result.winner is None:
             return "draw", ""
         return ("won" if result.winner == seat else "lost"), ""
     # When neither bot starts, the host names p0. That may be the guest, but there was nobody to play against.
-    if result.classification == "forfeit" and result.winner != seat and ours_started:
+    if result.classification == "forfeit" and result.winner != seat and not ours_missing:
         return "lost", _FORFEITS[result.adjudication["cause"]]
     return _OUR_FAILURE
 
@@ -115,7 +123,8 @@ def play(board: Board, *, name: str, version: str, game: int, deck: str, secret:
         stack.callback(other.close)
         seat = f"p{slot}"
         result = play_game(setup, engine=engine, seats={seat: author, f"p{1 - slot}": other})
-    return PracticeResult(game, deck, *_report(result, seat, ours_started=other.started), result.game_digest)
+        report = _report(result, seat, ours_missing=other.missing)  # before the stack closes both bots
+    return PracticeResult(game, deck, *report, result.game_digest)
 
 
 class StdioPeer:
