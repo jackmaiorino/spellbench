@@ -327,23 +327,36 @@ def test_a_bot_that_logs_to_stdout_before_hello_is_malformed_and_never_hangs(tmp
     assert time.monotonic() - started < 20
 
 
-def test_a_bot_that_writes_too_much_fills_its_own_pipe_and_not_the_hosts_memory() -> None:
+@pytest.mark.parametrize("ending", ["close", "a write that takes too long"])
+def test_a_bot_that_writes_too_much_fills_its_own_pipe_and_not_the_hosts_memory(ending: str) -> None:
     """The host takes one line per request. It must not collect the others, however many there are."""
-    agent = AgentProcess([sys.executable, "-c", "for _ in range(2_000): print('x' * 999)"], startup_timeout_s=30)
-    with pytest.raises(SeatFailure, match="malformed_response"):
-        agent.hello()
-    peer = agent._peer
-    with pytest.raises(subprocess.TimeoutExpired):
-        peer._proc.wait(timeout=1)                  # of its 2 MB, it still waits to write the rest
-    agent.close()
-    assert peer._proc.returncode == 0               # the rest was thrown away, so the bot got to its end by itself
-    assert not peer._stdout_thread.is_alive() and peer._proc.stdout.closed    # nothing is left behind, game after game
+    with AgentProcess([sys.executable, "-c", "for _ in range(2_000): print('x' * 999)"], startup_timeout_s=30) as agent:
+        with pytest.raises(SeatFailure, match="malformed_response"):
+            agent.hello()
+        peer = agent._peer
+        with pytest.raises(subprocess.TimeoutExpired):
+            peer._proc.wait(timeout=1)              # of its 2 MB, it still waits to write the rest
+        if ending == "close":
+            agent.close()
+        else:
+            with pytest.raises(SeatFailure, match="timeout"):
+                agent.choose({"padding": "x" * 2**22}, timeout_s=0.5)
+        assert peer._proc.poll() is not None and peer._proc.stdout.closed
+        assert not peer._stdout_thread.is_alive()   # or every such game would leave a thread behind
+        assert peer._lines.qsize() <= 1             # the rest was thrown away, not collected after all
 
 
 def test_closing_a_bot_ends_a_wait_for_its_answer() -> None:
     """The host closes a seat that did not start in time while that start still waits for an answer."""
     failures: list[SeatFailure] = []
     agent = AgentProcess([sys.executable, "-c", "import sys; sys.stdin.read()"], startup_timeout_s=60)
+    get, reading = agent._peer._lines.get, threading.Event()
+
+    def get_line(**options):
+        reading.set()                               # from here on only the end of the output can end the wait
+        return get(**options)
+
+    agent._peer._lines.get = get_line
 
     def start() -> None:
         try:
@@ -353,7 +366,7 @@ def test_closing_a_bot_ends_a_wait_for_its_answer() -> None:
 
     waiting = threading.Thread(target=start, daemon=True)
     waiting.start()
-    waiting.join(0.5)
+    assert reading.wait(30)
     agent.close()
     waiting.join(10)
     assert [failure.cause for failure in failures] == ["transport_error"]
