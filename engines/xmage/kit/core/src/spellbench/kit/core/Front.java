@@ -58,7 +58,8 @@ public final class Front {
     boolean hangUsed;
     /** Evidence option: priority-anchor decisions and game_start are written here (E7 positions). */
     final String dumpDir;
-    final RunnerLink runner;
+    /** One link per game: {@code game_over} closes it for good, and the next {@code game_start} makes another. */
+    RunnerLink runner;
     PrintStream log;
     /** Evidence option: one log file per game in this directory, named by the game id (soak isolation). */
     final String logDir;
@@ -70,7 +71,7 @@ public final class Front {
     Map<String, Object> gameStart;
     byte[] gameKey;
     String gameId;
-    final PlanBook plans = new PlanBook();
+    PlanBook plans = new PlanBook();
     /**
      * Saved anchors by stack object id (Section 5.1): the inputs (decision and world seed) of the viewer's last
      * priority decision with that object on top. Kept for every such decision, searched or not, since they are inputs
@@ -92,7 +93,7 @@ public final class Front {
     /** Own history (Section 3.3): the last combat_damage observation of this turn. */
     long lastCombatDamageTurn = -1;
     int combatDamageSeen;
-    final Map<String, Long> stats = new LinkedHashMap<>();
+    Map<String, Long> stats = new LinkedHashMap<>();
     /**
      * Own history (Section 3.3): this seat's loyalty activations, each confirmed once a later observation shows the
      * loyalty cost paid. Sent to the runner as {@code x_history.loyalty_used} for the current turn.
@@ -218,8 +219,13 @@ public final class Front {
                 case "game_start":
                     return gameStart(req, requestId);
                 case "choose":
-                    return choose(req, requestId);
                 case "game_over":
+                    if (gameId == null || !gameId.equals(req.get("game_id"))) {
+                        return error(requestId, "unknown_game", "this agent is not serving that game");
+                    }
+                    if ("choose".equals(type)) {
+                        return choose(req, requestId);
+                    }
                     gameOver(req);
                     return Json.map("response_type", "ack", "protocol", PROTOCOL, "request_id", requestId);
                 default:
@@ -254,7 +260,7 @@ public final class Front {
         }
         gameStart = req;
         gameId = Json.str(req, "game_id");
-        cardOrigins.clear();
+        forgetLastGame();
         if (logDir != null) {
             try {
                 log = new PrintStream(new FileOutputStream(new File(logDir, gameId + "-" + Json.str(req, "seat") + ".jsonl"), true), true, "UTF-8");
@@ -278,6 +284,27 @@ public final class Front {
                 "restart_ms", runner.lastRestartMs, "entry", Json.map("name", botName, "version", botVersion,
                         "config", config)));
         return Json.map("response_type", "ack", "protocol", PROTOCOL, "request_id", requestId);
+    }
+
+    /** A process may play several games, one after another: each starts with its own runner and an empty history. */
+    private void forgetLastGame() {
+        if (runner.isClosed()) {
+            runner = runner.forNextGame();
+        }
+        plans = new PlanBook();
+        stats = new LinkedHashMap<>();
+        anchors.clear();
+        dialogs.clear();
+        openDialog = null;
+        dialogPlan = null;
+        groupPlan = null;
+        groupPlanGroupId = -1;
+        forced = null;
+        lastCombatDamageTurn = -1;
+        combatDamageSeen = 0;
+        lastWasEmptyPassAtCombatDamage = false;
+        ownActivations.clear();
+        cardOrigins.clear();
     }
 
     /**
@@ -360,11 +387,6 @@ public final class Front {
                 "runner", Json.map("restarts", runner.restarts, "kills", runner.kills, "late_discarded", runner.lateDiscarded,
                         "kill_to_exit_ms", new ArrayList<Object>(runner.killToExitMs), "last_restart_ms", runner.lastRestartMs,
                         "exits_confirmed_late", runner.exitsConfirmedLate, "busy_refusals", runner.busyRefusals)));
-        plans.close();
-        anchors.clear();
-        dialogs.clear();
-        openDialog = null;
-        dialogPlan = null;
         gameStart = null;
         deckEvidence = null;
         gameId = null;
@@ -914,7 +936,7 @@ public final class Front {
             }
         }
         Map<String, Object> r = worldsCall(req, clock, detail);
-        if (r == null) {
+        if (r == null || Json.arr(r, "worlds").isEmpty()) { // the deadline can stop a search before its first world
             Answer a = fallback(d, null, detail.containsKey("cap") ? "cap" : "wrapper", "priority_failed");
             a.detail.putAll(detail);
             return a;
@@ -1109,7 +1131,7 @@ public final class Front {
                 a.detail.putAll(detail);
                 return a;
             }
-            if (r != null) {
+            if (r != null && !Json.arr(r, "worlds").isEmpty()) {
                 Map<String, Integer> votes = new LinkedHashMap<>();
                 Map<String, Object> byKey = new LinkedHashMap<>();
                 for (Object o : Json.arr(r, "worlds")) {
@@ -1128,7 +1150,7 @@ public final class Front {
                     }
                 }
                 groupPlan = Json.map("pairs", byKey.get(best), "votes", votes.size(),
-                        "world_flags", detail.get("world_flags"));
+                        "world_flags", detail.get("world_flags"), "cap", detail.get("cap"));
                 groupPlanGroupId = groupId;
             }
         }
@@ -1138,6 +1160,10 @@ public final class Front {
             return a;
         }
         detail.put("world_flags", groupPlan.get("world_flags"));
+        if (groupPlan.get("cap") != null) {
+            detail.put("cap", groupPlan.get("cap")); // every substep answers from the same search
+        }
+        String tag = detail.containsKey("cap") ? "cap" : "bot";
         List<Object> cands = Json.arr(d, "candidates");
         Map<String, Object> s0 = Json.obj(Json.obj(cands.get(0)), "semantic");
         String self = Json.str(Json.obj(s0, kind.equals("declare_attack") ? "attacker" : "blocker"), "object_id");
@@ -1154,7 +1180,7 @@ public final class Front {
             if (kind.equals("declare_attack")) {
                 Object def = sem.get("defender");
                 if (want == null ? def == null : (def != null && PlanBook.sameTarget(Json.obj(def), want))) {
-                    Answer a = new Answer(i, "bot", "combat_anchor");
+                    Answer a = new Answer(i, tag, "combat_anchor");
                     a.detail.putAll(detail);
                     return a;
                 }
@@ -1162,7 +1188,7 @@ public final class Front {
                 Object atk = sem.get("attacker");
                 if (want == null ? atk == null
                         : (atk != null && want.equals(Json.str(Json.obj(atk), "object_id")))) {
-                    Answer a = new Answer(i, "bot", "combat_anchor");
+                    Answer a = new Answer(i, tag, "combat_anchor");
                     a.detail.putAll(detail);
                     return a;
                 }

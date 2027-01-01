@@ -62,9 +62,9 @@ def test_hidden_sampler_gets_counterfactual_host_payloads(kit_core: Path, tmp_pa
 
 
 def test_entry_identities_without_a_pool_are_unchanged(kit_core: Path) -> None:
-    # The identities kit-core printed before hidden lists (main 6d753a1): no --deck-pool, no change.
-    assert _java(kit_core, "spellbench.kit.core.Entries", "mad7-s7").split() == ["xmage-mad7-fair-s7", "0.3.0+5ec0ec9dcef4"]
-    assert _java(kit_core, "spellbench.kit.core.Entries", "h3").split() == ["kit-mcts", "0.3.0+068718d79078"]
+    # The configuration digests kit-core printed before hidden lists (main 6d753a1): no --deck-pool, no change.
+    assert _java(kit_core, "spellbench.kit.core.Entries", "mad7-s7").split() == ["xmage-mad7-fair-s7", "0.4.0+5ec0ec9dcef4"]
+    assert _java(kit_core, "spellbench.kit.core.Entries", "h3").split() == ["kit-mcts", "0.4.0+068718d79078"]
 
 
 def test_the_fdn_pool_file_loads_into_the_kit(kit_core: Path, tmp_path: Path) -> None:
@@ -77,7 +77,7 @@ def test_the_fdn_pool_file_loads_into_the_kit(kit_core: Path, tmp_path: Path) ->
     assert [deck["name"] for deck in pool["decks"]] == benchmark["deck_pool"]
     assert all(deck["deck_id"].startswith("sha256:") and deck["decklist"] for deck in pool["decks"])
     name, version = _java(kit_core, "spellbench.kit.core.Entries", "mad7-s7", "--deck-pool", str(out)).split()
-    assert name == "xmage-mad7-fair-s7" and version != "0.3.0+5ec0ec9dcef4"
+    assert name == "xmage-mad7-fair-s7" and version != "0.4.0+5ec0ec9dcef4"
     _assert_checks(kit_core, "HiddenListCheck", "opening", str(out))
 
 
