@@ -35,3 +35,11 @@ def test_a_ladder_entrant_is_a_session_opponent(tmp_path) -> None:
     assert doc["matchups"] == [[session.HUMAN, ENTRANT]]
     # The arena accepts it: a ladder left without its panel is refused ("needs an opponent_panel").
     runner.TournamentConfig.from_json(doc)
+
+
+def test_a_ladder_entrant_can_advise_a_session(tmp_path) -> None:
+    """The board names no evaluation target at the moment. That must not hide its bots from a person's session."""
+    local = local_values(tmp_path)
+    argv, bot = session.advisor_scorer(benchmark_dir=BOARD, local=local, name=ENTRANT, run_dir=tmp_path / "run")
+    assert bot["name"] == ENTRANT
+    assert argv[0] == local["MTG_KERNEL_SCORER"] and argv[-1] == local["CHAINS_A_C4_U1048576_SCORER_CONFIG"]
