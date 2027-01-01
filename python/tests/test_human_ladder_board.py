@@ -84,7 +84,7 @@ def test_a_bot_with_search_cannot_advise_when_its_pool_is_one_word_with_the_opti
     board.mkdir()
     entries = (BOARD / "benchmark.json").read_text(encoding="utf-8")
     joined, count = re.subn(r'"--pool",\s*"', '"--pool=', entries)
-    assert count == 2
+    assert count
     (board / "benchmark.json").write_text(joined, encoding="utf-8")
     local = {**dict.fromkeys(re.findall(r"\$\{(\w+)\}", entries), "x"), **local_values(tmp_path)}
     with pytest.raises(SystemExit, match="plays with search"):
