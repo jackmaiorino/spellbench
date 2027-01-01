@@ -146,6 +146,16 @@ def test_lost_start_does_not_block_ready_players_or_consume_allowance(tmp_path):
         assert service.start("d" * 64, ADDRESS, START) == {"games": 2}
 
 
+def test_a_start_repeated_after_it_expired_is_refused_at_once(tmp_path):
+    with running(tmp_path) as app:
+        service = app.practice
+        assert service.start(KEY, ADDRESS, START) == service.start(KEY, ADDRESS, START) == {"games": 2}
+        service._sessions[KEY].seen -= service._limits.connect_s + 1
+        with pytest.raises(Refusal, match="expired") as refused:
+            service.start(KEY, ADDRESS, START)
+        assert refused.value.status == 410
+
+
 @pytest.mark.parametrize("expired", ["time", "lost"])
 def test_interruption_cannot_issue_a_receipt(tmp_path, expired):
     with running(tmp_path) as app:

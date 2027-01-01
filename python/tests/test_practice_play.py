@@ -4,23 +4,27 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import pickle
 import subprocess
 import sys
 import threading
 import time
 from dataclasses import asdict, replace
+from types import SimpleNamespace
 
 import pytest
 
-from arena_helpers import BOT_HOSTILE, TEST_RUN_SECRET, TESTS_DIR, builtin, hostile_bot, make_config
+from arena_helpers import BOT_HOSTILE, MINIMAL_BOT, TEST_RUN_SECRET, TESTS_DIR, builtin, hostile_bot, make_config
 from spellbench import wire
 from spellbench.arena.config import TournamentConfig
 from spellbench.arena.schedule import schedule
 from spellbench.errors import LineTooLongError, MalformedJsonError, PeerTimeoutError, TransportError
-from spellbench.practice import board as practice_board
+from spellbench.practice import board as practice_board, worker as practice_worker
 from spellbench.practice.board import DEFAULT_OPPONENT, OPPONENTS, practice_config, prepare
 from spellbench.practice.play import StdioPeer, play
+from spellbench.practice.session import Ended, Limits, Plan, Session
+from spellbench.practice.worker import Worker
 
 BENCHMARK = TESTS_DIR.parents[1] / "benchmarks" / "pauper-ladder-v3"
 ONE_LAND = [sys.executable, str(TESTS_DIR / "bot_one_land.py")]
@@ -191,6 +195,53 @@ def test_child_uses_only_protocol_lines_on_its_pipes(tmp_path, board):
     assert json.loads(result.read_bytes()) == asdict(expected)
 
 
+@pytest.fixture
+def absent_guest(board):
+    """A game whose guest never answers while our own bot takes ``seconds`` to start: its session, and the game."""
+    session = Session(Plan("one-land", "1.0.0", (("minimal", "Burn"),)), "192.0.2.1", Limits(poll_s=5))
+
+    def guest():
+        turn = {"kind": "wait"}
+        while turn["kind"] == "wait":  # the child is still starting
+            turn = session.exchange({"seq": 0, "answer": None}, 0)
+        session.exchange({"seq": turn["seq"], "answer": None}, 0)
+
+    def play_against(seconds):
+        slow = ("import runpy, sys, time; time.sleep({1}); sys.argv[0] = r'{0}'; "
+                "runpy.run_path(r'{0}', run_name='__main__')").format(MINIMAL_BOT, seconds)
+        ours = replace(board.config.bots[1], name="minimal", version="1.0.0", type="subprocess", owner="spellbench",
+                       command=(sys.executable, "-c", slow))
+        slowly = replace(board, config=replace(board.config, bots=(board.config.bots[0], ours)))
+        threading.Thread(target=guest, daemon=True).start()
+        return Worker()(session, slowly, 1, "Burn", TEST_RUN_SECRET)
+
+    return session, play_against
+
+
+def test_a_guest_that_does_not_start_has_lost_although_our_bot_still_starts(absent_guest):
+    """The guest is gone at once. Its loss counts, however long the other seat's start takes."""
+    _, play_against = absent_guest
+    result = play_against(3)
+    assert (result.result, result.reason) == ("lost", "your bot stopped")
+
+
+def test_a_session_that_ends_is_not_kept_until_its_game_is_judged(absent_guest, monkeypatch):
+    session, play_against = absent_guest
+    monkeypatch.setattr(practice_worker, "time", SimpleNamespace(
+        monotonic=time.monotonic, sleep=lambda seconds: session.finish("cancelled")))
+    with pytest.raises(Ended):
+        play_against(60)
+
+
+def test_a_game_that_is_never_judged_does_not_keep_the_worker(absent_guest, monkeypatch):
+    _, play_against = absent_guest
+    now = [0.0]
+    monkeypatch.setattr(practice_worker, "time", SimpleNamespace(
+        monotonic=lambda: now[0], sleep=lambda seconds: now.append(now.pop() + 3600)))
+    result = play_against(60)
+    assert (result.result, result.reason) == ("not played", "a problem on our side")
+
+
 def test_child_exits_when_the_pipe_stays_open_without_an_answer(tmp_path, board):
     job, result = tmp_path / "job", tmp_path / "result"
     clocks = replace(board.config.time_control, game_start_ms=250)
@@ -235,14 +286,61 @@ def test_stdio_notes_when_the_guests_line_came_in():
     assert before <= peer.arrived_ns <= time.monotonic_ns()
 
 
+def test_stdio_reads_an_answer_that_came_in_while_the_host_stalled():
+    """The guest answered in time. That the host looks only once the time is up is not the guest's fault."""
+    here, guest = os.pipe()
+    with open(here, "rb") as stdin, open(guest, "wb") as pipe:
+        peer = StdioPeer(stdin, io.BytesIO())
+        peer.set_timeout(60)
+        peer.write_line(b"question")
+        pipe.write(b"answer\n")
+        pipe.flush()
+        time.sleep(0.5)
+        asked = time.monotonic_ns()
+        peer.set_timeout(0)
+        assert peer.read_line() == b"answer" and peer.arrived_ns < asked
+
+
+def test_stdio_reports_any_failure_of_its_reading_thread():
+    """A failure on our side must not look like a guest that gave no answer."""
+    class Broken(io.BytesIO):
+        def readline(self, limit=-1):
+            raise MemoryError("no room for the line")
+
+    peer = StdioPeer(Broken(), io.BytesIO())
+    peer.set_timeout(5)
+    with pytest.raises(MemoryError):
+        peer.read_line()
+
+
+def test_stdio_does_not_collect_the_lines_of_a_guest_that_never_stops_writing():
+    """Otherwise the host reads them all as fast as it can, until it has no memory left."""
+    class Endless(io.BytesIO):
+        lines = 0
+
+        def readline(self, size):
+            self.lines += 1
+            return b"more\n" if self.lines < 100_000 else b""
+
+    guest = Endless()
+    peer = StdioPeer(guest, io.BytesIO())
+    peer.set_timeout(5)
+    assert peer.read_line() == b"more"
+    time.sleep(0.5)
+    assert guest.lines <= 3                                   # one was read, one waits, and the thread holds one
+    assert peer.read_line() == b"more"
+
+
 @pytest.mark.parametrize("read", [True, False])
 def test_stdio_timeout_abandons_a_blocked_pipe(read):
     release = threading.Event()
 
     class Blocked(io.BytesIO):
+        late = [b"late\n"]
+
         def readline(self, size):
             release.wait(5)
-            return b"late\n"
+            return self.late.pop() if self.late else b""
 
         def write(self, data):
             release.wait(5)

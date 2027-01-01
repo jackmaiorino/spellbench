@@ -25,10 +25,15 @@ SERVER_UNTIL = "2027-04-28T02:49:19Z"  # UTC cutoff before the host can release 
 OFFICIAL_URL = "https://github.com/jackmaiorino/spellbench/issues/new?template=official-entry.yml"
 PROG = "spellbench practice" if __package__ else "python practice_client.py"
 ANSWER_LIMIT = 256 * 1024
+REQUEST_LIMIT = 512 * 1024  # The server refuses a longer request.
 RECEIPT_LIMIT = 64 * 1024
 RESPONSE_LIMIT = 20 * 1024 * 1024  # Includes an escaped 8 MiB protocol frame.
 TIMEOUTS = {"hello": 120, "game_start": 60, "choose": 180, "game_over": 60}
 HELLO = '{"protocol":"spellbench/v2","protocol_minor":0,"request_id":"local","request_type":"hello"}'
+
+
+def _body(data):
+    return json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode()
 
 
 class Server:
@@ -56,7 +61,7 @@ class Server:
         headers = {"Content-Type": "application/json", "Accept-Encoding": "gzip"}
         if token:
             headers["Authorization"] = "Bearer " + token
-        body = None if data is None else json.dumps(data, separators=(",", ":")).encode()
+        body = None if data is None else _body(data)
         # Replay the identical start or exchange after a lost reply. Never rerun the bot.
         attempts = {"start": 3, "exchange": 32}.get(endpoint, 1)
         # Leave room for the last 25-second request inside the server's four-minute grace period.
@@ -142,7 +147,12 @@ class Bot:
             raise ValueError("Bot reply exceeds 256 KiB.")
         if not raw.endswith(b"\n"):
             raise ValueError("Bot stopped before writing a complete reply.")
-        return raw[:-1].removesuffix(b"\r").decode()
+        text = raw[:-1].rstrip(b"\r").decode()  # A bot that prints "\r\n" in text mode on Windows sends "\r\r\n".
+        if "\r" in text:
+            raise ValueError("Bot reply contains a carriage return.")
+        if len(_body(dict(seq=2 ** 31, answer=text))) > REQUEST_LIMIT:  # Quotes and backslashes are sent as two bytes.
+            raise ValueError("Bot reply is too long to send.")
+        return text
 
 
 def identity(command):

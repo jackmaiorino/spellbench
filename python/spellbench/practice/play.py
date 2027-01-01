@@ -5,14 +5,15 @@ from __future__ import annotations
 import json
 import os
 import pickle
+import queue
 import sys
 import threading
 import time
 from concurrent.futures import Future
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import BinaryIO, Callable, TypeVar
+from typing import BinaryIO, Iterator
 
 from .. import wire
 from ..arena.config import BotSpec
@@ -37,7 +38,6 @@ _FORFEITS = {
     "transport_error": "your bot stopped",
 }
 _OUR_FAILURE = ("not played", "a problem on our side")
-_T = TypeVar("_T")
 
 
 @dataclass(frozen=True)
@@ -102,14 +102,30 @@ def play(board: Board, *, name: str, version: str, game: int, deck: str, secret:
 
 
 class StdioPeer:
-    """One exchange at a time on the child's pipes, with a shared write/read budget."""
+    """One exchange at a time on the child's pipes, with a shared write/read budget.
+
+    A thread of its own reads the guest's lines, so an answer that came in counts from then on, however late the host
+    gets to it (``arrived_ns``, see AgentProcess).
+    """
 
     def __init__(self, stdin: BinaryIO, stdout: BinaryIO):
-        self._stdin = stdin
         self._stdout = stdout
         self._closed = False
         self._deadline: float | None = None
-        self.arrived_ns: int | None = None  # when the latest line came in (AgentProcess)
+        self.arrived_ns: int | None = None
+        # One line may wait here. The thread reads no further until it is taken, so a guest that never stops writing
+        # fills its own pipe and not the host's memory.
+        self._lines: queue.Queue[tuple[int, bytes | BaseException]] = queue.Queue(maxsize=1)
+        threading.Thread(target=self._receive, args=(stdin,), daemon=True).start()
+
+    def _receive(self, stdin: BinaryIO) -> None:
+        line: bytes | BaseException = b"\n"
+        while isinstance(line, bytes) and line.endswith(b"\n"):  # until the end, a failure or a line that is too long
+            try:
+                line = stdin.readline(BOT_LINE_BYTES + 1)
+            except BaseException as exc:  # reported to the game, whatever it is
+                line = exc
+            self._lines.put((time.monotonic_ns(), line))
 
     def set_timeout(self, timeout_s: float | None) -> None:
         self._deadline = None if timeout_s is None else time.monotonic() + timeout_s
@@ -118,25 +134,17 @@ class StdioPeer:
         # These pipes belong to the process. Never close a locked stream on timeout.
         self._closed = True
 
-    def _bounded(self, operation: Callable[[], _T]) -> _T:
+    def _left(self) -> float | None:
         if self._closed:
             raise TransportError("practice peer closed")
-        result: Future[_T] = Future()
+        return None if self._deadline is None else max(0.0, self._deadline - time.monotonic())
 
-        def run() -> None:
-            try:
-                result.set_result(operation())
-            except BaseException as exc:
-                result.set_exception(exc)
-
-        # Portable to Windows pipes too. A timeout ends this peer permanently.
+    @contextmanager
+    def _permanent(self) -> Iterator[None]:
+        """A timeout or a failure ends this peer for good."""
         try:
-            remaining = None if self._deadline is None else self._deadline - time.monotonic()
-            if remaining is not None and remaining <= 0:
-                raise TimeoutError
-            threading.Thread(target=run, daemon=True).start()
-            return result.result(timeout=remaining)
-        except TimeoutError as exc:
+            yield
+        except (TimeoutError, queue.Empty) as exc:
             self.close()
             raise PeerTimeoutError("practice pipe timeout") from exc
         except (OSError, ValueError) as exc:
@@ -146,22 +154,31 @@ class StdioPeer:
     def write_line(self, payload: bytes) -> None:
         if len(payload) + 1 > wire.MAX_LINE_BYTES:
             raise LineTooLongError("practice request too long")
+        remaining = self._left()
+        sent: Future[None] = Future()
 
         def send() -> None:
-            frame = payload + b"\n"
-            if self._stdout.write(frame) != len(frame):
-                raise OSError("short practice write")
-            self._stdout.flush()
+            try:
+                frame = payload + b"\n"
+                if self._stdout.write(frame) != len(frame):
+                    raise OSError("short practice write")
+                self._stdout.flush()
+                sent.set_result(None)
+            except BaseException as exc:
+                sent.set_exception(exc)
 
-        self._bounded(send)
+        with self._permanent():
+            if remaining == 0:
+                raise TimeoutError
+            threading.Thread(target=send, daemon=True).start()  # portable to Windows pipes too
+            sent.result(timeout=remaining)
 
     def read_line(self) -> bytes:
-        def receive() -> bytes:
-            line = self._stdin.readline(BOT_LINE_BYTES + 1)
-            self.arrived_ns = time.monotonic_ns()
-            return line
-
-        line = self._bounded(receive)
+        remaining = self._left()
+        with self._permanent():
+            self.arrived_ns, line = self._lines.get(timeout=remaining)
+            if isinstance(line, BaseException):
+                raise line
         if not line or len(line) > BOT_LINE_BYTES or not line.endswith(b"\n"):
             self.close()
             if not line:

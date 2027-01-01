@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import multiprocessing
+import signal
+import threading
 import time
 
 import pytest
@@ -28,6 +31,13 @@ def slow_or_failing(index: int) -> GameOutcome:
     if index == 0:
         raise RuntimeError("the engine binary vanished")
     time.sleep(30)
+    return play_one(index)
+
+
+def slow_or_violating(index: int) -> GameOutcome:
+    """Game 3 breaks a rule at once; every other game runs for 30 s."""
+    if index != 3:
+        time.sleep(30)
     return play_one(index)
 
 
@@ -82,6 +92,91 @@ def test_an_interrupt_in_the_parent_aborts_and_keeps_what_was_recorded() -> None
     result = execute([0, 1, 2], play_one, workers=1, on_outcome=interrupt)
     assert result.stopped == "aborted" and isinstance(result.error, KeyboardInterrupt)
     assert [o.row.game_index for o in result.outcomes] == [0, 1]
+
+
+@pytest.fixture
+def ctrl_c():
+    """Python's own Ctrl+C handler, whatever the shell passed on, and a function that presses it later. Both end with
+    the test."""
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    timers: list[threading.Timer] = []
+
+    def press(after: float) -> list[float]:
+        pressed: list[float] = []
+
+        def now() -> None:
+            pressed.append(time.monotonic())
+            signal.raise_signal(signal.SIGINT)
+
+        timers.append(threading.Timer(after, now))
+        timers[-1].start()
+        return pressed
+
+    yield press
+    for timer in timers:
+        timer.cancel()
+        timer.join()
+    signal.signal(signal.SIGINT, previous)
+
+
+@pytest.mark.parametrize("costs", [None, [1, 1, 1]], ids=["one cost", "budgeted"])
+@pytest.mark.parametrize("call", ["submit", "wait"])
+def test_a_ctrl_c_inside_a_call_into_the_pool_is_raised_after_it(ctrl_c, monkeypatch, call: str, costs) -> None:
+    """Raised inside, it can leave a future's lock held. The pool's thread then waits for that lock for ever, and Python
+    waits for that thread when it exits: a run that has published everything would never end."""
+    seen: list[str] = []
+    owner = executor if call == "wait" else executor.ProcessPoolExecutor
+    real = getattr(owner, call)
+
+    def interrupted(*args, **keywords):
+        if not seen:
+            seen.append("arrived")
+            signal.raise_signal(signal.SIGINT)
+            seen.append("the call went on")
+        return real(*args, **keywords)
+
+    monkeypatch.setattr(owner, call, interrupted)
+    result = execute([0, 1, 2], play_one, workers=2, costs=costs, budget=None if costs is None else 2)
+    assert seen == ["arrived", "the call went on"]
+    assert result.stopped == "aborted" and isinstance(result.error, KeyboardInterrupt)
+
+
+def test_a_ctrl_c_during_a_long_game_is_raised_soon(ctrl_c, monkeypatch) -> None:
+    """A wait is not woken by the signal on every system, so it has to be short, whatever the monitor's interval is."""
+    monkeypatch.setattr(executor, "WAIT_SLICE_S", 25.0)
+    pressed = ctrl_c(2)
+    result = execute([1, 2], slow_or_failing, workers=2)
+    assert result.stopped == "aborted" and isinstance(result.error, KeyboardInterrupt)
+    assert time.monotonic() - pressed[0] < 10
+
+
+@pytest.mark.parametrize("costs", [None, [1, 1, 1, 1]], ids=["one cost", "budgeted"])
+def test_a_ctrl_c_after_a_violation_ends_the_games_that_still_run(ctrl_c, costs) -> None:
+    """Their results are dropped anyway, so nobody has to wait for them."""
+    before = set(multiprocessing.active_children())
+    pressed = ctrl_c(4)
+    with pytest.raises(KeyboardInterrupt):
+        execute([3, 1, 2, 4], slow_or_violating, workers=2, costs=costs, budget=None if costs is None else 2)
+    assert time.monotonic() - pressed[0] < 10
+    deadline = time.monotonic() + 10
+    while set(multiprocessing.active_children()) - before and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not set(multiprocessing.active_children()) - before
+
+
+def test_a_ctrl_c_during_the_abort_is_raised_after_it(ctrl_c, monkeypatch) -> None:
+    """The abort itself is not cut short: every worker is ended, then the interrupt is raised."""
+    real, ended = executor._terminate_workers, []
+
+    def interrupted(pool) -> None:
+        signal.raise_signal(signal.SIGINT)
+        real(pool)
+        ended.append(pool)
+
+    monkeypatch.setattr(executor, "_terminate_workers", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        execute([0, 1, 2], slow_or_failing, workers=3)
+    assert len(ended) == 1
 
 
 def test_an_abort_does_not_wait_for_running_games() -> None:

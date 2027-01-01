@@ -22,7 +22,7 @@ from spellbench.arena import cli
 from spellbench.arena.config import TournamentConfig
 from spellbench.practice.board import prepare
 from spellbench.practice.reports import Reports
-from spellbench.practice.service import Application, local_server
+from spellbench.practice.service import MAX_BODY, Application, local_server
 from spellbench.practice.session import Practice
 from spellbench.practice.worker import Worker
 
@@ -211,6 +211,68 @@ def test_client_retries_identical_answer_and_bounds_decompression(monkeypatch):
         response.status = 302
         with pytest.raises(ValueError, match="Redirect refused"):
             server.request("start", {})
+
+
+ONE_LONG_ANSWER = """
+import json, pathlib, sys
+from spellbench.bot import BotSession
+mark, session = pathlib.Path(sys.argv[1]), BotSession(choose=lambda decision: 0, name="long", version="1")
+for line in sys.stdin.buffer:
+    if json.loads(line)["request_type"] == "game_start" and not mark.exists():
+        mark.touch()
+        answer = bytes([1]) * 100_000 + bytes([10])  # within 256 KiB, but JSON needs six bytes for each of them
+    else:
+        answer = session.handle_line(line)
+    sys.stdout.buffer.write(answer)
+    sys.stdout.buffer.flush()
+"""
+
+
+def test_a_long_answer_outside_ascii_fits_into_a_request():
+    """Written as six-character escapes, it would be three times as long as the server's limit allows for."""
+    answer = '{"note":"' + "é" * (client.ANSWER_LIMIT // 2 - 100) + '"}'
+    with closing(client.Server("https://practice.example.org")) as server:
+        server.conn = Mock()
+        server.conn.request.side_effect = OSError("sent")
+        with pytest.raises(OSError, match="sent"):
+            server.request("exchange", {"seq": 1, "answer": answer}, "f" * 64)
+        body = server.conn.request.call_args.args[2]
+    assert len(body) <= MAX_BODY and json.loads(body)["answer"] == answer
+
+
+def test_an_answer_too_long_to_send_costs_that_game_and_not_the_session(tmp_path, capsys):
+    program, out = tmp_path / "bot.py", tmp_path / "trial.json"
+    program.write_text(ONE_LONG_ANSWER, encoding="utf-8")
+    with serving(tmp_path) as (origin, _):
+        assert cli.main(["practice", "--server", origin, "--out", str(out), "--", sys.executable, str(program),
+                         str(tmp_path / "mark")]) == 0
+    first, second = json.loads(out.read_bytes())["report"]["games"]
+    assert (first["result"], first["reason"]) == ("lost", "your bot stopped")
+    assert second["result"] in ("won", "lost") and not second["reason"]
+    assert "too long to send" in capsys.readouterr().err
+
+
+def test_the_client_knows_the_servers_request_limit():
+    assert client.REQUEST_LIMIT == MAX_BODY
+
+
+def _answering(line):
+    """A bot that answers every request with these bytes."""
+    return [sys.executable, "-c", "import sys\nfor _ in sys.stdin.buffer: "
+                                  f"sys.stdout.buffer.write({line!r}); sys.stdout.buffer.flush()"]
+
+
+@pytest.mark.parametrize("ending", [b"\n", b"\r\n", b"\r\r\n"])
+def test_a_windows_line_ending_is_not_sent(ending):
+    """A bot that prints ``\\r\\n`` itself, in text mode on Windows, ends its lines with ``\\r\\r\\n``."""
+    with closing(client.Bot(_answering(b"{}" + ending))) as bot:
+        assert bot.answer(client.HELLO) == "{}"
+
+
+def test_a_carriage_return_within_an_answer_is_the_bots_failure():
+    """The server refuses it, and that would end the whole session."""
+    with closing(client.Bot(_answering(b"{\r}\n"))) as bot, pytest.raises(ValueError, match="carriage return"):
+        bot.answer(client.HELLO)
 
 
 def test_cancellation_reports_completed_games_without_issuing_a_receipt(tmp_path, monkeypatch, capsys):

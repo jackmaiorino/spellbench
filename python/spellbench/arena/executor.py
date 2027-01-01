@@ -17,6 +17,8 @@ capacity while it happens, R3-6) and is collected in the result's ``warnings``.
 
 On an abort the worker processes are terminated and the pool is shut down
 without waiting, so Ctrl+C never waits minutes for running games (R3-31).
+One that arrives inside the pool's own code is raised right after that call
+(``_undisturbed``), so no single call waits for a game.
 Workers are spawned, so a caller using ``workers > 1`` must run under
 ``if __name__ == "__main__":``.
 
@@ -35,7 +37,7 @@ from collections import deque
 from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, wait
 from dataclasses import dataclass, field
 from itertools import islice
-from typing import Callable, Sequence, TypeVar
+from typing import Any, Callable, Collection, Sequence, TypeVar
 
 from .ledger import LedgerRow
 from .throughput import IdleMonitor
@@ -44,8 +46,10 @@ from .throughput import IdleMonitor
 C = TypeVar("C")
 T = TypeVar("T")
 
-# A future wait lasts at most this long before the monitor is ticked again.
+# The games are waited for at most this long before the monitor is ticked again.
 WAIT_SLICE_S = 5.0
+# A single wait is no longer than this, because a Ctrl+C that arrives during it is raised after it.
+INTERRUPT_SLICE_S = 0.25
 
 
 @dataclass(frozen=True)
@@ -81,6 +85,51 @@ class ExecutionResult:
     warnings: tuple[str, ...]
 
 
+def _undisturbed(call: Callable[..., T], *args: Any, **keywords: Any) -> T:
+    """``call`` into the pool or a future that it still works on. A Ctrl+C that arrives meanwhile is raised after it.
+
+    A ``KeyboardInterrupt`` raised inside that code can leave a future's lock held, or a started worker unknown to the
+    pool. The pool's thread then waits for ever, and so does Python, which waits for that thread when it exits.
+    """
+    from .runner import deferred_interrupts  # here, because the runner imports this module
+
+    with deferred_interrupts():
+        return call(*args, **keywords)
+
+
+def _ended(futures: Collection[Future]) -> set[Future]:
+    """The games among ``futures`` that have ended, as soon as there is one, or none after ``WAIT_SLICE_S``."""
+    left = WAIT_SLICE_S
+    while True:
+        ended = _undisturbed(wait, futures, timeout=min(left, INTERRUPT_SLICE_S), return_when=FIRST_COMPLETED).done
+        left -= INTERRUPT_SLICE_S
+        if ended or left <= 0:
+            return ended
+
+
+def _abort(pool: ProcessPoolExecutor) -> None:
+    """End the pool now, without waiting for its running games (R3-31)."""
+    _terminate_workers(pool)
+    pool.shutdown(wait=False, cancel_futures=True)
+
+
+def _finish(pool: ProcessPoolExecutor) -> None:
+    """Cancel the queued games and wait for the running ones, whose results are dropped. That can take minutes, so a
+    Ctrl+C ends them."""
+    manager = getattr(pool, "_executor_manager_thread", None)  # as private as _processes, but needed to wait in slices
+    if manager is None:
+        pool.shutdown(wait=True, cancel_futures=True)
+        return
+    processes = list((pool._processes or {}).values())
+    try:
+        _undisturbed(pool.shutdown, wait=False, cancel_futures=True)
+        while manager.is_alive():
+            _undisturbed(manager.join, INTERRUPT_SLICE_S)
+    except BaseException:
+        _undisturbed(_terminate, processes)
+        raise
+
+
 def _terminate_workers(pool: ProcessPoolExecutor) -> None:
     """Kill the pool's worker processes at once, without their atexit handlers.
 
@@ -96,7 +145,11 @@ def _terminate_workers(pool: ProcessPoolExecutor) -> None:
         except Exception:
             pass
         return
-    for process in list((pool._processes or {}).values()):
+    _terminate(list((pool._processes or {}).values()))
+
+
+def _terminate(processes: Sequence[Any]) -> None:
+    for process in processes:
         try:
             process.terminate()
         except Exception:
@@ -199,7 +252,7 @@ def execute(
         submit_game = pool.submit
 
         def submit(context: C) -> Future:
-            return dispatch(lambda game: submit_game(play_one, game), context)
+            return dispatch(lambda game: _undisturbed(submit_game, play_one, game), context)
 
         if costs is not None:
             assert budget is not None
@@ -211,7 +264,7 @@ def execute(
         while futures:  # schedule order, whatever the completion order
             future = futures.popleft()
             tick()
-            while not wait([future], timeout=WAIT_SLICE_S).done:  # result() would mix up a game's own TimeoutError
+            while not _ended([future]):  # waiting with result() would mix up a game's own TimeoutError
                 tick()
             if record(future.result()):
                 stopped = "violation"
@@ -228,10 +281,9 @@ def execute(
     finally:
         if pool is not None:
             if stopped == "aborted":
-                _terminate_workers(pool)
-            # A violation cancels the queued games and lets the running ones
-            # finish (their results are dropped); an abort does not wait (R3-31).
-            pool.shutdown(wait=stopped != "aborted", cancel_futures=True)
+                _undisturbed(_abort, pool)
+            else:
+                _finish(pool)
     return ExecutionResult(tuple(outcomes), stopped, error, tuple(warnings))
 
 
@@ -267,12 +319,9 @@ def _budgeted(
             used += costs[following]
             following += 1
         tick(min(workers, used * workers // budget), len(contexts) - following)
-        wait(list(running), timeout=WAIT_SLICE_S, return_when=FIRST_COMPLETED)
-        for future in [future for future in running if future.done()]:
+        for future in _ended(running):
             used -= running.pop(future)
-        while started and started[0].done():
-            future = started.popleft()
-            used -= running.pop(future, 0)  # finished after the scan above
-            if record(future.result()):
+        while started and started[0] not in running:
+            if record(started.popleft().result()):
                 return "violation"
     return None

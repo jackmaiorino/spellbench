@@ -906,9 +906,12 @@ def test_a_real_ctrl_c_publishes_the_run_as_aborted_and_the_command_exits_nonzer
     path = tmp_path / "config.json"
     path.write_text(json.dumps(make_config(directory, BOTS, pairs=20, workers=workers)), encoding="utf-8")
     # spellbench run, in a child that sees room above the 60 GiB reserve, as the in-process tests do (Decision 10).
-    child = ROOMY_CHILD + "import sys\nfrom spellbench.arena import cli\nsys.exit(cli.main(sys.argv[1:]))\n"
-    process = subprocess.Popen([sys.executable, "-c", child, "run", str(path)],
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, preexec_fn=_default_sigint)
+    child = ROOMY_CHILD + ("import faulthandler, signal, sys\nfaulthandler.register(signal.SIGUSR1)\n"
+                           "from spellbench.arena import cli\nsys.exit(cli.main(sys.argv[1:]))\n")
+    said = tmp_path / "stderr.txt"  # a file: a pipe that a leftover worker holds open could not be read to its end
+    with said.open("wb") as stderr:
+        process = subprocess.Popen([sys.executable, "-c", child, "run", str(path)],
+                                   stdout=subprocess.DEVNULL, stderr=stderr, preexec_fn=_default_sigint)
     try:
         deadline = time.monotonic() + 120
         ledger_path = directory / "matches.jsonl"
@@ -917,11 +920,16 @@ def test_a_real_ctrl_c_publishes_the_run_as_aborted_and_the_command_exits_nonzer
             assert time.monotonic() < deadline, "no game was recorded in time"
             time.sleep(0.05)
         process.send_signal(signal.SIGINT)
-        process.communicate(timeout=120)
+        try:
+            process.wait(timeout=120)
+        except subprocess.TimeoutExpired:
+            process.send_signal(signal.SIGUSR1)             # where is each of its threads?
+            time.sleep(2)
+            pytest.fail("the run did not end after the Ctrl+C:\n" + said.read_text(encoding="utf-8"))
     finally:
         if process.poll() is None:
             process.kill()
-            process.communicate()
+            process.wait()
     assert process.returncode != 0
     document = manifest(directory)
     commitment = json.loads((directory / "COMMITMENT.json").read_text(encoding="utf-8"))["commitment"]
