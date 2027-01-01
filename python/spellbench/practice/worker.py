@@ -43,17 +43,22 @@ class Worker:
                 (self.group / "cgroup.kill").write_text("1")
 
     @staticmethod
-    def _adjudicate(child: wire.SubprocessPeer, session: Session, board: Board) -> None:
+    def _adjudicate(child: wire.SubprocessPeer, session: Session, board: Board) -> bool:
         """The guest gave no answer. Tell the child by closing its input, and let it finish judging the game: the
-        guest's loss counts only once our own bot has started too. The limit keeps one game from blocking the worker."""
+        guest's loss counts only once our own bot has started too. The limit keeps one game from blocking the worker.
+        False once it has passed: stopping the child stops our bot as well, and the child may report that as the
+        guest's loss."""
         with suppress(OSError):
             child._proc.stdin.close()
         clocks = board.config.time_control
         deadline = time.monotonic() + (clocks.startup_ms + clocks.game_start_ms) / 1000 + 10
-        while child._proc.poll() is None and time.monotonic() < deadline:
+        while child._proc.poll() is None:
+            if time.monotonic() >= deadline:
+                return False
             if session.stopped():
                 raise Ended
             time.sleep(0.05)
+        return True
 
     def __call__(self, session: Session, board: Board, game: int, deck: str, secret: RunSecret) -> PracticeResult:
         kwargs = dict(board=board, game=game, deck=deck, name=session.plan.name,
@@ -63,6 +68,7 @@ class Worker:
             job, result = Path(directory) / "job", Path(directory) / "result"
             job.write_bytes(pickle.dumps(kwargs))
             kills = _memory_events(self.group) if self.group else 0
+            in_time = True
             with self._child(job, result) as child:
                 try:
                     while not session.stopped():
@@ -74,7 +80,7 @@ class Worker:
                         answer = session.send("turn", game, line=line.decode("utf-8"),
                                               child_done=lambda: child._proc.poll() is not None)
                         if answer is None:
-                            self._adjudicate(child, session, board)
+                            in_time = self._adjudicate(child, session, board)
                             break
                         child.set_timeout(5)
                         child.write_line(answer.encode("utf-8"))
@@ -84,7 +90,7 @@ class Worker:
                     pass  # Normal EOF and failure are distinguished by the result file.
             if self.group and _memory_events(self.group) > kills:
                 return PracticeResult(game, deck, "not played", "the game needed too much memory", "")
-            if child._proc.returncode != 0 or not result.is_file():
+            if not in_time or child._proc.returncode != 0 or not result.is_file():
                 return failure
             return PracticeResult(**wire.strict_json_loads(result.read_bytes()))
 
