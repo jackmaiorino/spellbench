@@ -212,6 +212,16 @@ def test_a_combined_row_is_a_bound_when_its_bounded_chips_agree(
     assert row.approximate is True and row.score == pytest.approx(150.0)
 
 
+def test_an_interval_without_width_leaves_none_for_the_mean() -> None:
+    """Every pair was split, so every resample gave the same rating. That is no certainty, and the board's own page
+    calls it not estimable."""
+    split = ("a", _board(_row("bot", 1_000_000, (1_000_000, 1_000_000), record=(4, 0, 4))))
+    usual = ("b", _board(_row("bot", 1_100_000, (1_020_000, 1_180_000))))
+    for boards in ([split, usual], [usual, split]):
+        row = _by_name(hero_table(boards))["bot"]
+        assert (row.score, row.lower, row.upper, row.approximate, row.bound) == (50.0, None, None, True, None)
+
+
 def test_bounds_in_both_directions_leave_no_interval() -> None:
     """Every game won on one board, every game lost on another: no limit on either side holds for the mean, whatever
     a third board says."""

@@ -3,6 +3,7 @@ its own matchup, so a ladder entrant such as Basilisk 2 can be the opponent."""
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -63,3 +64,16 @@ def test_a_ladder_entrant_can_advise_a_session(tmp_path) -> None:
     argv, bot = session.advisor_scorer(benchmark_dir=BOARD, local=local, name=ENTRANT, run_dir=tmp_path / "run")
     assert bot["name"] == ENTRANT
     assert argv[0] == local["MTG_KERNEL_SCORER"] and argv[-1] == local["CHAINS_A_C4_U1048576_SCORER_CONFIG"]
+
+
+@pytest.mark.parametrize("name, reason", [
+    ("uniform", "names no scorer"), ("gorge-ar8", "names no scorer"),
+    ("oh2-r2s1-b512-s4a-16k-k4", "plays with search"),
+    ("fmw120b-q3c-d1-l1-u1347680-paired-64k", "plays with search"),
+])
+def test_a_bot_that_is_not_a_plain_network_cannot_advise(tmp_path, name, reason) -> None:
+    """A built-in bot has no command. A bot with search has the same scorer as its network, but plays other moves."""
+    placeholders = re.findall(r"\$\{(\w+)\}", (BOARD / "benchmark.json").read_text(encoding="utf-8"))
+    local = {**dict.fromkeys(placeholders, "x"), **local_values(tmp_path)}
+    with pytest.raises(SystemExit, match=f"advisor '{name}'.* {reason}"):
+        session.advisor_scorer(benchmark_dir=BOARD, local=local, name=name, run_dir=tmp_path / "run")
