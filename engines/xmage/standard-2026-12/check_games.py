@@ -6,6 +6,7 @@ import json
 import sys
 import tempfile
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
@@ -33,6 +34,7 @@ class CheckedSeat(BuiltinDriver):
         self.seat = seat
         self.own = own
         self.choices = 0
+        self.kinds = Counter()
 
     def start(self, game_start, *, timeout_s):
         assert game_start["seat"] == self.seat
@@ -47,8 +49,12 @@ class CheckedSeat(BuiltinDriver):
         decision = choose["decision"]
         assert decision["acting_seat"] == self.seat
         answer = super().choose(choose, timeout_s=timeout_s)
-        assert any(c["candidate_id"] == answer.candidate_id for c in decision["candidates"])
+        chosen, = (c["semantic"] for c in decision["candidates"] if c["candidate_id"] == answer.candidate_id)
         self.choices += 1
+        self.kinds[chosen["kind"]] += 1
+        if chosen["kind"] == "order_pick" and chosen["purpose"] == "triggers":
+            self.kinds["order_pick: trigger with objects" if chosen["item"]["trigger"]["event_objects"]
+                       else "order_pick: trigger without objects"] += 1
         return answer
 
 
@@ -117,7 +123,7 @@ def preflight(config, pin, full, workers):
     return setup
 
 
-def play(config, pin, setup, context):
+def play(config, pin, setup, context, kinds=None):
     game = schedule.game_setup(config, setup, context, FIXTURE)
     seats = {seat: CheckedSeat(bot, seat, game.own_decks[i])
              for i, (seat, bot) in enumerate(context.seat_specs)}
@@ -135,7 +141,32 @@ def play(config, pin, setup, context):
     print(json.dumps({"decks": [deck.name for deck in game.own_decks], "steps_by_seat": counts,
                       "seconds": round(time.monotonic() - started, 3), "digest": result.game_digest,
                       "classification": result.classification}), flush=True)
+    if kinds is not None:
+        kinds.extend(driver.kinds for driver in seats.values())
     return result.game_digest
+
+
+def every_list(config, pin, setup, contexts, workers):
+    """One game per two neighbors in the pool, so that every list is played. Names every game that fails."""
+    names = [deck.name for deck in config.deck_pool]
+    pairs = list(zip(names[::2], [*names[1::2], names[-1]], strict=True))  # an odd pool ends in a mirror
+    games = [c for c in contexts if c.pair_slot == 0 and tuple(d.name for d in c.decks) in pairs]
+    assert len(games) == len(pairs) and {name for pair in pairs for name in pair} == set(names)
+    kinds = []
+
+    def attempt(context):
+        try:
+            play(config, pin, setup, context, kinds)
+        except Exception as error:  # the others still tell something
+            return f"{' against '.join(d.name for d in context.decks)}: {error!r}"
+
+    started = time.monotonic()
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        failed = [line for line in pool.map(attempt, games) if line]
+    print(json.dumps({"lists": len(names), "games": len(games), "workers": workers,
+                      "seconds": round(time.monotonic() - started, 3),
+                      "choices": dict(sorted(sum(kinds, Counter()).items()))}), flush=True)
+    assert not failed, "\n".join(failed)
 
 
 def main():
@@ -145,9 +176,13 @@ def main():
     parser.add_argument("--full-preflight", action="store_true", help="run all 2,145 arena resets")
     parser.add_argument("--preflight-workers", type=int, default=1,
                         help="compare this many independent workers against serial on the same resets")
+    parser.add_argument("--every-list", type=int, default=0, metavar="WORKERS",
+                        help="also play one game with every list, this many at a time")
     args = parser.parse_args()
     if not 1 <= args.preflight_workers <= 8:
         parser.error("use 1 to 8 preflight workers")
+    if not 0 <= args.every_list <= 8:
+        parser.error("play at most 8 games at a time")
     if not __debug__:
         parser.error("assertions must be enabled")
     board = load_benchmark(ROOT / "benchmarks/standard-metagame-v1")
@@ -158,13 +193,15 @@ def main():
     pin = schedule.EnginePin()
     setup = preflight(config, pin, args.full_preflight, args.preflight_workers)
     assert setup.engine.name == "xmage-spellbench-standard-2026-12"
-    contexts = [c for c in schedule.schedule(config, FIXTURE)
-                if c.pair_slot == 0 and {d.name for d in c.decks} == set(PAIR)]
+    scheduled = schedule.schedule(config, FIXTURE)
+    contexts = [c for c in scheduled if c.pair_slot == 0 and {d.name for d in c.decks} == set(PAIR)]
     assert {tuple(d.name for d in c.decks) for c in contexts} == {PAIR, PAIR[::-1]} and len(contexts) == 2
     for context in contexts:
         digest = play(config, pin, setup, context)
         if play(config, pin, setup, context) != digest:
             raise AssertionError("fresh engine replay diverged")
+    if args.every_list:
+        every_list(config, pin, setup, scheduled, args.every_list)
 
 
 if __name__ == "__main__":

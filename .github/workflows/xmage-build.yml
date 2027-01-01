@@ -185,8 +185,8 @@ jobs:
         shell: bash
         run: |
           bash engines/xmage/standard-2026-12/test_cards.sh "$RUNNER_TEMP/standard" "$RUNNER_TEMP/xmage-src"
-      - name: Verify hidden lists, legal play and fresh-process replay with both decks on the play
+      - name: Verify hidden lists, legal play and fresh-process replay with both decks on the play, then play every list
         shell: bash
         run: |
-          python engines/xmage/standard-2026-12/check_games.py --preflight-workers 2 --build "$RUNNER_TEMP/standard" \
-            --db "$RUNNER_TEMP/scan/db"
+          python engines/xmage/standard-2026-12/check_games.py --preflight-workers 2 --every-list 4 \
+            --build "$RUNNER_TEMP/standard" --db "$RUNNER_TEMP/scan/db"
