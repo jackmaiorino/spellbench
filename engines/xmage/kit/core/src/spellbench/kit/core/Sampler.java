@@ -160,11 +160,15 @@ public final class Sampler {
         return name;
     }
 
-    /** The canonical row of a seen face, including observations that omit full_name (looks and spells). */
+    /**
+     * The canonical row of a seen face, including observations that omit full_name (looks and spells). One that gives
+     * it decides the row: several cards can share a back face.
+     */
     private static String poolName(Map<String, Object> record, Map<String, Integer> list) {
         String name = Json.str(record, "card_name");
-        String row = listName(name, Json.str(record, "full_name"), list);
-        if (!list.containsKey(row)) {
+        String fullName = Json.str(record, "full_name");
+        String row = listName(name, fullName, list);
+        if (fullName == null && !list.containsKey(row)) {
             for (String candidate : list.keySet()) {
                 if (candidate.contains(" // ")) {
                     for (String face : candidate.split(" // ")) {

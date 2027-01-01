@@ -38,6 +38,7 @@ public final class SliceCore {
         samplerFaceDown();
         samplerPins();
         samplerFaces();
+        samplerFullName();
         logicalDialogs();
         rebinding();
         methodNullCasts();
@@ -222,6 +223,23 @@ public final class SliceCore {
             ok &= refutes == 2;
         }
         check("K1.sampler.pins_honored_20_seeds", ok, null);
+    }
+
+    /** Several cards can share a back face, so a full name that is given decides the row: the other card is no match. */
+    static void samplerFullName() {
+        String prudent = "Prudent Fateseer // Peer Review";
+        Map<String, Object> start = Json.map("own_deck", deck("own", "Island", 20L), "opponent_deck", null,
+                "rules", Json.map("opponent_decklist", "hidden"), Sampler.DECK_POOL_KEY, Arrays.asList(
+                        deck("semester", "Semester Foreseer // Peer Review", 4L, "Island", 16L),
+                        deck("prudent", prudent, 4L, "Island", 16L)));
+        Map<String, Object> seen = Json.map("object_id", "o-peer", "owner_seat", "p1", "card_name", "Peer Review",
+                "full_name", prudent, "token", false, "copy", false);
+        Sampler.Evidence evidence = Sampler.Evidence.forGame(start);
+        evidence.observe(Json.map("viewer", "p0", "players", Arrays.asList(
+                player("p0", 0, 20, new ArrayList<>(), new ArrayList<>(), new ArrayList<>()),
+                player("p1", 3, 16, null, new ArrayList<>(), Arrays.asList(seen))), "stack", new ArrayList<>(),
+                "known", new ArrayList<>()));
+        check("sampler.full_name_decides_the_row", evidence.candidates().equals(Arrays.asList(1L)), evidence.candidates());
     }
 
     /**

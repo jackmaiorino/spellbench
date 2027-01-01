@@ -219,8 +219,13 @@ public final class Front {
                 case "game_start":
                     return gameStart(req, requestId);
                 case "choose":
-                    return choose(req, requestId);
                 case "game_over":
+                    if (gameId == null || !gameId.equals(req.get("game_id"))) {
+                        return error(requestId, "unknown_game", "this agent is not serving that game");
+                    }
+                    if ("choose".equals(type)) {
+                        return choose(req, requestId);
+                    }
                     gameOver(req);
                     return Json.map("response_type", "ack", "protocol", PROTOCOL, "request_id", requestId);
                 default:
@@ -294,6 +299,7 @@ public final class Front {
         dialogPlan = null;
         groupPlan = null;
         groupPlanGroupId = -1;
+        forced = null;
         lastCombatDamageTurn = -1;
         combatDamageSeen = 0;
         lastWasEmptyPassAtCombatDamage = false;
@@ -1144,7 +1150,7 @@ public final class Front {
                     }
                 }
                 groupPlan = Json.map("pairs", byKey.get(best), "votes", votes.size(),
-                        "world_flags", detail.get("world_flags"));
+                        "world_flags", detail.get("world_flags"), "cap", detail.get("cap"));
                 groupPlanGroupId = groupId;
             }
         }
@@ -1154,6 +1160,9 @@ public final class Front {
             return a;
         }
         detail.put("world_flags", groupPlan.get("world_flags"));
+        if (groupPlan.get("cap") != null) {
+            detail.put("cap", groupPlan.get("cap")); // every substep answers from the same search
+        }
         String tag = detail.containsKey("cap") ? "cap" : "bot";
         List<Object> cands = Json.arr(d, "candidates");
         Map<String, Object> s0 = Json.obj(Json.obj(cands.get(0)), "semantic");

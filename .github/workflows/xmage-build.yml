@@ -73,6 +73,8 @@ jobs:
           java -cp "lib/*" spellbench.kit.core.HiddenListCheck opening \
             "$GITHUB_WORKSPACE/benchmarks/fdn-hidden-v1/deck-pool.json" | tee opening.jsonl
           tail -1 opening.jsonl | grep -F '"verdict":"PASS"'
+          java -Xmx2g -cp "lib/*:$RUNNER_TEMP/xmage-build/lib/*" spellbench.kit.xmage.Slice interrupted.jsonl MCTSCUT
+          tail -1 interrupted.jsonl | grep -F '"verdict":"PASS"'
       - name: Compile both original model searches, mixed bridge and MageZero encoder
         env:
           SPELLBENCH_CI_GITHUB_TOKEN: ${{ github.token }}

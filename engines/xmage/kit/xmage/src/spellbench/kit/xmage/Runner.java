@@ -200,7 +200,11 @@ public final class Runner {
                     worlds.add(cw);
                     break;
                 }
-                worlds.add(oneWorld(path, req, decision, Seeds.unhex((String) seeds.get(k)), k));
+                Map<String, Object> world = oneWorld(path, req, decision, Seeds.unhex((String) seeds.get(k)), k);
+                if (world != null) {
+                    world.put("index", (long) worlds.size()); // the front finds a plan's world by its place here
+                    worlds.add(world);
+                }
             }
         } finally {
             if (dog != null) {
@@ -229,6 +233,7 @@ public final class Runner {
         return null;
     }
 
+    /** One world's result; null when the deadline stopped its search before it had chosen anything. */
     private Map<String, Object> oneWorld(String path, Map<String, Object> req, Map<String, Object> decision,
                                          byte[] worldSeed, int k) {
         KitContext.reset();
@@ -318,10 +323,14 @@ public final class Runner {
             for (java.util.UUID id : w.pinnedLibrary) {
                 kw.pinLibrary(game.getCard(id).getOwnerId(), id);
             }
-            if ("priority".equals(path)) {
-                res.putAll(mcts[0].decidePriority(w, index));
-            } else {
-                res.putAll(mcts[0].decideCombat(w, index, "attack".equals(path)));
+            boolean priority = "priority".equals(path);
+            Map<String, Object> chosen = priority ? mcts[0].decidePriority(w, index)
+                    : mcts[0].decideCombat(w, index, "attack".equals(path));
+            if (chosen == null) {
+                return null;
+            }
+            res.putAll(chosen);
+            if (!priority) {
                 res.put("pairs", combatPairs(w, game, "attack".equals(path)));
             }
             res.put("search_ms", (System.nanoTime() - built) / 1_000_000);

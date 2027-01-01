@@ -174,9 +174,13 @@ public final class FrontCheck {
                         cand(1, Json.map("kind", "choose_boolean", "value", false))));
     }
 
-    static Map<String, Object> choose(Map<String, Object> d, long maxDecision, long remaining, String rid) {
-        return Json.map("protocol", Front.PROTOCOL, "request_type", "choose", "request_id", rid, "game_id", "g-check",
+    static Map<String, Object> choose(String gameId, Map<String, Object> d, long maxDecision, long remaining, String rid) {
+        return Json.map("protocol", Front.PROTOCOL, "request_type", "choose", "request_id", rid, "game_id", gameId,
                 "decision", d, "clock", Json.map("max_decision_ms", maxDecision, "remaining_ms", remaining));
+    }
+
+    static Map<String, Object> gameOver(String gameId) {
+        return Json.map("protocol", Front.PROTOCOL, "request_type", "game_over", "request_id", "go", "game_id", gameId);
     }
 
     // =============================================================================================
@@ -184,6 +188,7 @@ public final class FrontCheck {
     static final class Agent {
         final Front front;
         final File work;
+        String gameId;
         int n;
 
         Agent(File root, String name, Map<String, Object> fake, String... extra) throws Exception {
@@ -210,6 +215,7 @@ public final class FrontCheck {
         }
 
         void start(String gameId) {
+            this.gameId = gameId;
             Map<String, Object> start = Json.map("protocol", Front.PROTOCOL, "request_type", "game_start", "request_id", "gs",
                     "game_id", gameId, "seat", "p0", "agent_seed", 7L, "engine_profile", Json.map());
             if (front.deckPool != null) {
@@ -228,7 +234,7 @@ public final class FrontCheck {
         /** Sends one choose; returns {candidate, path, tag, ms, line}. */
         Map<String, Object> choose(Map<String, Object> d, long maxDecision, long remaining) {
             long t0 = System.nanoTime();
-            Map<String, Object> resp = front.handle(Json.canonical(FrontCheck.choose(d, maxDecision, remaining, "r" + (n++))));
+            Map<String, Object> resp = front.handle(Json.canonical(FrontCheck.choose(gameId, d, maxDecision, remaining, "r" + (n++))));
             long ms = (System.nanoTime() - t0) / 1_000_000;
             front.afterAnswer();
             Map<String, Object> line = front.keptLines.isEmpty() ? null : front.keptLines.get(front.keptLines.size() - 1);
@@ -266,8 +272,8 @@ public final class FrontCheck {
             return k;
         }
 
-        void close() {
-            front.handle(Json.canonical(Json.map("protocol", Front.PROTOCOL, "request_type", "game_over", "request_id", "go")));
+        Map<String, Object> close() {
+            return front.handle(Json.canonical(gameOver(gameId)));
         }
     }
 
@@ -291,6 +297,8 @@ public final class FrontCheck {
         interruptedSearch(root);
         secondGame(root);
         secondGameAfterUnconfirmedExit(root);
+        closeDuringKill(root);
+        latchHasOneOwner(root);
         boolean all = true;
         for (Map<String, Object> r : results) {
             all &= Boolean.TRUE.equals(r.get("pass"));
@@ -554,6 +562,12 @@ public final class FrontCheck {
         check("FRONT.interrupt.attack_from_a_world_is_kept", "cap".equals(r.get("tag"))
                         && "combat_anchor".equals(r.get("path")) && Long.valueOf(0).equals(r.get("candidate")),
                 Json.map("tag", r.get("tag"), "path", r.get("path"), "candidate", r.get("candidate")));
+        Map<String, Object> first = some.choose(combat(104, "attack", group(14, 0, 2), "o-c", "p1"), 20_000, 600_000);
+        Map<String, Object> second = some.choose(combat(105, "attack", group(14, 1, 2), "o-e", "p1"), 20_000, 600_000);
+        check("FRONT.interrupt.whole_attack_has_one_tag", "cap".equals(first.get("tag")) && "cap".equals(second.get("tag"))
+                        && Long.valueOf(1).equals(second.get("candidate")) && some.decides("attack") == 2,
+                Json.map("tags", Arrays.asList(first.get("tag"), second.get("tag")), "candidate", second.get("candidate"),
+                        "searches", some.decides("attack")));
         some.close();
     }
 
@@ -580,6 +594,13 @@ public final class FrontCheck {
 
         a.start("g-second");
         boolean lockRemoved = !lock.exists();
+        List<Object> refused = new ArrayList<>();
+        for (Map<String, Object> late : Arrays.asList(gameOver("g-check"), choose("g-check", attack, 20_000, 600_000, "late"))) {
+            Map<String, Object> error = Json.obj(a.front.handle(Json.canonical(late)), "error");
+            refused.add(error == null ? null : error.get("code"));
+        }
+        check("FRONT.second_game.refuses_the_last_game", refused.equals(Arrays.asList("unknown_game", "unknown_game"))
+                && a.front.runner.alive() && a.decides("attack") == 1, Json.map("codes", refused));
         List<Object> usedThisGame = a.front.loyaltyUsed(observation(new ArrayList<>()));
         String thisGame = a.front.ownHistoryStep(damage);
         Map<String, Object> again = a.choose(attack, 20_000, 600_000);
@@ -622,6 +643,91 @@ public final class FrontCheck {
                 Json.map("latched", latched, "exits_confirmed_late", a.front.runner.exitsConfirmedLate, "path", r.get("path"),
                         "tag", r.get("tag")));
         a.close();
+    }
+
+    /** A killed runner that takes its time: it is alive until {@link #exit}. */
+    static final class SlowExit extends Process {
+        final java.util.concurrent.CountDownLatch killed = new java.util.concurrent.CountDownLatch(1);
+        private final java.util.concurrent.CountDownLatch gone = new java.util.concurrent.CountDownLatch(1);
+
+        void exit() {
+            gone.countDown();
+        }
+
+        @Override
+        public void destroy() {
+            killed.countDown();
+        }
+
+        @Override
+        public int waitFor() throws InterruptedException {
+            gone.await();
+            return 1;
+        }
+
+        @Override
+        public int exitValue() {
+            if (gone.getCount() > 0) {
+                throw new IllegalThreadStateException();
+            }
+            return 1;
+        }
+
+        @Override
+        public java.io.OutputStream getOutputStream() {
+            return new java.io.ByteArrayOutputStream();
+        }
+
+        @Override
+        public java.io.InputStream getInputStream() {
+            return new java.io.ByteArrayInputStream(new byte[0]);
+        }
+
+        @Override
+        public java.io.InputStream getErrorStream() {
+            return getInputStream();
+        }
+    }
+
+    static RunnerLink link(File work, Process runner) {
+        RunnerLink link = new RunnerLink(Arrays.asList("none"), work, new File(work, "runner-stderr.log"));
+        link.process = runner;
+        return link;
+    }
+
+    /** The restart thread kills a runner that does not boot; a close meanwhile must not report that runner gone. */
+    static void closeDuringKill(File root) throws Exception {
+        SlowExit runner = new SlowExit();
+        RunnerLink link = link(new File(root, "close-during-kill"), runner);
+        Thread restart = new Thread(() -> link.kill(System.nanoTime() + 20_000_000_000L));
+        restart.start();
+        runner.killed.await();
+        boolean goneWhileAlive = link.close();
+        runner.exit();
+        restart.join();
+        check("FRONT.link.close_sees_a_runner_being_killed", !goneWhileAlive && link.close(),
+                Json.map("gone_while_alive", goneWhileAlive));
+    }
+
+    /** A runner handed on to the next game's link: the old link no longer removes lock files, which may be the next runner's. */
+    static void latchHasOneOwner(File root) throws Exception {
+        File work = new File(root, "latch-owner");
+        File lock = new File(work, "db/cards.lock.db");
+        lock.getParentFile().mkdirs();
+        Files.write(lock.toPath(), new byte[]{1});
+        SlowExit runner = new SlowExit();
+        RunnerLink last = link(work, null);
+        last.unconfirmed = runner;
+        last.close();
+        RunnerLink next = last.forNextGame(1);
+        boolean latched = next.exitLatched() && lock.exists();
+        runner.exit();
+        boolean cleared = !next.exitLatched() && !lock.exists();
+        Files.write(lock.toPath(), new byte[]{2}); // the next runner's own
+        last.exitLatched(); // what the last link's reaper does when it wakes up late
+        check("FRONT.link.latch_has_one_owner", latched && cleared && lock.exists(),
+                Json.map("latched", latched, "cleared", cleared, "next_lock_kept", lock.exists()));
+        lock.delete();
     }
 
     /** Change 2: diagnostics after the decision stay inside the decision's clock. */

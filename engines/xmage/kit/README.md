@@ -122,9 +122,12 @@ What an entry does differently than in 0.3.0 (spellbench#418). Published boards 
   with visible lists, the opponent's cards now count against that row too. Before, a sampled world could hold one copy
   too many and miss another card. Model bots built with this kit use the same sampler.
 - **Interrupted searches:** one that is stopped before its first world is answered by the fallback (`cap`). In combat it
-  used to count as the bot's own "no attack" or "no block". A combat answer from a search that was stopped later is
-  tagged `cap`, as a priority answer already was. A search that ends just as its time runs out no longer stops the next.
-- **Several games:** an agent process can play another game after `game_over`. It used to play fallback moves only.
+  used to count as the bot's own "no attack" or "no block". A combat plan from a search that was stopped later is
+  tagged `cap` for every creature, as a priority answer already was. A tree search (`kit-mcts`) that is stopped early in
+  one world keeps the worlds it finished; the whole request used to fail. A search that ends just as its time runs out
+  no longer stops the next.
+- **Several games:** an agent process can play another game after `game_over`. It used to play fallback moves only. A
+  request that names any other game gets `unknown_game`.
 
 ## Mechanics register
 
