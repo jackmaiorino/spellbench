@@ -131,11 +131,14 @@ public final class SpellbenchPromptsTest extends CardTestPlayerBase {
     @Test
     public void attackTriggersNameTheAttackedPlaneswalker() {
         addCard(Zone.BATTLEFIELD, playerB, "Jace Beleren");
+        addCard(Zone.BATTLEFIELD, playerB, "Liliana Vess"); // attacked by a creature neither trigger is about
         addCard(Zone.BATTLEFIELD, playerA, "Hired Claw", 2);
         addCard(Zone.BATTLEFIELD, playerA, "Borderland Marauder");
+        addCard(Zone.BATTLEFIELD, playerA, "Grizzly Bears");
         attack(1, playerA, "Hired Claw", "Jace Beleren");
         attack(1, playerA, "Borderland Marauder", "Jace Beleren");
-        attackWith("Grizzly Bears");
+        attack(1, playerA, "Grizzly Bears", "Liliana Vess");
+        play(PhaseStep.POSTCOMBAT_MAIN);
         String lizard = "Hired Claw [Hired Claw in battlefield, Jace Beleren in battlefield] #0";
         assertTriggers(0, lizard, lizard,
                 "Borderland Marauder [Borderland Marauder in battlefield, Jace Beleren in battlefield] #0");
