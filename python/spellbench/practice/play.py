@@ -113,7 +113,9 @@ class StdioPeer:
         self._closed = False
         self._deadline: float | None = None
         self.arrived_ns: int | None = None
-        self._lines: queue.Queue[tuple[int, bytes | BaseException]] = queue.Queue()
+        # One line may wait here. The thread reads no further until it is taken, so a guest that never stops writing
+        # fills its own pipe and not the host's memory.
+        self._lines: queue.Queue[tuple[int, bytes | BaseException]] = queue.Queue(maxsize=1)
         threading.Thread(target=self._receive, args=(stdin,), daemon=True).start()
 
     def _receive(self, stdin: BinaryIO) -> None:
