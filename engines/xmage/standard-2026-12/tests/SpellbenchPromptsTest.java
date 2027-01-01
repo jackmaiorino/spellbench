@@ -11,7 +11,6 @@ import mage.constants.Zone;
 import mage.game.Game;
 import mage.game.GameException;
 import mage.game.TwoPlayerDuel;
-import mage.game.events.GameEvent;
 import mage.game.mulligan.MulliganType;
 import mage.game.permanent.Permanent;
 import mage.player.spellbench.ids.ObjectIds;
@@ -37,15 +36,16 @@ import java.util.function.Function;
 import static org.junit.Assert.*;
 
 /**
- * What a seat is told when it orders triggers or chooses between replacement effects, and the order of abilities a
- * permanent gained (issue #418). XMage's test players play real cards; those two prompts go through the engine's own
- * {@link SeatPlayer} and {@link Exchange}, so each decision is the one a bot would get. The first candidate is taken.
+ * What a seat is told when it orders triggers, that it is not asked to order replacement effects, and the order of
+ * abilities a permanent gained (issue #418). XMage's test players play real cards; both choices go through the engine's
+ * own {@link SeatPlayer} and {@link Exchange}, so each decision is the one a bot would get. The first candidate is taken.
  */
 public final class SpellbenchPromptsTest extends CardTestPlayerBase {
 
     private final Map<String, SeatState> seats = new HashMap<>();
     private final List<Map<String, Object>> decisions = new ArrayList<>();
     private final Map<Map<String, Object>, List<String>> rules = new HashMap<>(); // the triggers' texts, by decision
+    private final List<String> replacements = new ArrayList<>(); // the choices between replacement effects
     private Exchange exchange;
 
     // ---------------------------------------------------------------------------------------------
@@ -245,147 +245,19 @@ public final class SpellbenchPromptsTest extends CardTestPlayerBase {
     }
 
     // ---------------------------------------------------------------------------------------------
-    // choose_replacement: affected and event
+    // replacement effects: the engine declares that it orders them itself
 
     @Test
-    public void damageToAPlayer() {
-        twoFurnaces();
-        castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Lightning Bolt", playerB);
-        play(PhaseStep.BEGIN_COMBAT);
-        assertReplacement("p1", "damage", "player p1", "Furnace of Rath", "Furnace of Rath");
-    }
-
-    @Test
-    public void damageToACreature() {
-        twoFurnaces();
-        addCard(Zone.BATTLEFIELD, playerB, "Craw Wurm");
-        castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Lightning Bolt", "Craw Wurm");
-        play(PhaseStep.BEGIN_COMBAT);
-        assertReplacement("p1", "damage", "Craw Wurm in battlefield", "Furnace of Rath", "Furnace of Rath");
-    }
-
-    @Test
-    public void draw() {
-        addCard(Zone.BATTLEFIELD, playerA, "Thought Reflection", 2);
-        addCard(Zone.BATTLEFIELD, playerA, "Island", 3);
-        addCard(Zone.HAND, playerA, "Divination");
-        castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Divination");
-        play(PhaseStep.BEGIN_COMBAT);
-        assertReplacement("p0", "draw", "player p0", "Thought Reflection", "Thought Reflection");
-    }
-
-    @Test
-    public void life() {
-        addCard(Zone.BATTLEFIELD, playerA, "Boon Reflection", 2);
-        addCard(Zone.BATTLEFIELD, playerA, "Plains", 4);
-        addCard(Zone.HAND, playerA, "Angel's Mercy");
-        castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Angel's Mercy");
-        play(PhaseStep.BEGIN_COMBAT);
-        assertReplacement("p0", "life", "player p0", "Boon Reflection", "Boon Reflection");
-    }
-
-    @Test
-    public void counters() {
-        addCard(Zone.BATTLEFIELD, playerA, "Doubling Season", 2);
-        addCard(Zone.BATTLEFIELD, playerA, "Grizzly Bears");
-        addCard(Zone.BATTLEFIELD, playerA, "Forest");
-        addCard(Zone.HAND, playerA, "Battlegrowth");
-        castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Battlegrowth", "Grizzly Bears");
-        play(PhaseStep.BEGIN_COMBAT);
-        assertReplacement("p0", "counters", "Grizzly Bears in battlefield", "Doubling Season", "Doubling Season");
-    }
-
-    @Test
-    public void anotherKindOfEvent() {
-        addCard(Zone.BATTLEFIELD, playerA, "Doubling Season", 2);
+    public void theEngineOrdersReplacementEffects() {
+        // a question about them would have to name these tokens before they exist
+        addCard(Zone.BATTLEFIELD, playerB, "Orb of Dreams", 2);
         addCard(Zone.BATTLEFIELD, playerA, "Mountain", 2);
         addCard(Zone.HAND, playerA, "Dragon Fodder");
         castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Dragon Fodder");
         play(PhaseStep.BEGIN_COMBAT);
-        assertReplacement("p0", "other", "player p0", "Doubling Season", "Doubling Season");
-    }
-
-    @Test
-    public void aCreatureThatWouldDie() {
-        graveyardHate();
-        addCard(Zone.BATTLEFIELD, playerA, "Grizzly Bears");
-        addCard(Zone.BATTLEFIELD, playerB, "Mountain");
-        addCard(Zone.HAND, playerB, "Lightning Bolt");
-        castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerB, "Lightning Bolt", "Grizzly Bears");
-        play(PhaseStep.BEGIN_COMBAT);
-        assertReplacement("p0", "zone_change", "Grizzly Bears in battlefield", "Leyline of the Void", "Rest in Peace");
-    }
-
-    @Test
-    public void aCardThatIsPutOntoTheBattlefield() {
-        addCard(Zone.BATTLEFIELD, playerB, "Containment Priest", 2);
-        addCard(Zone.GRAVEYARD, playerA, "Grizzly Bears");
-        addCard(Zone.BATTLEFIELD, playerA, "Swamp");
-        addCard(Zone.HAND, playerA, "Reanimate");
-        castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Reanimate", "Grizzly Bears");
-        play(PhaseStep.BEGIN_COMBAT);
-        assertReplacement("p0", "enter_battlefield", "Grizzly Bears in graveyard",
-                "Containment Priest", "Containment Priest");
-    }
-
-    @Test
-    public void aCreatureSpellThatResolves() {
-        enterTapped();
-        addCard(Zone.BATTLEFIELD, playerA, "Forest", 2);
-        addCard(Zone.HAND, playerA, "Grizzly Bears");
-        castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Grizzly Bears");
-        play(PhaseStep.BEGIN_COMBAT);
-        assertReplacement("p0", "enter_battlefield", "Grizzly Bears in stack",
-                "Authority of the Consuls", "Orb of Dreams");
-    }
-
-    @Test
-    public void aCreatureFromTheLibraryBecomesPublicAsItEnters() {
-        enterTapped();
-        library(playerA, "Forest", "Ornithopter", "Plains");
-        addCard(Zone.BATTLEFIELD, playerA, "Ornithopter");
-        addCard(Zone.BATTLEFIELD, playerA, "Island", 3);
-        addCard(Zone.HAND, playerA, "Tinker");
-        castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Tinker");
-        setChoice(playerA, "Ornithopter"); // sacrificed
-        addTarget(playerA, "Ornithopter"); // found
-        play(PhaseStep.BEGIN_COMBAT);
-        assertReplacement("p0", "enter_battlefield", "Ornithopter in library",
-                "Authority of the Consuls", "Orb of Dreams");
-    }
-
-    @Test
-    public void aCardThatEntersFaceDownStaysHidden() {
-        enterTapped();
-        library(playerA, "Forest", "Plains");
-        addCard(Zone.BATTLEFIELD, playerA, "Plains", 2);
-        addCard(Zone.HAND, playerA, "Soul Summons");
-        castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Soul Summons");
-        play(PhaseStep.BEGIN_COMBAT);
-        assertReplacement("p0", "enter_battlefield", "player p0", "Authority of the Consuls", "Orb of Dreams");
-        assertEquals(Collections.emptyList(), observation(0).get("known"));
-    }
-
-    @Test
-    public void aTokenThatWouldEnterDoesNotExistYet() {
-        enterTapped();
-        addCard(Zone.BATTLEFIELD, playerA, "Mountain", 2);
-        addCard(Zone.HAND, playerA, "Dragon Fodder");
-        castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Dragon Fodder");
-        play(PhaseStep.BEGIN_COMBAT);
-        assertReplacement("p0", "enter_battlefield", "player p0", "Authority of the Consuls", "Orb of Dreams");
-    }
-
-    @Test
-    public void aMilledCardStaysHidden() {
-        graveyardHate();
-        library(playerA, "Forest", "Plains", "Swamp", "Island", "Mountain");
-        addCard(Zone.BATTLEFIELD, playerB, "Island");
-        addCard(Zone.HAND, playerB, "Tome Scour");
-        castSpell(2, PhaseStep.PRECOMBAT_MAIN, playerB, "Tome Scour", playerA);
-        play(2, PhaseStep.BEGIN_COMBAT);
-        assertReplacement("p0", "zone_change", "player p0", "Leyline of the Void", "Rest in Peace");
-        assertEquals(Collections.emptyList(), observation(0).get("known"));
+        assertTappedCount("Goblin Token", true, 2);
+        assertEquals("[p1 0 of 2, p0 0 of 2, p0 0 of 2]", replacements.toString()); // the second Orb, then the tokens
+        assertEquals(Collections.emptyList(), decisions);
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -395,6 +267,8 @@ public final class SpellbenchPromptsTest extends CardTestPlayerBase {
     private static final String GOND = "{T}: Create a 1/1 green Elf Warrior creature token.";
     private static final String KNACK = "{T}: Return target nonland permanent to its owner's hand.";
     private static final String VITAE = "{0}: Untap {this}. Activate only once.";
+    private static final String MANTLE = "{3}, {Q}: This creature gets +2/+2 until end of turn.";
+    private static final String LONGBOW = "{T}: This creature deals 1 damage to any target.";
     private static final String GREEN = "{T}: Add {G}.";
     private static final String ANY_COLOR = "{T}: Add one mana of any color.";
 
@@ -431,6 +305,19 @@ public final class SpellbenchPromptsTest extends CardTestPlayerBase {
     public void spellsAndPermanentsShareOneClockTheOtherWay() {
         enchantBears("Touch of Vitae", "Hermetic Study");
         assertIndexes("Grizzly Bears", AbilityType.ACTIVATED_NONMANA, VITAE, STUDY);
+    }
+
+    @Test
+    public void aSpellIsOlderThanAPermanentThatEntersLater() {
+        // an Aura would count from when it was attached
+        addCard(Zone.BATTLEFIELD, playerA, "Metallic Sliver");
+        addCard(Zone.BATTLEFIELD, playerA, "Forest", 3);
+        addCard(Zone.BATTLEFIELD, playerA, "Swamp", 2);
+        addCard(Zone.HAND, playerA, "Touch of Vitae");
+        addCard(Zone.HAND, playerA, "Crypt Sliver");
+        castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Touch of Vitae", "Metallic Sliver", true);
+        castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Crypt Sliver", true);
+        assertIndexes("Metallic Sliver", AbilityType.ACTIVATED_NONMANA, VITAE, "{T}: Regenerate target Sliver.");
     }
 
     @Test
@@ -471,6 +358,47 @@ public final class SpellbenchPromptsTest extends CardTestPlayerBase {
         activateAbility(1, PhaseStep.PRECOMBAT_MAIN, playerA, "{2}", "Great Divide Guide");
         waitStackResolved(1, PhaseStep.PRECOMBAT_MAIN);
         assertIndexes("Multiversal Passage", AbilityType.ACTIVATED_MANA, GREEN, ANY_COLOR);
+    }
+
+    @Test
+    public void aPermanentThatReturnsIsANewOne() {
+        // the Hierophants are older than the Guide until Cloudshift exiles and returns them
+        addCard(Zone.BATTLEFIELD, playerA, "Forest", 6);
+        addCard(Zone.BATTLEFIELD, playerA, "Plains");
+        addCard(Zone.HAND, playerA, "Citanul Hierophants");
+        addCard(Zone.HAND, playerA, "Great Divide Guide");
+        addCard(Zone.HAND, playerA, "Cloudshift");
+        castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Citanul Hierophants", true);
+        castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Great Divide Guide", true);
+        castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Cloudshift", "Citanul Hierophants", true);
+        assertIndexes("Great Divide Guide", AbilityType.ACTIVATED_MANA, ANY_COLOR, GREEN);
+    }
+
+    @Test
+    public void anEquipmentCountsFromWhenItWasAttached() {
+        addCard(Zone.BATTLEFIELD, playerA, "Viridian Longbow"); // the older one
+        addCard(Zone.BATTLEFIELD, playerA, "Umbral Mantle");
+        addCard(Zone.BATTLEFIELD, playerA, "Grizzly Bears");
+        addCard(Zone.BATTLEFIELD, playerA, "Forest", 6);
+        addCard(Zone.HAND, playerA, "Touch of Vitae");
+        equip("{0}", "Grizzly Bears");
+        castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Touch of Vitae", "Grizzly Bears", true);
+        equip("{3}", "Grizzly Bears");
+        assertIndexes("Grizzly Bears", AbilityType.ACTIVATED_NONMANA, MANTLE, VITAE, LONGBOW);
+    }
+
+    @Test
+    public void anEquipmentThatComesBackIsTheYoungest() {
+        addCard(Zone.BATTLEFIELD, playerA, "Umbral Mantle"); // the older one
+        addCard(Zone.BATTLEFIELD, playerA, "Viridian Longbow");
+        addCard(Zone.BATTLEFIELD, playerA, "Grizzly Bears");
+        addCard(Zone.BATTLEFIELD, playerA, "Silvercoat Lion");
+        addCard(Zone.BATTLEFIELD, playerA, "Forest", 3);
+        equip("{0}", "Grizzly Bears");
+        equip("{3}", "Grizzly Bears");
+        equip("{0}", "Silvercoat Lion");
+        equip("{0}", "Grizzly Bears");
+        assertIndexes("Grizzly Bears", AbilityType.ACTIVATED_NONMANA, LONGBOW, MANTLE);
     }
 
     @Test
@@ -556,22 +484,6 @@ public final class SpellbenchPromptsTest extends CardTestPlayerBase {
         play(PhaseStep.POSTCOMBAT_MAIN);
     }
 
-    private void twoFurnaces() {
-        addCard(Zone.BATTLEFIELD, playerA, "Furnace of Rath", 2);
-        addCard(Zone.BATTLEFIELD, playerA, "Mountain");
-        addCard(Zone.HAND, playerA, "Lightning Bolt");
-    }
-
-    private void graveyardHate() {
-        addCard(Zone.BATTLEFIELD, playerB, "Rest in Peace");
-        addCard(Zone.BATTLEFIELD, playerB, "Leyline of the Void");
-    }
-
-    private void enterTapped() {
-        addCard(Zone.BATTLEFIELD, playerB, "Orb of Dreams");
-        addCard(Zone.BATTLEFIELD, playerB, "Authority of the Consuls");
-    }
-
     private void enchantBears(String first, String second) {
         addCard(Zone.BATTLEFIELD, playerA, "Grizzly Bears");
         addCard(Zone.BATTLEFIELD, playerA, "Island", 3);
@@ -580,6 +492,11 @@ public final class SpellbenchPromptsTest extends CardTestPlayerBase {
         addCard(Zone.HAND, playerA, second);
         castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, first, "Grizzly Bears", true);
         castSpell(1, PhaseStep.PRECOMBAT_MAIN, playerA, second, "Grizzly Bears", true);
+    }
+
+    private void equip(String cost, String creature) {
+        activateAbility(1, PhaseStep.PRECOMBAT_MAIN, playerA, "Equip " + cost, creature);
+        waitStackResolved(1, PhaseStep.PRECOMBAT_MAIN);
     }
 
     /** A land that gives itself a mana ability by becoming a Forest. */
@@ -620,37 +537,33 @@ public final class SpellbenchPromptsTest extends CardTestPlayerBase {
         assertEquals(lines(Arrays.asList(expected)), lines(told));
     }
 
-    private void assertReplacement(String seat, String event, String affected, String... sources) {
-        assertFalse("nobody was asked", decisions.isEmpty());
-        assertEquals(seat, decisions.get(0).get("acting_seat"));
-        List<String> told = new ArrayList<>();
-        for (Map<String, Object> choice : candidates(0)) {
-            assertEquals("choose_replacement", choice.get("kind"));
-            Map<String, Object> target = castMap(choice.get("affected"));
-            assertEquals(event + ": " + affected, choice.get("event") + ": " + (target.containsKey("player")
-                    ? "player " + target.get("player") : name(castMap(target.get("object")))));
-            if (target.containsKey("object")) {
-                assertHeldInOrder(0, Collections.singletonList(castMap(target.get("object"))));
-            }
-            told.add((String) castMap(choice.get("replacement_source")).get("card_name"));
-        }
-        assertEquals(lines(Arrays.asList(sources)), lines(told));
-    }
-
-    /** The texts of a permanent's abilities of one type, by the index a seat names them with. */
+    /** The texts of a permanent's abilities of one type, by the index a seat names them with, also after a rewind. */
     private void assertIndexes(String card, AbilityType type, String... expected) {
-        Map<Long, String> byIndex = new TreeMap<>();
+        List<String> told = new ArrayList<>();
         runCode("indexes", 1, PhaseStep.PRECOMBAT_MAIN, playerA, (info, player, game) -> {
             Permanent permanent = getPermanent(card);
-            for (Ability ability : permanent.getAbilities(game)) {
-                if (ability.getAbilityType() == type) {
-                    byIndex.put(SeatPlayer.abilityIndex(game, ability), ability.getRule());
-                }
-            }
+            Game rewound = game.copy();
+            told.add(indexes(game, permanent, type));
+            told.add(indexes(rewound, permanent, type));
+            rewound.applyEffects();
+            told.add(indexes(rewound, permanent, type));
         });
         play(PhaseStep.BEGIN_COMBAT);
-        assertEquals(Arrays.asList(expected).toString(), byIndex.values().toString());
-        assertEquals("{0=", byIndex.toString().substring(0, 3));
+        Map<Long, String> byIndex = new TreeMap<>();
+        for (String text : expected) {
+            byIndex.put((long) byIndex.size(), text);
+        }
+        assertEquals(Collections.nCopies(3, byIndex.toString()), told);
+    }
+
+    private static String indexes(Game game, Permanent permanent, AbilityType type) {
+        Map<Long, String> byIndex = new TreeMap<>();
+        for (Ability ability : game.getPermanent(permanent.getId()).getAbilities(game)) {
+            if (ability.getAbilityType() == type) {
+                byIndex.put(SeatPlayer.abilityIndex(game, ability), ability.getRule());
+            }
+        }
+        return byIndex.toString();
     }
 
     /** Each reference repeats a record of the observation, and they come in the observation's order. */
@@ -793,9 +706,10 @@ public final class SpellbenchPromptsTest extends CardTestPlayerBase {
         }
 
         @Override
-        public int chooseReplacementEffect(GameEvent event, Map<String, String> effects,
-                                           Map<String, MageObject> objects, Game game) {
-            return pose(getName(), game, seat -> seat.chooseReplacementEffect(event, effects, objects, game), null);
+        public int chooseReplacementEffect(Map<String, String> effects, Map<String, MageObject> objects, Game game) {
+            int chosen = pose(getName(), game, seat -> seat.chooseReplacementEffect(effects, objects, game), null);
+            replacements.add(getName() + " " + chosen + " of " + effects.size());
+            return chosen;
         }
     }
 }

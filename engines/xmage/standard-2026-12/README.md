@@ -83,9 +83,9 @@ not been audited.
 
 ## Ordering prompts (version 0.2.0)
 
-Version 0.1.0 left most of these prompts blank, as the published engine does
-([#418](https://github.com/jackmaiorino/spellbench/issues/418)). XMage now keeps
-the facts (patch 0008) and the seat gets them, as
+Version 0.1.0 told a bot little about these choices, as the published engine
+does ([#418](https://github.com/jackmaiorino/spellbench/issues/418)). XMage now
+keeps the facts (patch 0008), as
 [ruling R6](../../../docs/design/2026-10-09-xmage-protocol-rulings.md) asks.
 
 - `order_pick` for triggers: `event_objects` lists what took part in the event
@@ -94,19 +94,17 @@ the facts (patch 0008) and the seat gets them, as
   When an event covers more than the ability cares about, for example several
   creatures that attack or die together, it lists only those the ability is
   about. `instance` counts triggers that are otherwise the same.
-- `choose_replacement`: `affected` is what the event happens to and `event`
-  says what happens.
 - `ability_index`: abilities an object gained follow its own in timestamp order
-  (rule 613.7). An Equipment counts from when it entered, not from when it was
-  attached, because XMage does not record the latter.
+  (rule 613.7). An Aura or Equipment counts from when it was last attached.
+- Replacement effects are not a prompt any more. The engine applies them in
+  XMage's order and declares that (`engine_defaults.replacement_order` is
+  `"engine_order"`). `choose_replacement` must name what the event happens to,
+  and a token that is about to enter has no reference yet; R6 names this default
+  for such a case. It changes no result on this board: where two of these
+  effects can meet in a pairing of its lists, they come to the same in any order.
 
-These rules were checked against the events behind every trigger of the board's
+The triggers were checked against the events behind every trigger of the board's
 cards, and `SpellbenchPromptsTest` plays the kinds that need special care.
-
-One gap remains. A token that is about to be created has no reference, and
-neither has a card that is hidden in a library, also when it enters face down.
-The protocol does not let `affected` be empty, so the choosing player stands in
-there, while `event` still says what happens.
 
 The adapters for the maintainer's network ([models](../models) and
 `python/tools/xmage_maintainer_native_agent.py`) rebuild the published engine's

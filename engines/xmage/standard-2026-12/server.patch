@@ -17,7 +17,24 @@ diff --git a/src/main/java/mage/player/spellbench/server/EngineProfile.java b/sr
 
      /**
       * The kinds the decision mapper ({@code decide.SeatPlayer}) can emit (task X4). Not declared: the reserved kinds;
-@@ -64,5 +65,10 @@
+@@ -29,13 +30,14 @@
+      * {@code choose_starting_player} (starts are host-assigned); {@code activate_mana_ability} unless explicitly
+      * enabled for ordinary priority; {@code choose_cost_option} and {@code optional_cast}
+-     * (XMage reaches them through yes/no and card choices the mapper poses as other kinds).
++     * (XMage reaches them through yes/no and card choices the mapper poses as other kinds); {@code choose_replacement}
++     * (the engine orders replacement effects itself, see {@code engine_defaults}).
+      */
+     static final List<String> DECISION_KINDS = Arrays.asList(
+             "pass", "play_land", "cast_spell", "activate_ability", "special_action",
+             "choose_target", "finish_target_selection", "choose_cost_target", "choose_cast_method",
+             "choose_spell_mode", "choose_option", "choose_color", "choose_number", "choose_boolean",
+             "choose_name", "select_object", "finish_selection", "optional_cost", "mulligan", "order_pick",
+-            "arrange_card", "choose_replacement", "declare_attack", "declare_block", "distribute", "choose_pile");
++            "arrange_card", "declare_attack", "declare_block", "distribute", "choose_pile");
+ 
+     public final String rulesSnapshotId;
+     public final String cardPoolIdentity;
+@@ -64,5 +66,10 @@
      private EngineProfile(String rulesSnapshotId, String cardPoolIdentity, String sourceRevision,
 -                          List<CatalogDeck> catalog, boolean priorityMana, boolean stackText) {
 +                          List<CatalogDeck> catalog, boolean priorityMana, boolean stackText) throws IOException {
@@ -29,21 +46,30 @@ diff --git a/src/main/java/mage/player/spellbench/server/EngineProfile.java b/sr
          this.rulesSnapshotId = rulesSnapshotId;
          this.cardPoolIdentity = cardPoolIdentity;
          this.sourceRevision = sourceRevision;
-@@ -149,5 +155,5 @@
+@@ -149,5 +156,5 @@
          m.put("engine", engine);
          m.put("formats", new ArrayList<Object>(FORMATS));
 -        m.put("deck_sources", Arrays.<Object>asList("catalog", "decklist"));
 +        m.put("deck_sources", Collections.singletonList("decklist"));
          List<Object> decks = new ArrayList<>();
          for (CatalogDeck d : catalog) {
-@@ -167,5 +173,5 @@
+@@ -167,5 +174,5 @@
          m.put("catalog", decks);
          Map<String, Object> rules = new LinkedHashMap<>();
 -        rules.put("mulligan", Arrays.<Object>asList("london", "none"));
 +        rules.put("mulligan", Collections.singletonList("london"));
          rules.put("starting_player", Arrays.<Object>asList("host_assigned"));
          m.put("rules_supported", rules);
-@@ -186,7 +192,7 @@
+@@ -173,7 +180,7 @@
+         m.put("decision_kinds", new ArrayList<Object>(decisionKinds));
+         Map<String, Object> defaults = new LinkedHashMap<>();
+         defaults.put("trigger_order", null);
+-        defaults.put("replacement_order", null);
++        defaults.put("replacement_order", "engine_order");
+         defaults.put("combat_damage_assignment", null);
+         defaults.put("mana_payment", "engine_autopay");
+         m.put("engine_defaults", defaults);
+@@ -186,7 +193,7 @@
      }
 
      /** Section 6.9 flags, conservative (design draft Section 3.7); one flips on only with a faithfulness audit. */
@@ -52,7 +78,7 @@ diff --git a/src/main/java/mage/player/spellbench/server/EngineProfile.java b/sr
          return observationFlags(false);
      }
 
-@@ -203,7 +209,7 @@
+@@ -203,7 +210,7 @@
          f.put("full_name", true);
          f.put("exiled_by", false);
          f.put("stack_text", stackText);
@@ -304,42 +330,47 @@ diff --git a/src/main/java/mage/player/spellbench/decide/SeatPlayer.java b/src/m
      }
  
      /** The source's public name when its object is gone (Section 6.6); null for an object hidden from both. */
-@@ -2738,6 +2743,13 @@ final class SeatPlayer extends AutoPayPlayer {
+@@ -2735,41 +2740,11 @@ final class SeatPlayer extends AutoPayPlayer {
+         return Normalizer.normalize(o.getName(), Normalizer.Form.NFC);
+     }
+ 
++    /** XMage's first effect: the engine declares {@code replacement_order: "engine_order"} (Section 7.6; ruling R6). */
      @Override
      public int chooseReplacementEffect(Map<String, String> effectsMap, Map<String, MageObject> objectsMap,
                                         Game game) {
-+        // XMage passes the event since patch 0008; without it the seat could not be told what the choice is about
-+        throw fail(new IllegalStateException("a replacement choice without its event"));
-+    }
-+
-+    @Override
-+    public int chooseReplacementEffect(GameEvent event, Map<String, String> effectsMap,
-+                                       Map<String, MageObject> objectsMap, Game game) {
-         if (effectsMap == null || effectsMap.size() <= 1) {
-             return 0;
-         }
-@@ -2748,16 +2760,20 @@ final class SeatPlayer extends AutoPayPlayer {
-             List<String> keys = new ArrayList<>(effectsMap.keySet());
-             long count = keys.size();
-             String me = seat();
-+            String what = StandardPrompts.event(event);
-+            Card entering = "enter_battlefield".equals(what) ? game.getCard(event.getTargetId()) : null;
-+            if (entering != null && !entering.isFaceDown(game)) {
-+                // it becomes public as it enters, and no card of this board would keep it hidden instead
-+                pose.shown.add(entering.getId());
-+            }
-             for (int i = 0; i < keys.size(); i++) {
-                 MageObject obj = objectsMap == null ? null : objectsMap.get(keys.get(i));
-                 UUID objId = obj == null ? null : obj.getId();
-                 long index = i;
-                 pose.add(o -> {
-                     Map<String, Object> s = sem("choose_replacement");
+-        if (effectsMap == null || effectsMap.size() <= 1) {
+-            return 0;
+-        }
+-        live(game, "chooseReplacementEffect");
+-        try {
+-            Pose pose = new Pose(seat(), false, "choose_replacement");
+-            pose.sort = false;
+-            List<String> keys = new ArrayList<>(effectsMap.keySet());
+-            long count = keys.size();
+-            String me = seat();
+-            for (int i = 0; i < keys.size(); i++) {
+-                MageObject obj = objectsMap == null ? null : objectsMap.get(keys.get(i));
+-                UUID objId = obj == null ? null : obj.getId();
+-                long index = i;
+-                pose.add(o -> {
+-                    Map<String, Object> s = sem("choose_replacement");
 -                    Map<String, Object> affected = new LinkedHashMap<>();
 -                    affected.put("player", me);
 -                    s.put("affected", affected);
 -                    s.put("event", "other");
-+                    s.put("affected", StandardPrompts.affected(event, me, o));
-+                    s.put("event", what);
-                     s.put("replacement_source", objId == null ? null : o.reference(objId));
-                     s.put("replacement_index", index);
-                     s.put("replacement_count", count);
+-                    s.put("replacement_source", objId == null ? null : o.reference(objId));
+-                    s.put("replacement_index", index);
+-                    s.put("replacement_count", count);
+-                    return s;
+-                });
+-            }
+-            return ask(pose);
+-        } catch (Exchange.Closed e) {
+-            throw e;
+-        } catch (RuntimeException e) {
+-            throw fail(e);
+-        }
++        return 0;
+     }
+ 
+     @Override

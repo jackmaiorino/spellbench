@@ -1,6 +1,6 @@
 Keep the facts the ordering prompts of protocol v2 are about (Section 7.3, spellbench#418): the objects of the event
-an ability triggered on, the event a replacement choice is about, and the timestamp of the effect that granted an
-ability. XMage itself reads none of them, so its games do not change.
+an ability triggered on, and the timestamp of the effect that granted an ability. XMage itself reads neither, so its
+games do not change.
 
 diff --git a/Mage/src/main/java/mage/abilities/TriggeredAbility.java b/Mage/src/main/java/mage/abilities/TriggeredAbility.java
 --- a/Mage/src/main/java/mage/abilities/TriggeredAbility.java
@@ -122,8 +122,8 @@ diff --git a/Mage/src/main/java/mage/abilities/effects/ContinuousEffects.java b/
  
 +    // for the abilities the last apply() granted: ability id -> age of the effect that granted it, see noteGranted
 +    private final Map<UUID, Long> grantedAt = new HashMap<>();
-+    // for granting effects that are not from a permanent's static ability: effect id -> number of the next permanent when they began
-+    private final Map<UUID, Integer> began = new HashMap<>();
++    // when a permanent was last attached, and when a granting effect began that is not from a permanent's static ability
++    private final Map<UUID, Long> since = new HashMap<>();
 +    private ContinuousEffect applying = null; // the effect apply() is working on
 +    private Ability applyingSource = null;
 +
@@ -135,19 +135,10 @@ diff --git a/Mage/src/main/java/mage/abilities/effects/ContinuousEffects.java b/
          collectAllEffects();
          order = effect.order;
 +        grantedAt.putAll(effect.grantedAt);
-+        began.putAll(effect.began);
++        since.putAll(effect.since);
      }
  
      private synchronized void collectAllEffects() {
-@@ -896,7 +906,7 @@ public class ContinuousEffects implements Serializable {
-                 Map<String, String> effectsMap = new LinkedHashMap<>();
-                 Map<String, MageObject> objectsMap = new LinkedHashMap<>();
-                 prepareReplacementEffectMaps(rEffects, game, effectsMap, objectsMap);
--                index = player.chooseReplacementEffect(effectsMap, objectsMap, game);
-+                index = player.chooseReplacementEffect(event, effectsMap, objectsMap, game);
-             }
-             // get the selected effect
-             int checked = 0;
 @@ -969,6 +979,7 @@ public class ContinuousEffects implements Serializable {
  
      //20091005 - 613
@@ -223,7 +214,7 @@ diff --git a/Mage/src/main/java/mage/abilities/effects/ContinuousEffects.java b/
              }
          }
  
-@@ -1140,25 +1151,71 @@ public class ContinuousEffects implements Serializable {
+@@ -1140,25 +1151,89 @@ public class ContinuousEffects implements Serializable {
          for (ContinuousEffect effect : layer) {
              Set<Ability> abilities = layeredEffects.getAbility(effect.getId());
              for (Ability ability : abilities) {
@@ -263,12 +254,30 @@ diff --git a/Mage/src/main/java/mage/abilities/effects/ContinuousEffects.java b/
 +    }
 +
 +    /**
++     * The time is counted in permanents, which the state numbers as they enter, and between two of them in what was noted
++     */
++    private static long entered(int permanent) {
++        return (long) permanent << 20;
++    }
++
++    private long now(int nextPermanent) {
++        return Math.max(entered(nextPermanent - 1), since.isEmpty() ? 0 : Collections.max(since.values())) + 1;
++    }
++
++    /**
++     * An Aura or Equipment gets a new timestamp when it becomes attached (613.7e)
++     */
++    public void noteAttached(UUID permanentId, int nextPermanent) {
++        since.put(permanentId, now(nextPermanent));
++    }
++
++    /**
 +     * Called for every ability added to the game state. Notes the age of the effect that grants it (613.7a, b): a static
 +     * ability's effect is as old as its permanent or as the effect that gave it that ability, whichever is later, and any
-+     * other effect is as old as itself. Both are counted in permanents, which the state numbers as they enter.
++     * other effect is as old as itself.
 +     * <p>
 +     * The order of the effects can't be used: an effect gets a new one when it is first listed for layer 6, and every
-+     * effect of a copied permanent is new in each apply(). It only tells effects of the same age apart.
++     * effect of a copied permanent is new in each apply().
 +     */
 +    public void noteGranted(Ability ability, Battlefield battlefield, int nextPermanent) {
 +        if (applying == null) {
@@ -277,15 +286,15 @@ diff --git a/Mage/src/main/java/mage/abilities/effects/ContinuousEffects.java b/
 +        Permanent source = applyingSource instanceof StaticAbility ? battlefield.getPermanent(applyingSource.getSourceId()) : null;
 +        long age;
 +        if (source == null) {
-+            age = 2L * began.computeIfAbsent(applying.getId(), id -> nextPermanent) - 1; // just before the next permanent
++            age = since.computeIfAbsent(applying.getId(), id -> now(nextPermanent));
 +        } else {
-+            age = 2L * source.getCreateOrder();
++            age = Math.max(entered(source.getCreateOrder()), since.getOrDefault(source.getId(), 0L));
 +            Long gained = grantedAt.get(applyingSource.getId());
 +            if (gained != null) {
-+                age = Math.max(age, gained >> 32);
++                age = Math.max(age, gained);
 +            }
 +        }
-+        grantedAt.put(ability.getId(), (age << 32) + applying.getOrder());
++        grantedAt.put(ability.getId(), age);
 +    }
 +
 +    /**
@@ -298,7 +307,7 @@ diff --git a/Mage/src/main/java/mage/abilities/effects/ContinuousEffects.java b/
      private boolean abilityActive(Ability ability, Game game) {
          MageObject object = game.getObject(ability.getSourceId());
          return object != null && object.hasAbility(ability, game);
-@@ -1222,7 +1279,7 @@ public class ContinuousEffects implements Serializable {
+@@ -1222,7 +1297,7 @@ public class ContinuousEffects implements Serializable {
          for (Ability ability : abilities) {
              //effect.apply(currentLayer, SubLayer.NA, ability, game);
              if (isAbilityStillExists(game, ability, effect)) {
@@ -322,7 +331,21 @@ diff --git a/Mage/src/main/java/mage/game/GameImpl.java b/Mage/src/main/java/mag
 diff --git a/Mage/src/main/java/mage/game/GameState.java b/Mage/src/main/java/mage/game/GameState.java
 --- a/Mage/src/main/java/mage/game/GameState.java
 +++ b/Mage/src/main/java/mage/game/GameState.java
-@@ -1177,6 +1177,7 @@ public class GameState implements Serializable, Copyable<GameState> {
+@@ -1167,6 +1167,13 @@ public class GameState implements Serializable, Copyable<GameState> {
+         }
+     }
+ 
++    /**
++     * For the timestamps of ability granting effects, see ContinuousEffects.noteGranted
++     */
++    public void noteAttached(UUID permanentId) {
++        effects.noteAttached(permanentId, permanentOrderNumber);
++    }
++
+     /**
+      * Abilities that are applied to other objects or applied for a certain time
+      * span
+@@ -1177,6 +1184,7 @@ public class GameState implements Serializable, Copyable<GameState> {
       * @param attachedTo
       */
      public void addAbility(Ability ability, UUID sourceId, MageObject attachedTo) {
@@ -442,20 +465,14 @@ new file mode 100644
 +        return attackers;
 +    }
 +}
-diff --git a/Mage/src/main/java/mage/players/Player.java b/Mage/src/main/java/mage/players/Player.java
---- a/Mage/src/main/java/mage/players/Player.java
-+++ b/Mage/src/main/java/mage/players/Player.java
-@@ -802,6 +802,13 @@ public interface Player extends MageItem, Copyable<Player> {
-     // TODO: rework to use pair's list of effect + ability instead string's map
-     int chooseReplacementEffect(Map<String, String> effectsMap, Map<String, MageObject> objectsMap, Game game);
- 
-+    /**
-+     * The same choice with the event the effects would replace
-+     */
-+    default int chooseReplacementEffect(GameEvent event, Map<String, String> effectsMap, Map<String, MageObject> objectsMap, Game game) {
-+        return chooseReplacementEffect(effectsMap, objectsMap, game);
-+    }
-+
-     TriggeredAbility chooseTriggeredAbility(List<TriggeredAbility> abilities, Game game);
- 
-     Mode chooseMode(Modes modes, Ability source, Game game);
+diff --git a/Mage/src/main/java/mage/game/permanent/PermanentImpl.java b/Mage/src/main/java/mage/game/permanent/PermanentImpl.java
+--- a/Mage/src/main/java/mage/game/permanent/PermanentImpl.java
++++ b/Mage/src/main/java/mage/game/permanent/PermanentImpl.java
+@@ -1133,6 +1133,7 @@ public abstract class PermanentImpl extends CardImpl implements Permanent {
+         }
+         this.attachedTo = attachToObjectId;
+         this.attachedToZoneChangeCounter = game.getState().getZoneChangeCounter(attachToObjectId);
++        game.getState().noteAttached(this.objectId);
+         for (Ability ability : this.getAbilities()) {
+             for (Effect value : ability.getEffects(game, EffectType.CONTINUOUS)) {
+                 ContinuousEffect effect = (ContinuousEffect) value;

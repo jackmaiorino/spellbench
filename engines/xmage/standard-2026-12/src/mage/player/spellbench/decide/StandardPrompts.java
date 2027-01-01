@@ -1,8 +1,5 @@
 package mage.player.spellbench.decide;
 
-import mage.constants.Zone;
-import mage.game.events.GameEvent;
-import mage.game.events.ZoneChangeEvent;
 import mage.player.spellbench.observe.Observation;
 
 import java.util.ArrayList;
@@ -16,8 +13,8 @@ import java.util.TreeMap;
 import java.util.UUID;
 
 /**
- * What the December engine tells a seat in the two prompts that are about an event: {@code order_pick} for triggers and
- * {@code choose_replacement} (protocol v2, Section 7.3). Patch 0008 makes XMage keep and pass on the events.
+ * What the December engine tells a seat that orders triggers: {@code order_pick} (protocol v2, Section 7.3). Patch 0008
+ * makes XMage keep the objects of the event each ability triggered on.
  */
 final class StandardPrompts {
 
@@ -79,52 +76,6 @@ final class StandardPrompts {
         @SuppressWarnings("unchecked")
         private static Collection<UUID> castIds(Object ids) {
             return (Collection<UUID>) ids;
-        }
-    }
-
-    /**
-     * {@code choose_replacement.affected}. The choosing seat stands in where it has nothing to refer to: a token that
-     * does not exist yet, or a card that is hidden in a library (also one that enters from there face down).
-     * {@code event} says what happens to it even then.
-     */
-    static Map<String, Object> affected(GameEvent event, String chooser, Observation o) {
-        Map<String, Object> target = event.getTargetId() == null ? null : o.target(event.getTargetId());
-        if (target == null) {
-            target = new LinkedHashMap<>();
-            target.put("player", chooser);
-        }
-        return target;
-    }
-
-    /** {@code choose_replacement.event} (Section 7.4). */
-    static String event(GameEvent event) {
-        switch (event.getType()) {
-            case ZONE_CHANGE:
-                return ((ZoneChangeEvent) event).getToZone() == Zone.BATTLEFIELD ? "enter_battlefield" : "zone_change";
-            case ENTERS_THE_BATTLEFIELD:
-            case ENTERS_THE_BATTLEFIELD_SELF:
-            case ENTERS_THE_BATTLEFIELD_CONTROL:
-            case ENTERS_THE_BATTLEFIELD_COPY:
-                return "enter_battlefield";
-            case DAMAGE_PLAYER:
-            case DAMAGE_PERMANENT:
-            case DAMAGE_CAUSES_LIFE_LOSS:
-            case PREVENT_DAMAGE:
-                return "damage";
-            case DRAW_CARD:
-            case DRAW_TWO_OR_MORE_CARDS:
-                return "draw";
-            case ADD_COUNTER:
-            case ADD_COUNTERS:
-            case REMOVE_COUNTER:
-            case REMOVE_COUNTERS:
-                return "counters";
-            case GAIN_LIFE:
-            case LOSE_LIFE:
-            case PAY_LIFE:
-                return "life";
-            default:
-                return "other";
         }
     }
 }
