@@ -77,3 +77,16 @@ def test_a_bot_that_is_not_a_plain_network_cannot_advise(tmp_path, name, reason)
     local = {**dict.fromkeys(placeholders, "x"), **local_values(tmp_path)}
     with pytest.raises(SystemExit, match=f"advisor '{name}'.* {reason}"):
         session.advisor_scorer(benchmark_dir=BOARD, local=local, name=name, run_dir=tmp_path / "run")
+
+
+def test_a_bot_with_search_cannot_advise_when_its_pool_is_one_word_with_the_option(tmp_path) -> None:
+    board = tmp_path / BOARD.name
+    board.mkdir()
+    entries = (BOARD / "benchmark.json").read_text(encoding="utf-8")
+    joined, count = re.subn(r'"--pool",\s*"', '"--pool=', entries)
+    assert count == 2
+    (board / "benchmark.json").write_text(joined, encoding="utf-8")
+    local = {**dict.fromkeys(re.findall(r"\$\{(\w+)\}", entries), "x"), **local_values(tmp_path)}
+    with pytest.raises(SystemExit, match="plays with search"):
+        session.advisor_scorer(benchmark_dir=board, local=local, name="oh2-r2s1-b512-s4a-16k-k4",
+                               run_dir=tmp_path / "run")

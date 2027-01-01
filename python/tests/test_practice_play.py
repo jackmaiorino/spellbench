@@ -20,7 +20,8 @@ from spellbench import wire
 from spellbench.arena.config import TournamentConfig
 from spellbench.arena.schedule import schedule
 from spellbench.errors import LineTooLongError, MalformedJsonError, PeerTimeoutError, TransportError
-from spellbench.practice import board as practice_board, worker as practice_worker
+from spellbench.host import game as host_game
+from spellbench.practice import board as practice_board, play as practice_play, worker as practice_worker
 from spellbench.practice.board import DEFAULT_OPPONENT, OPPONENTS, practice_config, prepare
 from spellbench.practice.play import StdioPeer, play
 from spellbench.practice.session import Ended, Limits, Plan, Session
@@ -162,6 +163,30 @@ def test_a_game_that_neither_bot_starts_is_not_a_loss(board, game):
     broken = replace(board, config=replace(board.config, bots=(board.config.bots[0], ours)))
     with wire.SubprocessPeer(list(gone)) as peer:
         result = play(**_job(broken, game), peer=peer)
+    assert (result.result, result.reason) == ("not played", "a problem on our side")
+
+
+def test_our_bot_whose_start_succeeds_too_late_did_not_start(board, monkeypatch):
+    """The host judges both starts once and closes each seat that was too late. A start that succeeds after that counts
+    for nothing: neither bot was there, so the guest has lost nothing."""
+    begun, judged = threading.Event(), threading.Event()
+
+    class Late:
+        def start(self, game_start, *, timeout_s):
+            self.thread = threading.current_thread()
+            begun.set()
+            judged.wait(10)
+
+        def close(self):
+            begun.wait(10)
+            judged.set()
+            self.thread.join(10)
+
+    monkeypatch.setattr(practice_play, "make_driver", lambda *_: Late())
+    clock = iter([0.0])  # the starts begin at 0, and their time is up when the host looks again
+    monkeypatch.setattr(host_game, "time", SimpleNamespace(monotonic=lambda: next(clock, 3600.0)))
+    with wire.SubprocessPeer([sys.executable, "-c", "pass"]) as peer:
+        result = play(**_job(board), peer=peer)
     assert (result.result, result.reason) == ("not played", "a problem on our side")
 
 
