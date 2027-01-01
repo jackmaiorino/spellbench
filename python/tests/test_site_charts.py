@@ -114,6 +114,16 @@ def test_a_track_adds_up_the_records_against_its_boards_builds():
     assert "human 9-2; 3-1, other builds<" in svg
 
 
+def test_a_track_marks_games_against_a_build_it_does_not_rate():
+    """The second board lists a build without rating it, and the track leaves the third board out."""
+    played = session([against("one", "p0")] * 4 + [against("unrated", "p1")] * 2 + [against("left-out", "p1")])
+    unrated = board(row("uniform", 1000, (1000, 1000)), dict(row("strong", 1500, rated=False), bot_id="unrated"))
+    left_out = {**rated_build("left-out"), "status": "fit_failed"}
+    boards = [("first", rated_build("one")), ("second", unrated), ("third", left_out)]
+    svg, _ = charts.track_chart({"id": "t", "title": "Track"}, boards, [played])
+    assert "human 4-0; 0-3, other builds<" in svg
+
+
 def test_a_track_counts_a_game_filed_under_two_of_its_boards_once(tmp_path):
     for bench_id in ("one", "two"):
         run = tmp_path / f"run-{bench_id}"

@@ -153,6 +153,18 @@ def test_our_bot_crashing_is_not_a_win(tmp_path):
     assert (result.result, result.reason) == ("not played", "a problem on our side")
 
 
+@pytest.mark.parametrize("game", [1, 2])
+def test_a_game_that_neither_bot_starts_is_not_a_loss(board, game):
+    """The host names p0 when both starts fail. That is the guest in odd games, and our own bot is missing as well."""
+    gone = (sys.executable, "-c", "pass")
+    ours = replace(board.config.bots[1], name="minimal", version="1.0.0", type="subprocess", owner="spellbench",
+                   command=gone)
+    broken = replace(board, config=replace(board.config, bots=(board.config.bots[0], ours)))
+    with wire.SubprocessPeer(list(gone)) as peer:
+        result = play(**_job(broken, game), peer=peer)
+    assert (result.result, result.reason) == ("not played", "a problem on our side")
+
+
 def test_refuse_unvetted_opponent_before_preflight_and_play(tmp_path, board, scripted_peer):
     config = _config(tmp_path, {**hostile_bot("crash"), "owner": "unknown"})
     with pytest.raises(ValueError, match="unapproved"):

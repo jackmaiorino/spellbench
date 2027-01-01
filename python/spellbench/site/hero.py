@@ -5,7 +5,8 @@ For bot ``i`` in benchmark ``b``, ``margin(i, b)`` is its Elo display minus
 interval from ``b``'s leaderboard. The Hero score is the mean margin over
 the benchmarks ``i`` entered. One benchmark keeps its own interval; several
 combine per-benchmark standard errors (half-width / 1.96) as
-``sqrt(sum(se^2)) / n``, an approximation the site labels as such.
+``sqrt(sum(se^2)) / n``, an approximation the site labels as such. If one of
+them has no interval, or one without width, the mean has none.
 
 A bot that won (or lost) every rated game has no finite best-fit rating: the
 one virtual draw per matchup keeps it finite, and it grows with the number
@@ -140,7 +141,7 @@ def _combine(name: str, chips: tuple[HeroChip, ...]) -> HeroRow:
         )
     halves: list[float] = []
     for chip in chips:
-        if mixed or chip.lower is None or chip.upper is None:
+        if mixed or chip.lower is None or chip.upper is None or chip.lower == chip.upper:
             return HeroRow(
                 name=name, score=score, lower=None, upper=None, approximate=True, reference=False, chips=chips,
                 bound=bound,

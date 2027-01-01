@@ -100,14 +100,18 @@ def build_config(*, benchmark_dir: Path | definition.Benchmark, local: dict[str,
 
 def advisor_scorer(*, benchmark_dir: Path, local: dict[str, str], name: str, run_dir: Path) -> tuple[list[str], dict]:
     """The scorer command line of the board's bot NAME and the bot's entry; stops the session when NAME is not a
-    kernel flat policy of the board."""
+    kernel flat policy of the board. A bot with search is none: its scorer alone would advise other moves than it plays.
+    """
     doc = every_bot(definition.load_benchmark(benchmark_dir)).tournament_config(str(run_dir))
     bot = next((bot for bot in doc["bots"] if bot["name"] == name), None)
     if bot is None:
         raise SystemExit(f"advisor {name!r} is not a bot of {benchmark_dir.name}: "
                          f"{sorted(bot['name'] for bot in doc['bots'])}")
+    command = bot.get("command", [])  # a built-in bot has none
+    if "--pool" in command:
+        raise SystemExit(f"advisor {name!r} plays with search; name the bot that plays its network without search")
     try:
-        return scorer_argv(resolve_local({"command": bot["command"]}, local)["command"]), bot
+        return scorer_argv(resolve_local({"command": command}, local)["command"]), bot
     except ValueError as exc:
         raise SystemExit(f"advisor {name!r}: {exc}; only a kernel flat policy can advise") from exc
 

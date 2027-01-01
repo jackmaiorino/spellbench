@@ -474,10 +474,11 @@ def track_chart(track: Mapping[str, Any], boards: Sequence[tuple[str, Mapping[st
         body.append(f'<line class="ref" x1="{_num(x(heuristic.score))}" y1="{top - 6}" '
                     f'x2="{_num(x(heuristic.score))}" y2="{bottom}"/>')
     records = human_records(sessions)
-    track_ids: dict[str, set[str]] = {}
-    for _, document in boards:
+    track_ids: dict[str, set[str]] = {}  # the builds behind each row's mean
+    for benchmark_id, document in boards:
         for board_row in document["rows"]:
-            track_ids.setdefault(board_row["name"], set()).add(board_row.get("bot_id"))
+            if benchmark_id in included and board_row["rated"]:
+                track_ids.setdefault(board_row["name"], set()).add(board_row.get("bot_id"))
     for index, row in enumerate(rows):
         y = top + index * _ROW_H + _ROW_H / 2
         coverage = f"{len(row.chips)}/{len(included)} boards"

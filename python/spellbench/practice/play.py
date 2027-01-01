@@ -13,7 +13,7 @@ from concurrent.futures import Future
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import BinaryIO, Iterator
+from typing import Any, BinaryIO, Iterator, Mapping
 
 from .. import wire
 from ..arena.config import BotSpec
@@ -25,6 +25,7 @@ from ..errors import LineTooLongError, MalformedJsonError, PeerTimeoutError, Pro
 from ..host.agent_process import AgentProcess
 from ..host.engine_process import EngineProcess
 from ..host.game import GameResult, play_game
+from ..host.seat import SeatDriver
 from ..run_secret import RunSecret
 from .board import Board, server_config
 
@@ -49,12 +50,28 @@ class PracticeResult:
     game_digest: str
 
 
-def _report(result: GameResult, seat: str) -> tuple[str, str]:
+class _OurBot:
+    """The driver of our own bot, which remembers that the bot started."""
+
+    def __init__(self, driver: SeatDriver) -> None:
+        self._driver = driver
+        self.started = False
+
+    def start(self, game_start: Mapping[str, Any], *, timeout_s: float) -> None:
+        self._driver.start(game_start, timeout_s=timeout_s)
+        self.started = True
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._driver, name)
+
+
+def _report(result: GameResult, seat: str, *, ours_started: bool) -> tuple[str, str]:
     if result.classification == "natural":
         if result.winner is None:
             return "draw", ""
         return ("won" if result.winner == seat else "lost"), ""
-    if result.classification == "forfeit" and result.winner != seat:
+    # When neither bot starts, the host names p0. That may be the guest, but there was nobody to play against.
+    if result.classification == "forfeit" and result.winner != seat and ours_started:
         return "lost", _FORFEITS[result.adjudication["cause"]]
     return _OUR_FAILURE
 
@@ -94,11 +111,11 @@ def play(board: Board, *, name: str, version: str, game: int, deck: str, secret:
         author = SubprocessDriver(guest, startup_ms=startup, agent_factory=lambda: AgentProcess(
             peer=peer, startup_timeout_s=startup / 1000))
         stack.callback(author.close)
-        other = make_driver(opponent, config.time_control)
+        other = _OurBot(make_driver(opponent, config.time_control))
         stack.callback(other.close)
         seat = f"p{slot}"
         result = play_game(setup, engine=engine, seats={seat: author, f"p{1 - slot}": other})
-    return PracticeResult(game, deck, *_report(result, seat), result.game_digest)
+    return PracticeResult(game, deck, *_report(result, seat, ours_started=other.started), result.game_digest)
 
 
 class StdioPeer:

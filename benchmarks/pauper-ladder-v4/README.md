@@ -20,6 +20,12 @@ inputs. Only `kernel_engine_v2.py`, `kernel_observation_v2.py`,
 the engine file lists. Use the pinned interpreter and local values to run
 `spellbench bench prepare benchmarks/pauper-ladder-v4 --check`.
 
+Point every adapter path to that one export, `MTG_KERNEL_V2_INFOSET_ENGINE`
+included. If that path stays in v3's folder, every identity check passes, but
+the old adapter plays: the preflight's hello must say `pauper-v2.1.0`. Keep
+v3's Gorge program too. One built from today's `main` calls itself
+`neutral-0.1.1` and is refused.
+
 The initial schedule has 21 base blocks under `pauper-ladder-v4.0.0`.
 The search entrant needs a separate export run under `pauper-ladder-v4.1.0`.
 Remove it from `deferred_entrants` and prepare again only after the base

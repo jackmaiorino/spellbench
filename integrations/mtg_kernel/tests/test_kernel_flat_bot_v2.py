@@ -315,11 +315,13 @@ def read_log(path):
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
 
-def test_real_scorer_transport_keeps_binary32_bits(bot_on):
-    assert bot_on("ok").choose(decision()) in (0, 2)
+def test_a_scorer_process_keeps_binary32_bits_both_ways(bot_on, tmp_path):
+    assert bot_on("echo-state").choose(decision()) in (0, 2)
+    _, entry = read_log(tmp_path / "g-test.p0.jsonl")
+    assert entry["logits_bits"] == [0x3F800000, 0x80000000]  # the state's last numbers, 1.0 and negative zero
 
 
-def test_argmax_takes_the_best_row_and_draws_nothing(bot_on, tmp_path):
+def test_an_argmax_scorer_gets_no_seed_and_its_row_is_played(bot_on, tmp_path):
     bot = bot_on("argmax")  # its best row is the last one, and it refuses a request that carries a seed
     assert [bot.choose(decision(step)) for step in (0, 1)] == [0, 0]
     header, *entries = read_log(tmp_path / "g-test.p0.jsonl")
@@ -376,10 +378,12 @@ def arguments(mode="ok"):
     ("unknown-selection", [], "unknown scorer selection 'greedy-v1'"),
     ("ok", ["--expect-model-state", "1" * 64], f"scorer loaded model state {'0' * 64}, expected {'1' * 64}"),
 ])
-def test_the_command_exits_before_hello_unless_the_scorer_serves_the_pinned_model(capfd, mode, options, reason):
-    assert integration.main([*arguments(mode), *options]) == 1
-    said = capfd.readouterr()
-    assert said.out == "" and reason in said.err
+def test_the_command_exits_before_hello_unless_the_scorer_serves_the_pinned_model(mode, options, reason):
+    with AgentProcess([sys.executable, integration.__file__, *arguments(mode), *options], startup_timeout_s=60) as agent:
+        with pytest.raises(SeatFailure) as caught:
+            agent.hello()
+    assert str(caught.value) == "transport_error: the bot process failed during hello"
+    assert reason in agent.stderr_text()
 
 
 def test_the_command_plays_a_game_as_a_host_starts_it(tmp_path):

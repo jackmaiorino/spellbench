@@ -5,7 +5,8 @@ selection picks the last row, the only maximum of its logits. Like the real
 scorer, it answers a request with other fields, or a sample_seed that does
 not fit the selection, with an error record and exits.
 
---mode: ok, argmax; ready records the bot must refuse (no-ready, load-error,
+--mode: ok, argmax; echo-state, whose logits are the last numbers of the state
+it read; ready records the bot must refuse (no-ready, load-error,
 wrong-digest, wrong-encoding, wrong-sampler, wrong-float-encoding,
 unknown-selection); answers it must refuse (error-record, wrong-schema,
 wrong-request-id, wrong-hash, row-past-end, row-negative, row-bool,
@@ -89,6 +90,8 @@ def main() -> int:
             row, logits = len(rows) - 1, [0] * (len(rows) - 1) + [ONE_F32_BITS]
         else:
             row, logits = request["sample_seed"] % len(rows), [0] * len(rows)
+        if mode == "echo-state":
+            logits = request["tensor"]["state"][-len(rows):]
         choice = {
             "schema": "mtg-kernel-spellbench-scorer-choice/v1", "request_id": request["request_id"],
             "request_sha256": hashlib.sha256(line).hexdigest(), "model_state_sha256": "0" * 64,
