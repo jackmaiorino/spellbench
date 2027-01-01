@@ -110,7 +110,7 @@ def test_turns_count_rounds_and_seats_follow_the_projection_mapping():
     history.absorb(slice_(new_objects=DECKS, events=[{"UpkeepBegan": {"player": 0}}, {"UpkeepBegan": {"player": 1}},
                                                      {"UpkeepBegan": {"player": 0}}]))
     events = history.drain(0, Projection(first="p1"))["events"]
-    # Turn numbers count rounds, as the observation's turn does.
+    # Unlike the observation's turn, these numbers count rounds: trained networks read them.
     assert events == [{"kind": "turn_began", "turn": 1, "active_seat": "p1"},
                       {"kind": "turn_began", "turn": 1, "active_seat": "p0"},
                       {"kind": "turn_began", "turn": 2, "active_seat": "p1"}]
