@@ -81,7 +81,7 @@ permanent. The duel tests inspect both seats' real observations, including
 after Gollum leaves and returns. Public choices beyond the dated board have
 not been audited.
 
-## Ordering prompts (version 0.2.0)
+## Ordering prompts (since version 0.2.0)
 
 Version 0.1.0 told a bot little about these choices, as the published engine
 does ([#418](https://github.com/jackmaiorino/spellbench/issues/418)). XMage now
@@ -95,6 +95,9 @@ keeps the facts (patch 0008), as
   creatures that attack or die together, it lists only those the ability is
   about. A "When you do" ability lists what was acted on, for example the
   discarded card. `instance` counts triggers that are otherwise the same.
+  A card that an opponent drew is never listed, also when it has been discarded
+  or revealed since: nobody else knows which card was drawn. Version 0.2.0
+  listed it once it was in view.
 - `ability_index`: abilities an object gained follow its own in timestamp order
   (rule 613.7). An Aura or Equipment counts from when it was last attached.
 - Replacement effects are not a prompt any more. The engine orders them and

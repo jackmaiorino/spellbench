@@ -10,7 +10,7 @@ diff --git a/src/main/java/mage/player/spellbench/server/EngineProfile.java b/sr
 -
 -    static final List<String> FORMATS = Arrays.asList("fdn-limited-bo1", "standard-2022-25-bo1");
 +    public static final String NAME = "xmage-spellbench-standard-2026-12";
-+    public static final String VERSION = "0.2.0";
++    public static final String VERSION = "0.2.1";
 +
 +    static final List<String> FORMATS = Collections.singletonList("standard-2026-12-bo1");
 +    final StandardBoard board;

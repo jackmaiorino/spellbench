@@ -61,7 +61,10 @@ final class StandardPrompts {
             return out;
         }
 
-        /** What the seat can see of them now, once each and in the observation's order, which tells it nothing new. */
+        /**
+         * What the seat can see of them now, once each and in the observation's order. Patch 0008 leaves out a card whose
+         * part in the event is hidden from the seat; it can't be told here, as the card may be in plain view by now.
+         */
         private static List<Object> eventObjects(Collection<UUID> ids, Observation o, Map<String, Integer> places) {
             TreeMap<Integer, Object> out = new TreeMap<>();
             for (UUID id : ids) {
