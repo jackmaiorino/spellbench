@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 # Last first-parent main commits before 2026-12-01 UTC. No earlier software tags exist.
 PROJECTS = {
@@ -69,10 +70,14 @@ class Project:
 
 def published_tags(slug: str) -> set[str]:
     """A pushed tag alone can still be awaiting checks or attached to a draft."""
+    # Without a sign-in GitHub counts requests by address, and its own machines share theirs.
+    token = os.environ.get("GITHUB_TOKEN")
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
     published = set()
     page = 1
     while True:
-        with urlopen(f"https://api.github.com/repos/{slug}/releases?per_page=100&page={page}", timeout=30) as response:
+        request = Request(f"https://api.github.com/repos/{slug}/releases?per_page=100&page={page}", headers=headers)
+        with urlopen(request, timeout=30) as response:
             rows = json.load(response)
         published.update(r["tag_name"] for r in rows if not r["draft"] and not r["prerelease"] and r["published_at"])
         if len(rows) < 100:
