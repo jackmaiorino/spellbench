@@ -59,23 +59,38 @@ def test_deleted_or_moved_run_is_reported(history, rename):
     assert result.returncode == 1 and "runs/2026-10-01/manifest.json" in result.stdout
 
 
-@pytest.mark.parametrize("delete", [False, True])
-def test_published_snapshots_are_immutable(history, delete):
+@pytest.mark.parametrize("change", ["deleted", "edited"])
+@pytest.mark.parametrize("name", ["runs/2026-10-02/matches.jsonl", "snapshots/2026-10-02/manifest.json",
+                                  "human/session-1/SESSION.json"])
+def test_a_published_file_is_neither_deleted_nor_edited(history, name, change):
     root, bench, _, _ = history
-    path = bench / "snapshots" / "2026-10-02" / "manifest.json"
+    path = bench / name
     path.parent.mkdir(parents=True)
-    store.write_json_atomic(path, {"fixture": "snapshot"})
+    store.write_json_atomic(path, {"fixture": "published"})
     git(root, "add", "-A")
-    git(root, "commit", "-q", "-m", "publish snapshot")
+    git(root, "commit", "-q", "-m", "publish")
     base = git(root, "rev-parse", "HEAD")
-    if delete:
+    if change == "deleted":
         git(root, "rm", str(path.relative_to(root)))
     else:
         store.write_json_atomic(path, {"fixture": "changed"})
         git(root, "add", "-A")
-    git(root, "commit", "-q", "-m", "alter snapshot")
+    git(root, "commit", "-q", "-m", "alter it")
     result = check(root, base)
-    assert result.returncode == 1 and "snapshots/2026-10-02/manifest.json" in result.stdout
+    assert result.returncode == 1
+    [problem] = result.stdout.splitlines()
+    assert problem.startswith(f"{change}: {path.relative_to(root).as_posix()} ")
+
+
+def test_files_may_join_a_published_run_and_the_definition_may_change(history):
+    root, bench, run, base = history
+    store.write_json_atomic(run / "REVEAL.json", {})  # results and reveals follow their commitment
+    (bench / "notes.md").write_text("new", encoding="utf-8")
+    store.write_json_atomic(bench / "benchmark.json", {"fixture": "the next version"})
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "more files")
+    result = check(root, base)
+    assert (result.returncode, result.stdout) == (0, "OK\n")
 
 
 def test_old_pending_commitment_is_reported_until_revealed(history):
@@ -94,8 +109,10 @@ def test_old_pending_commitment_is_reported_until_revealed(history):
 
 
 def test_config_is_compared_with_the_commitment_definition(history):
-    root, bench, run, base = history
-    config = TournamentConfig.from_json(load_benchmark(bench).tournament_config("runs/2026-10-01")).to_json()
+    root, bench, _, base = history
+    run = bench / "runs/2026-10-02"
+    run.mkdir()
+    config = TournamentConfig.from_json(load_benchmark(bench).tournament_config("runs/2026-10-02")).to_json()
     store.write_json_atomic(run / "manifest.json", {"secrets": {"commitment_proof": {"commit": base}}})
     store.write_json_atomic(run / "config.json", config)
     changed = json.loads((bench / "benchmark.json").read_text())

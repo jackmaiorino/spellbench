@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
-"""CI: no committed run disappears, no commitment stays unrevealed, no run strays from its commitment (spec 11.6).
+"""CI: no published file disappears or changes, no commitment stays unrevealed, no run strays from its commitment
+(spec 11.6).
 
 Every committed run is published (spec 11.6; Decision 9, R3-8): with a manifest, or with ``REVEAL.json`` (revealed
 after an abort, or withheld when its secret was lost). This check reads the work tree and the history of the
 repository holding the current directory, from its top (``git rev-parse --show-toplevel``), and reports:
 
-1. A deleted publication: every path under ``benchmarks/*/runs/`` or ``benchmarks/*/snapshots/`` deleted
-   between ``--base`` and ``HEAD``
-   (``git diff --no-renames --name-only --diff-filter=D BASE...HEAD -- benchmarks``). ``--no-renames``, so a run
-   directory that was moved or renamed is reported under its old path, where git's rename detection would hide
-   the move. A base of zeros (GitHub's ``before`` for a new branch), an empty base, or one git cannot resolve
-   skips this part, with a note.
+1. A deleted or edited publication: every file under ``benchmarks/*/runs/``, ``benchmarks/*/snapshots/`` or
+   ``benchmarks/*/human/`` that exists at ``--base`` and is gone or different at ``HEAD``
+   (``git diff --no-renames --name-status --diff-filter=a BASE...HEAD -- benchmarks``). Files may be added: a run's
+   results follow its commitment, and a refit or a correction is a new dated snapshot or run beside the old one.
+   ``--no-renames``, so a run directory that was moved or renamed is reported under its old path, where git's
+   rename detection would hide the move. A base of zeros (GitHub's ``before`` for a new branch), an empty base, or
+   one git cannot resolve skips this part, with a note. An edit with a good reason is reported too, so that it is
+   decided on and not overlooked (#163 took personal names out of four manifests, the only edit before 2027).
 2. An unrevealed commitment: a run directory holding ``COMMITMENT.json`` and neither ``manifest.json`` nor
    ``REVEAL.json``, whose commitment was committed more than ``--max-age-days`` days ago (the committer date that
    ``git log -n 1 --diff-filter=A --format=%ct -- <path>`` gives). A commitment not committed yet is not stale.
@@ -18,8 +21,6 @@ repository holding the current directory, from its top (``git rev-parse --show-t
    not null played under a pushed commitment, which fixed the benchmark's definition (the Task 41 rulings). Its
    ``config.json`` must be, byte for byte, the config that ``benchmark.json`` at the commitment commit gives the
    run, built as ``bench run`` builds it (``bench/run.py``'s ``_config``) and written as the arena writes it.
-4. An edited snapshot: an existing file under ``benchmarks/*/snapshots/`` modified between ``--base`` and
-   ``HEAD``. A refit publishes a new dated snapshot; it cannot rewrite an earlier publication.
 
 Prints one line per problem, naming the path, and exits 1; prints ``OK`` and exits 0 otherwise. Parts 1 and 2 use
 the standard library and ``git`` alone; part 3 imports ``spellbench``, and only when some run carries a proof.
@@ -43,6 +44,8 @@ from typing import Any, Sequence
 
 BENCHMARKS_DIR = "benchmarks"
 RUNS_DIR = "runs"
+# What a benchmark publishes: rated runs, snapshots composed of them, and filed human sessions.
+PUBLISHED_DIRS = frozenset({RUNS_DIR, "snapshots", "human"})
 BENCHMARK_FILE = "benchmark.json"
 MANIFEST_NAME = "manifest.json"
 COMMITMENT_NAME = "COMMITMENT.json"
@@ -85,47 +88,36 @@ def _run_dirs(root: Path, name: str) -> list[Path]:
 
 
 # ---------------------------------------------------------------------------
-# 1. Deleted runs
+# 1. Deleted and edited publications
 # ---------------------------------------------------------------------------
 
 
-def deleted_runs(root: Path, base: str) -> tuple[list[str], list[str]]:
-    """The problems, one per path under ``benchmarks/*/runs/`` deleted between ``base`` and ``HEAD``, and the notes
-    (this part skipped)."""
+def changed_publications(root: Path, base: str) -> tuple[list[str], list[str]]:
+    """The problems, one per published file deleted or edited between ``base`` and ``HEAD``, and the notes (this part
+    skipped)."""
     if not base.strip("0"):
-        return [], [f"note: the base {base or '(empty)'} names no commit (a new branch): the deleted-run check is "
-                    "skipped"]
+        return [], [f"note: the base {base or '(empty)'} names no commit (a new branch): published files are not "
+                    "compared"]
     if _git(root, "rev-parse", "-q", "--verify", f"{base}^{{commit}}").returncode != 0:
-        return [], [f"note: git cannot resolve the base {base}: the deleted-run check is skipped"]
-    result = _git(root, "diff", "-z", "--no-renames", "--name-only", "--diff-filter=D", f"{base}...HEAD", "--",
+        return [], [f"note: git cannot resolve the base {base}: published files are not compared"]
+    result = _git(root, "diff", "-z", "--no-renames", "--name-status", "--diff-filter=a", f"{base}...HEAD", "--",
                   BENCHMARKS_DIR)
     if result.returncode != 0:
-        return [f"deleted: cannot list the paths under {BENCHMARKS_DIR}/ deleted since {base}: {_said(result)}"], []
-    paths = sorted(path.decode("utf-8", "surrogateescape") for path in result.stdout.split(b"\0") if path)
-    return [
-        f"deleted: {path} was deleted since {base}: a committed run stays published (spec 11.6)"
-        for path in paths
-        if _is_run_path(path)
-    ], []
+        return [f"published: cannot list the files under {BENCHMARKS_DIR}/ changed since {base}: {_said(result)}"], []
+    fields = result.stdout.decode("utf-8", "surrogateescape").split("\0")  # a status, its path, the next status, ...
+    problems = []
+    for path, status in sorted(zip(fields[1::2], fields[::2])):
+        if _is_published(path):
+            change = "deleted" if status == "D" else "edited"
+            problems.append(f"{change}: {path} was {change} since {base}: what is published stays as it is (spec "
+                            "11.6); a correction is a new run, snapshot or session beside it")
+    return problems, []
 
 
-def _is_run_path(path: str) -> bool:
-    """Whether a repository-relative path lies under a benchmark's runs or snapshots."""
+def _is_published(path: str) -> bool:
+    """Whether a repository-relative path lies in a benchmark's run, snapshot or human session."""
     parts = PurePosixPath(path).parts
-    return len(parts) > 3 and parts[0] == BENCHMARKS_DIR and parts[2] in (RUNS_DIR, "snapshots")
-
-
-def modified_snapshots(root: Path, base: str) -> list[str]:
-    """An existing snapshot stays immutable; refitting publishes a new dated snapshot."""
-    if not base.strip("0") or _git(root, "rev-parse", "-q", "--verify", f"{base}^{{commit}}").returncode != 0:
-        return []
-    result = _git(root, "diff", "-z", "--no-renames", "--name-only", "--diff-filter=M", f"{base}...HEAD", "--",
-                  BENCHMARKS_DIR)
-    if result.returncode != 0:
-        return [f"snapshot history: cannot list modified publications: {_said(result)}"]
-    paths = [path.decode("utf-8", "surrogateescape") for path in result.stdout.split(b"\0") if path]
-    return [f"modified: {path}: a published snapshot is immutable; compose a new dated snapshot"
-            for path in sorted(paths) if _is_run_path(path) and PurePosixPath(path).parts[2] == "snapshots"]
+    return len(parts) > 3 and parts[0] == BENCHMARKS_DIR and parts[2] in PUBLISHED_DIRS
 
 
 # ---------------------------------------------------------------------------
@@ -239,10 +231,9 @@ def repository_root(directory: Path) -> Path | None:
 
 def check(root: Path, *, base: str, max_age_days: int, now: float) -> tuple[list[str], list[str]]:
     """The problems of the three parts, in order, and the notes."""
-    problems, notes = deleted_runs(root, base)
+    problems, notes = changed_publications(root, base)
     problems += stale_commitments(root, max_age_days=max_age_days, now=now)
     problems += committed_configs(root)
-    problems += modified_snapshots(root, base)
     return problems, notes
 
 
@@ -259,7 +250,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="The run-history check of CI (spec 11.6).")
     # nargs="?": a shell that drops an empty argument still passes an empty base, which skips part 1.
     parser.add_argument("--base", required=True, nargs="?", const="", metavar="REF",
-                        help="the commit HEAD is compared with; zeros or nothing skip the deleted-run check")
+                        help="the commit HEAD is compared with; zeros or nothing skip part 1")
     parser.add_argument("--max-age-days", type=_days, default=DEFAULT_MAX_AGE_DAYS, metavar="N",
                         help=f"the days a commitment may stay unrevealed (default {DEFAULT_MAX_AGE_DAYS})")
     args = parser.parse_args(argv)
