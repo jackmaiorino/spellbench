@@ -330,11 +330,14 @@ diff --git a/src/main/java/mage/player/spellbench/decide/SeatPlayer.java b/src/m
      }
  
      /** The source's public name when its object is gone (Section 6.6); null for an object hidden from both. */
-@@ -2735,41 +2740,11 @@ final class SeatPlayer extends AutoPayPlayer {
+@@ -2735,41 +2740,21 @@ final class SeatPlayer extends AutoPayPlayer {
          return Normalizer.normalize(o.getName(), Normalizer.Form.NFC);
      }
  
-+    /** XMage's first effect: the engine declares {@code replacement_order: "engine_order"} (Section 7.6; ruling R6). */
++    /**
++     * The engine declares {@code replacement_order: "engine_order"} (Section 7.6; ruling R6): XMage's first effect, but
++     * one that makes the object enter as a copy comes before all others (616.1c), which XMage leaves to the player.
++     */
      @Override
      public int chooseReplacementEffect(Map<String, String> effectsMap, Map<String, MageObject> objectsMap,
                                         Game game) {
@@ -363,13 +366,18 @@ diff --git a/src/main/java/mage/player/spellbench/decide/SeatPlayer.java b/src/m
 -                    s.put("replacement_count", count);
 -                    return s;
 -                });
--            }
++        int index = 0;
++        for (String effect : effectsMap.values()) {
++            if (effect.contains(" as a copy of ")) {
++                return index;
+             }
 -            return ask(pose);
 -        } catch (Exchange.Closed e) {
 -            throw e;
 -        } catch (RuntimeException e) {
 -            throw fail(e);
--        }
++            index++;
+         }
 +        return 0;
      }
  

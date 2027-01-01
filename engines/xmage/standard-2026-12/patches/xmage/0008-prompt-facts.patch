@@ -1,6 +1,6 @@
 Keep the facts the ordering prompts of protocol v2 are about (Section 7.3, spellbench#418): the objects of the event
 an ability triggered on, and the timestamp of the effect that granted an ability. XMage itself reads neither, so its
-games do not change.
+games do not change. Five cards fire a reflexive ability ("When you do") themselves and say what was done.
 
 diff --git a/Mage/src/main/java/mage/abilities/TriggeredAbility.java b/Mage/src/main/java/mage/abilities/TriggeredAbility.java
 --- a/Mage/src/main/java/mage/abilities/TriggeredAbility.java
@@ -316,6 +316,25 @@ diff --git a/Mage/src/main/java/mage/abilities/effects/ContinuousEffects.java b/
              }
          }
      }
+diff --git a/Mage/src/main/java/mage/abilities/effects/common/DoWhenCostPaid.java b/Mage/src/main/java/mage/abilities/effects/common/DoWhenCostPaid.java
+--- a/Mage/src/main/java/mage/abilities/effects/common/DoWhenCostPaid.java
++++ b/Mage/src/main/java/mage/abilities/effects/common/DoWhenCostPaid.java
+@@ -7,6 +7,7 @@ import mage.abilities.costs.Cost;
+ import mage.abilities.effects.OneShotEffect;
+ import mage.constants.Outcome;
+ import mage.game.Game;
++import mage.game.events.EventObjects;
+ import mage.players.Player;
+ import mage.util.CardUtil;
+ 
+@@ -62,6 +63,7 @@ public class DoWhenCostPaid extends OneShotEffect {
+             if (ability.getTargets().isEmpty()) {
+                 ability.getEffects().setTargetPointer(this.getTargetPointer().copy());
+             }
++            ability.setTriggerObjects(EventObjects.paidWith(cost, source));
+             game.fireReflexiveTriggeredAbility(ability, source);
+             game.removeBookmark(bookmark);
+             player.resetStoredBookmark(game);
 diff --git a/Mage/src/main/java/mage/game/GameImpl.java b/Mage/src/main/java/mage/game/GameImpl.java
 --- a/Mage/src/main/java/mage/game/GameImpl.java
 +++ b/Mage/src/main/java/mage/game/GameImpl.java
@@ -357,14 +376,19 @@ diff --git a/Mage/src/main/java/mage/game/events/EventObjects.java b/Mage/src/ma
 new file mode 100644
 --- /dev/null
 +++ b/Mage/src/main/java/mage/game/events/EventObjects.java
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,127 @@
 +package mage.game.events;
 +
 +import mage.MageItem;
++import mage.abilities.Ability;
 +import mage.abilities.BatchTriggeredAbility;
 +import mage.abilities.TriggeredAbility;
 +import mage.abilities.common.AttacksTriggeredAbility;
 +import mage.abilities.common.AttacksWithCreaturesTriggeredAbility;
++import mage.abilities.common.delayed.ReflexiveTriggeredAbility;
++import mage.abilities.costs.Cost;
++import mage.abilities.costs.common.DiscardCardCost;
++import mage.abilities.costs.common.RemoveCountersSourceCost;
 +import mage.filter.FilterPermanent;
 +import mage.game.Game;
 +import mage.game.stack.Spell;
@@ -398,6 +422,9 @@ new file mode 100644
 +    }
 +
 +    public static List<UUID> of(GameEvent event, TriggeredAbility ability, Game game) {
++        if (ability instanceof ReflexiveTriggeredAbility) {
++            return ability.getTriggerObjects(); // "When you do": only the effect that asked knows what was done
++        }
 +        Set<UUID> ids = new HashSet<>();
 +        for (GameEvent part : parts(event, ability, game)) {
 +            ids.add(part.getTargetId());
@@ -415,6 +442,15 @@ new file mode 100644
 +        }
 +        ids.remove(null);
 +        return new ArrayList<>(ids);
++    }
++
++    /** What a player did to pay a cost that a reflexive ability follows. */
++    public static List<UUID> paidWith(Cost cost, Ability source) {
++        if (cost instanceof DiscardCardCost) {
++            return ((DiscardCardCost) cost).getCards().stream().map(MageItem::getId).collect(Collectors.toList());
++        }
++        return cost instanceof RemoveCountersSourceCost
++                ? Collections.singletonList(source.getSourceId()) : Collections.emptyList();
 +    }
 +
 +    /** One event, or the events of a batch the ability cares about (a batch holds everything one effect moved). */
@@ -446,7 +482,10 @@ new file mode 100644
 +                ids.add(targeting.getId());
 +            }
 +        } else if (event.getType() == GameEvent.EventType.DECLARED_ATTACKERS) {
-+            ids.addAll(attackers(ability, game));
++            for (UUID attacker : attackers(ability, game)) {
++                ids.add(attacker);
++                ids.add(game.getCombat().getDefenderId(attacker));
++            }
 +        }
 +    }
 +
@@ -476,3 +515,145 @@ diff --git a/Mage/src/main/java/mage/game/permanent/PermanentImpl.java b/Mage/sr
          for (Ability ability : this.getAbilities()) {
              for (Effect value : ability.getEffects(game, EffectType.CONTINUOUS)) {
                  ContinuousEffect effect = (ContinuousEffect) value;
+diff --git a/Mage.Sets/src/mage/cards/e/EarthbenderAscension.java b/Mage.Sets/src/mage/cards/e/EarthbenderAscension.java
+--- a/Mage.Sets/src/mage/cards/e/EarthbenderAscension.java
++++ b/Mage.Sets/src/mage/cards/e/EarthbenderAscension.java
+@@ -25,6 +25,7 @@ import mage.target.common.TargetCardInLibrary;
+ import mage.target.common.TargetControlledCreaturePermanent;
+ import mage.target.common.TargetControlledLandPermanent;
+ 
++import java.util.Collections;
+ import java.util.UUID;
+ 
+ /**
+@@ -89,6 +90,7 @@ class EarthbenderAscensionEffect extends OneShotEffect {
+         );
+         ability.addEffect(new GainAbilityTargetEffect(TrampleAbility.getInstance()));
+         ability.addTarget(new TargetControlledCreaturePermanent());
++        ability.setTriggerObjects(Collections.singletonList(permanent.getId()));
+         game.fireReflexiveTriggeredAbility(ability, source);
+         return true;
+     }
+diff --git a/Mage.Sets/src/mage/cards/i/IllTimedExplosion.java b/Mage.Sets/src/mage/cards/i/IllTimedExplosion.java
+--- a/Mage.Sets/src/mage/cards/i/IllTimedExplosion.java
++++ b/Mage.Sets/src/mage/cards/i/IllTimedExplosion.java
+@@ -17,6 +17,7 @@ import mage.game.Game;
+ import mage.players.Player;
+ import mage.target.common.TargetDiscard;
+ 
++import java.util.ArrayList;
+ import java.util.UUID;
+ 
+ /**
+@@ -76,9 +77,11 @@ class IllTimedExplosionEffect extends OneShotEffect {
+                 .mapToInt(MageObject::getManaValue)
+                 .max()
+                 .orElse(0);
+-        game.fireReflexiveTriggeredAbility(new ReflexiveTriggeredAbility(
++        ReflexiveTriggeredAbility ability = new ReflexiveTriggeredAbility(
+                 new DamageAllEffect(xValue, StaticFilters.FILTER_PERMANENT_CREATURE), false
+-        ), source);
++        );
++        ability.setTriggerObjects(new ArrayList<>(cards));
++        game.fireReflexiveTriggeredAbility(ability, source);
+         return true;
+     }
+ }
+diff --git a/Mage.Sets/src/mage/cards/s/SeasonedCryomancer.java b/Mage.Sets/src/mage/cards/s/SeasonedCryomancer.java
+--- a/Mage.Sets/src/mage/cards/s/SeasonedCryomancer.java
++++ b/Mage.Sets/src/mage/cards/s/SeasonedCryomancer.java
+@@ -1,6 +1,7 @@
+ package mage.cards.s;
+ 
+ import mage.MageInt;
++import mage.MageItem;
+ import mage.abilities.Ability;
+ import mage.abilities.common.EntersBattlefieldTriggeredAbility;
+ import mage.abilities.common.SimpleActivatedAbility;
+@@ -23,7 +24,9 @@ import mage.game.Game;
+ import mage.players.Player;
+ import mage.target.common.TargetCreaturePermanent;
+ 
++import java.util.List;
+ import java.util.UUID;
++import java.util.stream.Collectors;
+ 
+ public final class SeasonedCryomancer extends CardImpl {
+     public SeasonedCryomancer(UUID ownerId, CardSetInfo setInfo) {
+@@ -73,8 +76,9 @@ final class CryomancerLootEffect extends OneShotEffect {
+             return false;
+         }
+         player.drawCards(2, source, game);
+-        int count = player.discard(2, false, false, source, game)
+-                .count(StaticFilters.FILTER_CARD_NON_LAND, game);
++        List<UUID> nonlands = player.discard(2, false, false, source, game)
++                .getCards(StaticFilters.FILTER_CARD_NON_LAND, game).stream().map(MageItem::getId).collect(Collectors.toList());
++        int count = nonlands.size();
+         // Only the cards actually discarded by this instruction set the limit.
+         // Targets are chosen when the separate trigger goes onto the stack.
+         if (count > 0) {
+@@ -83,6 +87,7 @@ final class CryomancerLootEffect extends OneShotEffect {
+                             + " target creatures and put a stun counter on each");
+             freeze.addTarget(new TargetCreaturePermanent(0, count));
+             freeze.addEffect(new AddCountersTargetEffect(CounterType.STUN.createInstance()));
++            freeze.setTriggerObjects(nonlands);
+             game.fireReflexiveTriggeredAbility(freeze, source);
+         }
+         return true;
+diff --git a/Mage.Sets/src/mage/cards/s/SuperiorSpiderMan.java b/Mage.Sets/src/mage/cards/s/SuperiorSpiderMan.java
+--- a/Mage.Sets/src/mage/cards/s/SuperiorSpiderMan.java
++++ b/Mage.Sets/src/mage/cards/s/SuperiorSpiderMan.java
+@@ -23,6 +23,7 @@ import mage.target.targetpointer.FixedTarget;
+ import mage.util.CardUtil;
+ import mage.util.functions.CopyApplier;
+ 
++import java.util.Arrays;
+ import java.util.UUID;
+ 
+ /**
+@@ -89,6 +90,7 @@ class SuperiorSpiderManCopyEffect extends OneShotEffect {
+                             new ExileTargetEffect().setTargetPointer(new FixedTarget(copyFromCard.getId())),
+                             false
+                     );
++                    triggeredAbility.setTriggerObjects(Arrays.asList(source.getSourceId(), copyFromCard.getId()));
+                     game.fireReflexiveTriggeredAbility(triggeredAbility, source);
+                 }
+             }
+diff --git a/Mage.Sets/src/mage/cards/t/ThorinMountainKing.java b/Mage.Sets/src/mage/cards/t/ThorinMountainKing.java
+--- a/Mage.Sets/src/mage/cards/t/ThorinMountainKing.java
++++ b/Mage.Sets/src/mage/cards/t/ThorinMountainKing.java
+@@ -1,5 +1,7 @@
+ package mage.cards.t;
+ 
++import java.util.ArrayList;
++import java.util.List;
+ import java.util.UUID;
+ import mage.MageInt;
+ import mage.abilities.Ability;
+@@ -84,21 +86,23 @@ class ThorinMountainKingEffect extends OneShotEffect {
+             return false;
+         }
+ 
+-        int attached = 0;
++        List<UUID> attached = new ArrayList<>();
+         for (UUID equipmentId : source.getTargets().get(0).getTargets()) {
+             Permanent equipment = game.getPermanent(equipmentId);
+             if (equipment != null && equipment.hasSubtype(SubType.EQUIPMENT, game)
+                     && creature.addAttachment(equipment.getId(), source, game)) {
+-                attached++;
++                attached.add(equipment.getId());
+             }
+         }
+ 
+-        if (attached > 0) {
++        if (!attached.isEmpty()) {
+             ReflexiveTriggeredAbility ability = new ReflexiveTriggeredAbility(
+                 new ThorinMountainKingDamageEffect(creature.getId()), false,
+                 "that creature deals damage equal to its power to up to one target creature"
+             );
+             ability.addTarget(new TargetCreaturePermanent(0, 1));
++            attached.add(creature.getId());
++            ability.setTriggerObjects(attached);
+             game.fireReflexiveTriggeredAbility(ability, source);
+         }
+         return true;
