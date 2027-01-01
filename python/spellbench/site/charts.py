@@ -295,10 +295,12 @@ def _interval(kind: str, x: Any, y: float, lower: float | None, upper: float | N
     return out
 
 
-def _range(lower: float, upper: float, *, exact: bool) -> str:
+def _range(lower: float | None, upper: float | None, *, exact: bool) -> str:
     """An interval's text. Only the anchor's rating is ``exact``: any other interval has no width because every
     resampled pair came out the same, and the pages call that not estimable too."""
-    return "[not estimable]" if lower == upper and not exact else f"[{_num(lower)}, {_num(upper)}]"
+    if lower is None or upper is None or (lower == upper and not exact):
+        return "[not estimable]"
+    return f"[{_num(lower)}, {_num(upper)}]"
 
 
 def _legend(y: int, items: Sequence[tuple[str, str]]) -> list[str]:
@@ -480,8 +482,7 @@ def track_chart(track: Mapping[str, Any], boards: Sequence[tuple[str, Mapping[st
         y = top + index * _ROW_H + _ROW_H / 2
         coverage = f"{len(row.chips)}/{len(included)} boards"
         detail = (f"{'>' if row.bound == 'lower' else '<'} {_num(row.score)} (bound)" if row.bound else
-                  _num(row.score) + (f" {_range(row.lower, row.upper, exact=row.reference)}"
-                                     if row.lower is not None else ""))
+                  f"{_num(row.score)} {_range(row.lower, row.upper, exact=row.reference)}")
         if row.approximate and row.bound is None:
             detail += " approx."
         body.append(f'<g><title>{escape(row.name)}: {escape(detail)}, {coverage}: '

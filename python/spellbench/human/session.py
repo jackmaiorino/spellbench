@@ -1,8 +1,8 @@
 """One human play session: a person against a benchmark bot, as an ordinary arena run (``python -m spellbench.human``).
 
 The session builds an arena config from a benchmark definition (default ``pauper-kernel-v2``): the benchmark's
-engine, deck pool, rules, extensions and limits; the bots ``human`` (``relay.py``) and the opponent entry, which
-gets ``--decision-log``; one explicit matchup with whole deck rotations of seat-swapped pairs (at least ``games``
+engine, deck pool, rules, extensions and limits; the bots ``human`` (``relay.py``) and the opponent entry (a kernel
+bot gets ``--decision-log``); one explicit matchup with whole deck rotations of seat-swapped pairs (at least ``games``
 games), so pair ``p`` plays deck ``p % len(pool)`` in both seats; one worker; and a clock sized for a person (``--bank-minutes``). It then starts the play
 server on 127.0.0.1, prints the page URL, and runs the tournament into ``<out>/runs/<name>/`` (ledger, manifest).
 
@@ -67,8 +67,9 @@ def build_config(*, benchmark_dir: Path | definition.Benchmark, local: dict[str,
     for bot in doc["bots"]:
         if bot["name"] == opponent:
             bot = copy.deepcopy(bot)
-            bot["command"] = list(bot["command"]) + ["--decision-log", str(decision_log)]
-            bot.pop("evaluation_identity", None)  # the command changed: it logs
+            if "--scorer" in bot.get("command", ()):  # the kernel's own bots keep a log; the others refuse the option
+                bot["command"] = list(bot["command"]) + ["--decision-log", str(decision_log)]
+                bot.pop("evaluation_identity", None)  # the command changed: it logs
             bots.append(bot)
         elif bot["name"] == doc["rating_anchor"]:
             bots.append(bot)

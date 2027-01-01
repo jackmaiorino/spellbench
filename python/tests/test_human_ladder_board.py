@@ -5,7 +5,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from spellbench.arena import runner
+from spellbench.bench import definition
 from spellbench.human import session
 
 REPO = Path(__file__).resolve().parents[2]
@@ -15,7 +18,8 @@ ENTRANT = "chains-a-c4-u1048576"
 
 def local_values(tmp_path: Path) -> dict[str, str]:
     names = ("MTG_KERNEL_V2_ENGINE", "MTG_KERNEL_V2_BRIDGE", "MTG_KERNEL_PUBLIC_CATALOG", "MTG_KERNEL_V2_BOT",
-             "MTG_KERNEL_SCORER", "CHAINS_A_C4_U1048576_SCORER_CONFIG", "CHAINS_A_C4_U1048576_CHECKPOINT")
+             "MTG_KERNEL_SCORER", "CHAINS_A_C4_U1048576_SCORER_CONFIG", "CHAINS_A_C4_U1048576_CHECKPOINT",
+             "GORGE_SPELLBENCH_AGENT", "GORGE_REGISTRY", "MAGEZERO_AGENT")
     values = {"PYTHON": "python"}
     for name in names:
         path = tmp_path / "local" / name.lower()
@@ -33,7 +37,23 @@ def test_a_ladder_entrant_is_a_session_opponent(tmp_path) -> None:
     names = [bot["name"] for bot in doc["bots"]]
     assert names[0] == session.HUMAN and sorted(names[1:]) == sorted([ENTRANT, doc["rating_anchor"]])
     assert doc["matchups"] == [[session.HUMAN, ENTRANT]]
+    command = next(bot["command"] for bot in doc["bots"] if bot["name"] == ENTRANT)
+    assert command[-2:] == ["--decision-log", str(tmp_path / "decisions.jsonl")]
     # The arena accepts it: a ladder left without its panel is refused ("needs an opponent_panel").
+    runner.TournamentConfig.from_json(doc)
+
+
+@pytest.mark.parametrize("opponent", ["uniform", "heuristic", "gorge-ar8", "magezero-policy"])
+def test_a_bot_that_keeps_no_decision_log_is_a_session_opponent_as_the_board_starts_it(tmp_path, opponent) -> None:
+    """Only the kernel's own bots take ``--decision-log``. The others would stop at the unknown option, and a built-in
+    bot has no command at all."""
+    local = local_values(tmp_path)
+    doc = session.build_config(benchmark_dir=BOARD, local=local, opponent=opponent, games=16, run_dir=tmp_path / "run",
+                               python="python", decision_log=tmp_path / "decisions.jsonl", bank_minutes=30)
+    [bot] = [bot for bot in doc["bots"] if bot["name"] == opponent]
+    entry = definition.load_benchmark(BOARD).bot(opponent).entry
+    assert bot.get("command") == session.resolve_local(entry, local).get("command")
+    assert doc["matchups"] == [[session.HUMAN, opponent]]
     runner.TournamentConfig.from_json(doc)
 
 

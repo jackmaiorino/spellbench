@@ -210,3 +210,14 @@ def test_a_combined_row_is_a_bound_when_its_bounded_chips_agree(
     row = _by_name(table)["bot"]
     assert row.bound == bound
     assert row.approximate is True and row.score == pytest.approx(150.0)
+
+
+def test_bounds_in_both_directions_leave_no_interval() -> None:
+    """Every game won on one board, every game lost on another: no limit on either side holds for the mean, whatever
+    a third board says."""
+    swept = ("a", _board(_row("bot", 1_400_000, (1_400_000, 1_400_000), record=(64, 0, 0))))
+    lost = ("b", _board(_row("bot", 600_000, (600_000, 600_000), record=(0, 0, 64))))
+    third = ("c", _board(_row("bot", 1_100_000, (1_020_000, 1_180_000))))
+    for boards in ([swept, lost], [swept, lost, third]):
+        row = _by_name(hero_table(boards))["bot"]
+        assert (row.bound, row.lower, row.upper, row.approximate) == (None, None, None, True)
