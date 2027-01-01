@@ -376,7 +376,7 @@ diff --git a/Mage/src/main/java/mage/game/events/EventObjects.java b/Mage/src/ma
 new file mode 100644
 --- /dev/null
 +++ b/Mage/src/main/java/mage/game/events/EventObjects.java
-@@ -0,0 +1,127 @@
+@@ -0,0 +1,132 @@
 +package mage.game.events;
 +
 +import mage.MageItem;
@@ -410,7 +410,8 @@ new file mode 100644
 + * who orders the abilities (Spellbench protocol v2, Section 7.3 {@code event_objects}). Collected when the ability
 + * triggers: its filter reads the game as it is then, and an attacker or a spell may be gone once triggers are ordered.
 + * <p>
-+ * Checked for the events the cards of the December board trigger on. Another board may need more of them here.
++ * Checked for the events the cards of the December board trigger on. Another board may need more of them here. Of
++ * these events only a draw is hidden from a player: an opponent sees that a card was drawn, but not which one.
 + */
 +public final class EventObjects {
 +
@@ -427,6 +428,10 @@ new file mode 100644
 +        }
 +        Set<UUID> ids = new HashSet<>();
 +        for (GameEvent part : parts(event, ability, game)) {
++            if (part.getType() == GameEvent.EventType.DREW_CARD
++                    && !part.getPlayerId().equals(ability.getControllerId())) {
++                continue; // which card it was stays hidden, also once the card itself is seen
++            }
 +            ids.add(part.getTargetId());
 +            if (SOURCE_TAKES_PART.contains(part.getType())) {
 +                ids.add(part.getSourceId());

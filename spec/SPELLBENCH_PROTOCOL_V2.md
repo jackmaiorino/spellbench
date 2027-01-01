@@ -530,7 +530,7 @@ In choice kinds, `source` refers to the spell or ability being cast, activated o
 
 `order_pick.item` is `{"object": R}` or `{"trigger": {"source": R|null, "source_name": string|null, "ability_index": u32|null, "event_objects": [R], "instance": u32, "label": string|null}}`. In a trigger item:
 - `ability_index` counts the source's triggered abilities in Oracle order.
-- `event_objects` lists the current visible incarnations of the objects involved in the triggering event (for example the dead creature's card, now in a graveyard), and omits objects that no longer exist.
+- `event_objects` lists the current visible incarnations of the objects involved in the triggering event (for example the dead creature's card, now in a graveyard), and omits objects that no longer exist. It also omits an object whose part in the event is hidden from the seat (Section 6.8), even if the object is visible now: a card that another player drew and then discarded is not listed for the draw.
 - `instance` numbers, from 0, triggers that are otherwise identical.
 
 Field constraints (a violation is `malformed_request`):
