@@ -22,6 +22,56 @@ Keep the host's `.slots`, `.util` and `.lock` entries directly inside the regist
 
 Shared and unknown filesystems are refused, including NFS, vboxsf, FUSE, fuseblk, DrvFS, 9p, virtiofs, CIFS and SMB3. These can present another host's files under different paths and device numbers. The tool also refuses redirected entries, separate mounts for those entries and paths whose identity cannot be verified. Use a separate temporary root for tests.
 
+## Ordinary local builds and tests
+
+On an enrolled host, run ordinary builds and tests through the installed
+development queue from the checkout where the command belongs.
+It takes the host slot and checks memory, commit, disk writes and compiler
+capacity. Give every worker the same launcher path.
+Use one claim per job. Keep the practice service, ladder, rated runs,
+pinned research, timing runs, production and hosted CI on their existing routes.
+
+In PowerShell, set `DEV_QUEUE` to the absolute path supplied by the operator.
+Use native Python 3.11 or newer. Check the reported version and policy against
+the installed release. Stop if the check fails or the values differ.
+
+```powershell
+if (-not $env:DEV_QUEUE) { throw 'Missing development queue path' }
+python -I -B $env:DEV_QUEUE --status
+if ($LASTEXITCODE -ne 0) { throw 'Queue status failed' }
+```
+
+For example, from a Windows checkout with the locked test environment already
+installed, run the slot tests in the foreground. Replace these sample limits
+and volume names with the actual needs of the whole process tree, including
+temporary files and logs. Include every applicable STOP file.
+
+```powershell
+$work = 'spellbench-slots-' + [guid]::NewGuid().ToString('N')
+python -I -B $env:DEV_QUEUE --lane spellbench --work-id $work `
+    --cores 1 --ram-mib 1024 --commit-mib 1024 `
+    --write-mib c=16 --write-mib n=64 --stop-file .\STOP `
+    --wait-timeout 180 --max-seconds 180 -- `
+    uv run --no-sync python -m pytest -q python/tests/test_host_slots.py
+$code = $LASTEXITCODE
+```
+
+Preserve CPU restrictions, the toolchain and all required guards. Bound workers to
+the actual claim. Use a temporary registry for simulated jobs inside a test.
+For compilations, pass `--build-jobs` with the actual compiler concurrency.
+Allow for waiting, execution, child cleanup and up to 30 seconds for the
+final queue write.
+
+Keep the command output and queue events. Match the started command's
+`admitted` ID to its final `released` ID. Compare `exit_code` with `$code`
+using the same 32 bits on Windows. A `started: false` event identifies an
+attempt that never ran the command. Follow its retry ID if present. Exit
+codes alone cannot distinguish a refusal from a test failure. Near the time
+limit, check the command output and the host's `overdue` events for that ID
+before classifying the result. On missing or inconsistent evidence, stop and
+reconcile with the operator before a retry. Never bypass a hold with the
+direct commands below.
+
 ## Untimed work: claim cores
 
 ```
