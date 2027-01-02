@@ -15,6 +15,8 @@ The Windows player, protocol and rated benchmarks have their own versions.
 **[Test your own bot](https://jackmaiorino.github.io/spellbench/join.html)** from your machine.
 Start with two private games, choose your matchups and decide after play whether to post the
 whole session. [Practice instructions](docs/practice.md) include the separate official entry route.
+The [Foundations entry guide](docs/official-foundations.md) covers the new outbound client
+and how to check whether self-service qualification is available.
 
 **[Play against Basilisk](https://jackmaiorino.github.io/spellbench/play/)** in Manabrew.
 The Windows x64 player includes Basilisk 1–4 and Fast search for 3 and 4.

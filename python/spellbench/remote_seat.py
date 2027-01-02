@@ -29,6 +29,7 @@ Usage::
         --token-file seat.token -- python my_bot.py
     python -m spellbench.remote_seat relay --endpoint bots.example.org:7443 --server-sha256 HEX \\
         --token-file seat.token
+    python -m spellbench.remote_seat relay --submission TICKET --service-dir PRIVATE_DIRECTORY
 """
 
 from __future__ import annotations
@@ -471,6 +472,12 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:2] == ["relay", "--submission"]:
+        # Only the optional outbound service needs the installed package.
+        from .official.relay import main as play_submission
+
+        return play_submission(argv[1:])
     args = _parser().parse_args(argv)
     try:
         if args.action == "token":
