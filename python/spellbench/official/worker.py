@@ -7,10 +7,11 @@ import time
 from pathlib import Path
 
 from ..arena import store
+from ..arena.config import TournamentError
 from ..arena.validate import validate_tournament_dir
 from ..bench import commit, definition, panel, run
-from .common import BOARD, Entry, Refused, host_config, key, request
-from .qualification import accepted, check_board, check_capacity, check_stop, qualify
+from .common import BOARD, Entry, Refused, host_config, key, request, submission
+from .qualification import accepted, check_board, check_capacity, check_stop, qualify, refresh
 
 
 def transition(service: Path, work: Path, identity: str, previous: str, state: str, result=None) -> None:
@@ -31,7 +32,16 @@ def hold_interrupted(service: Path, evidence: Path, identity: str) -> None:
     work.mkdir(mode=0o700, exist_ok=True)
     if (work / f"{previous}.json").exists():
         raise ValueError("A terminal update exists. Use resend instead.")
-    transition(service, work, identity, previous, "held")
+    if previous == "playing" and (work / "publication.json").is_file():
+        # A crash between validating the snapshot and journalling the
+        # notification must not make a completed attempt unreportable.
+        receipt = store.read_json(work / "publication.json")
+        definition.run_sort_key(receipt["run"])
+        definition.run_sort_key(receipt["snapshot"])
+        transition(service, work, identity, previous, "awaiting_publication",
+                   {"run": receipt["run"], "elo_milli": None})
+    else:
+        transition(service, work, identity, previous, "held")
 
 
 def take(service: Path, stop: Path, wait: int, *, rated: str | None = None) -> dict:
@@ -58,7 +68,14 @@ def qualify_next(board: Path, service: Path, evidence: Path, stop: Path, placeme
         if job["status"] != "qualifying":
             raise ValueError("Expected a qualification claim.")
         print(f"Qualifying {identity}", flush=True)
-        qualify(board, service, work, identity, entry, placement, stop)
+        try:
+            qualify(board, service, work, identity, entry, placement, stop)
+        except TournamentError as exc:
+            # Preflight attributes an incompatible greeting or unmet requirement
+            # to one specific bot. Every other preflight error stops this host.
+            if str(exc).startswith(f"preflight: bot {entry.name!r}: "):
+                raise Refused("The bot failed preflight.") from None
+            raise
     except Refused:
         state = "declined"
     except BaseException:
@@ -81,10 +98,9 @@ def play(board: Path, service: Path, evidence: Path, stop: Path, wait: int, name
     if not benchmark.evaluation_targets or len(benchmark.evaluation_targets) != 1:
         raise ValueError("Expected one qualified target.")
     target = benchmark.bot(benchmark.evaluation_targets[0])
-    command = target.entry.get("command", [])
-    if len(command) != 8 or command[4] != "--submission":
+    identity = submission(target.entry)
+    if identity is None:
         raise ValueError("Expected a single outbound entry.")
-    identity = key(command[5])
     work = evidence / identity
     info = request(service, "lookup", ticket=identity)
     if info["status"] != "qualified" or info["ticket"] != identity:
@@ -180,6 +196,8 @@ def main(argv=None) -> int:
     for action in (check, start):
         action.add_argument("--wait", type=int, default=0, help="maximum seconds to wait per claim")
     actions.add_parser("confirm", help="report a merged result").add_argument("ticket", type=key)
+    actions.add_parser("refresh", help="update the private proposal for the latest board").add_argument("ticket", type=key)
+    actions.add_parser("current", help="recover the ticket if a claim reply was lost")
     hold = actions.add_parser("hold-interrupted", help="record a confirmed interruption without replay")
     hold.add_argument("ticket", type=key)
     hold.add_argument("--worker-stopped", required=True, action="store_true")
@@ -201,6 +219,14 @@ def main(argv=None) -> int:
         play(board, service, evidence, args.stop_file, args.wait, args.run, args.proof)
     elif args.action == "confirm":
         confirm(board, service, evidence, args.ticket)
+    elif args.action == "refresh":
+        item = request(service, "lookup", ticket=args.ticket)
+        if item["status"] != "qualified" or item["ticket"] != args.ticket:
+            raise ValueError("Expected a qualified, unused ticket.")
+        refresh(board, service, evidence / args.ticket, args.ticket, Entry.parse(item["entry"]))
+    elif args.action == "current":
+        item = request(service, "current")
+        print(f"{key(item['ticket'])} {item['status']}" if item else "No running claim.")
     elif args.action == "hold-interrupted":
         hold_interrupted(service, evidence, args.ticket)
     else:

@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
 
@@ -16,7 +17,7 @@ from ..bench import definition, panel, pinning, run
 from ..errors import TransportError
 from ..host.agent_process import AgentProcess
 from ..host.seat import SeatFailure
-from .common import BOARD, RESERVED, WORKERS, Entry, Refused, key
+from .common import BOARD, RESERVED, WORKERS, Entry, Refused, key, submission
 
 
 def check_board(board: Path) -> definition.Benchmark:
@@ -34,12 +35,33 @@ def check_stop(path: Path) -> None:
         raise RuntimeError("Entry host stopped.")
 
 
+def failed_entries(board: Path, base: definition.Benchmark) -> set[str]:
+    """Retire only unsuccessful service entries, never a credited block or a reference.
+
+    Preparation schedules missing matchups for every active entrant, and
+    must refuse to schedule a committed validity failure a second time.
+    The original definition and all attempts stay in the public history.
+    """
+    entrants = {bot.name for bot in base.bots if submission(bot.entry)}
+    if not entrants:
+        return set()
+    desired = panel.full_config(base)
+    failed = panel.failed_attempts(board, desired)
+    if not failed:
+        return set()
+    selected = snapshot.select_blocks(desired, panel.sources(board, base), barred=failed)
+    return {name for name in panel.pending_entrants(desired, selected)
+            if name in entrants and all(tuple(sorted((name, ref))) in failed for ref in base.opponent_panel)}
+
+
 def candidate(board: Path, entry: Entry, identity: str) -> dict:
     """The only untrusted values added to an operator-owned definition are display fields and identity."""
     base = check_board(board)
     if any(bot.name.casefold() == entry.name.casefold() for bot in base.bots):
         raise Refused("That name already appears on this board.")
     doc = definition._read_json(board / definition.BENCHMARK_FILE)
+    retired = failed_entries(board, base)
+    doc["bots"] = [bot for bot in doc["bots"] if bot["name"] not in retired]
     doc["bots"].append(entry.bot(identity))
     doc["evaluation_targets"] = [entry.name]
     doc.pop("evaluation_matchups", None)
@@ -66,11 +88,10 @@ def resolve(benchmark: definition.Benchmark, board: Path, service: Path):
 def check_capacity(spec, workers: int, timeout: float) -> None:
     """Hold all greetings open together, so one healthy slot cannot stand in for four."""
     try:
-        with ExitStack() as stack:
-            for _ in range(workers):
-                agent = AgentProcess(list(spec.command), startup_timeout_s=timeout, env=bot_environment())
-                stack.callback(agent.close)
-                hello = agent.hello()
+        with ExitStack() as stack, ThreadPoolExecutor(max_workers=workers) as pool:
+            agents = [stack.enter_context(AgentProcess(list(spec.command), startup_timeout_s=timeout,
+                                                        env=bot_environment())) for _ in range(workers)]
+            for hello in pool.map(AgentProcess.hello, agents):
                 if (hello.bot.name, hello.bot.version) != (spec.name, spec.version):
                     raise Refused("Bot identity changed.")
     except (SeatFailure, TransportError):
@@ -98,18 +119,38 @@ def check_trials(work: Path, entry: Entry, expected: set[str]) -> None:
         raise ValueError("Qualification did not cover the fixed reference panel.")
 
 
-def qualify(board: Path, service: Path, work: Path, identity: str, entry: Entry,
-            placement: str, stop: Path) -> None:
-    """One fresh private evidence folder. No credentials in the candidate definition."""
-    check_stop(stop)
+def proposal(board: Path, service: Path, identity: str, entry: Entry) -> dict:
     doc = candidate(board, entry, identity)
     benchmark = definition.parse_benchmark(doc)
     _, executed = resolve(benchmark, board, service)
     spec = next(bot for bot in executed.bots if bot.name == entry.name)
     doc["bots"][-1]["evaluation_identity"] = snapshot.files_identity(panel.bot_files(spec))
+    return doc
+
+
+def save_proposal(work: Path, doc: dict) -> None:
+    store.write_bytes_atomic(work / definition.BENCHMARK_FILE,
+                             (json.dumps(doc, ensure_ascii=False, indent=2) + "\n").encode())
+
+
+def refresh(board: Path, service: Path, work: Path, identity: str, entry: Entry) -> None:
+    """Incorporate other authors' completed attempts without changing this qualification."""
+    doc = proposal(board, service, identity, entry)
+    benchmark = definition.parse_benchmark(doc)
+    check_receipt(work, identity, entry, benchmark)
+    panel.refuse_replay(board, benchmark)
+    save_proposal(work, doc)
+
+
+def qualify(board: Path, service: Path, work: Path, identity: str, entry: Entry,
+            placement: str, stop: Path) -> None:
+    """One fresh private evidence folder. No credentials in the candidate definition."""
+    check_stop(stop)
+    doc = proposal(board, service, identity, entry)
     benchmark = definition.parse_benchmark(doc)
     benchmark.check_qualification_sample()
     written, executed = resolve(benchmark, board, service)
+    spec = next(bot for bot in executed.bots if bot.name == entry.name)
     snapshot.contract(written)
     panel.refuse_replay(board, benchmark)
     local = definition.load_local_values(board.parent)
@@ -146,22 +187,25 @@ def qualify(board: Path, service: Path, work: Path, identity: str, entry: Entry,
     # The existing runner decides whether its inputs, hardware and job budget
     # still match before reusing this evidence.
     record_evidence(board / run.EVIDENCE_NAME, allocation)
-    store.write_bytes_atomic(work / definition.BENCHMARK_FILE,
-                             (json.dumps(doc, ensure_ascii=False, indent=2) + "\n").encode())
+    save_proposal(work, doc)
     store.write_json_atomic(work / "qualified.json", {
         "ticket": key(identity), "entry": entry.public(), "schedule": fingerprint(benchmark),
         "allocation": allocation.to_json(),
     })
 
 
-def accepted(board: Path, service: Path, work: Path, identity: str, entry: Entry):
-    """Only the qualified schedule can use this ticket. Load the reviewed board afresh."""
+def check_receipt(work: Path, identity: str, entry: Entry, benchmark: definition.Benchmark) -> None:
     certificate = store.read_json(work / "qualified.json")
-    benchmark = check_board(board)
     if (certificate["ticket"] != key(identity) or certificate["entry"] != entry.public()
             or certificate["schedule"] != fingerprint(benchmark)
             or benchmark.evaluation_targets != (entry.name,)):
         raise ValueError("The current schedule was not qualified for this entry.")
+
+
+def accepted(board: Path, service: Path, work: Path, identity: str, entry: Entry):
+    """Only the qualified schedule can use this ticket. Load the reviewed board afresh."""
+    benchmark = check_board(board)
+    check_receipt(work, identity, entry, benchmark)
     document = definition._read_json(board / definition.BENCHMARK_FILE)
     bot = next(b for b in document["bots"] if b["name"] == entry.name)
     if {k: v for k, v in bot.items() if k != "evaluation_identity"} != entry.bot(identity):

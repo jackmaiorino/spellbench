@@ -79,9 +79,13 @@ board stays unchanged. Keep the service available during the review steps.
 
 ## Official attempt
 
-1. Use the candidate definition for the next [panel preparation](../../docs/reference-panels.md).
-   Preserve all prior entries and runs. If other entries have landed in the
-   meantime, append just the new bot to the latest definition and prepare it.
+1. Finish or reveal the preceding attempt first. On the latest reviewed board
+   run `worker refresh "$TICKET"` to bring the private proposal up to date.
+   This preserves credited entries and omits a previous service entrant only
+   if all its blocks failed the validity rule and it has no credited games.
+   The original run stays public and excluded. Its games cannot be repeated.
+   Copy only the refreshed benchmark.json to the board on your review branch
+   and follow [panel preparation](../../docs/reference-panels.md).
    Check that only this entry is scheduled, that the settings match its receipt
    and that the recorded roster, pins and schedule still agree. Run
    `uv run --no-sync spellbench bench prepare "$BOARD" --check`.
@@ -103,13 +107,16 @@ board stays unchanged. Keep the service available during the review steps.
 ## Recovery
 
 * Restart the broker with the same state. Authors reconnect with the same key.
-  A running claim stays occupied across a crash. Inspect host evidence before
-  intervening. Never start a second copy to recover a notification.
+  A running claim stays occupied across a crash. Use `worker current` to find
+  the ticket if a claim reply was lost. Inspect host evidence before intervening.
+  Never start a second copy to recover a notification.
 * For a lost worker acknowledgement use `worker resend "$TICKET" "$PREVIOUS"`
   with qualifying, playing or awaiting_publication. This only resends the
   recorded status update. If no update exists and the worker and its children
   are confirmed stopped, use `worker hold-interrupted "$TICKET" --worker-stopped`
-  to hold the attempt and free the queue.
+  to free the queue. If the host already saved a validated publication receipt,
+  the attempt goes to awaiting_publication. Use `worker confirm` after the
+  result merges. Other interrupted attempts stay held.
 * Preserve the attempt and inspect the standard manifest or reveal. For an
   abandoned commitment without one follow `spellbench bench reveal` and the
   normal publication checks. A hold never gives permission to repeat a run.

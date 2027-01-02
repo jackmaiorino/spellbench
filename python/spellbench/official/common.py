@@ -41,6 +41,20 @@ def ticket(secret: str) -> str:
     return hashlib.sha256(bytes.fromhex(key(secret))).hexdigest()
 
 
+def relay_command(identity: str) -> list[str]:
+    from ..arena.manifest import REMOTE_SEAT_COMMAND
+
+    return [*REMOTE_SEAT_COMMAND, "--submission", key(identity), "--service-dir", "${FDN_ENTRIES}"]
+
+
+def submission(bot: dict) -> str | None:
+    command = bot.get("command", [])
+    if (bot.get("owner") == "remote-entrant" and len(command) == 8 and HEX.fullmatch(command[5])
+            and command == relay_command(command[5])):
+        return command[5]
+    return None
+
+
 def control(frame: str | bytes) -> dict:
     if not isinstance(frame, str) or len(frame) > CONTROL:
         raise Refused("Expected a short JSON message.")
@@ -85,11 +99,9 @@ class Entry:
 
     def bot(self, identity: str) -> dict:
         # Only the operator resolves placeholders. No submitted command, path or URL.
-        from ..arena.manifest import REMOTE_SEAT_COMMAND
-
         return {"name": self.name, "version": self.version, "type": "subprocess",
                 "owner": "remote-entrant", "engine": "xmage",
-                "command": [*REMOTE_SEAT_COMMAND, "--submission", key(identity), "--service-dir", "${FDN_ENTRIES}"],
+                "command": relay_command(identity),
                 "display": {"label": self.name, "author": self.author, "url": None,
                             "description": "Self-reported. Ran on the author's computer. " + self.settings}}
 

@@ -7,6 +7,7 @@ import os
 import secrets
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
 
@@ -69,6 +70,18 @@ class Seats:
             self.live[thread] = ExitStack()
         thread.start()
 
+    def _answer(self, ws, bot, data: bytes, hello_id: str | None) -> None:
+        try:
+            bot.write_line(data)
+            answer = line(bot.read_line())
+            if hello_id is not None:
+                reply = AgentHelloOk.from_json(wire.strict_json_loads(answer), request_id=hello_id)
+                if (reply.bot.name, reply.bot.version) != (self.entry.name, self.entry.version):
+                    raise Refused("The bot changed its identity.")
+            ws.send(answer)
+        except (OSError, ValueError, SpellbenchError, WebSocketException):
+            ws.close()
+
     def _play(self, nonce: str) -> None:
         thread = threading.current_thread()
         with self.lock:
@@ -81,25 +94,30 @@ class Seats:
                     return
                 resources.callback(ws.close)
             ws.send(json.dumps({"role": "seat", "open": nonce, "key": self.secret}))
-            bot = None
+            # Keep receiving while the bot thinks. On a host timeout this
+            # thread closes the subprocess before joining its answer thread.
+            pending = None
             for msg in ws:
                 data = line(msg)
-                hello = bot is None
-                if hello:
+                hello_id = None
+                if pending is None:
                     request = wire.strict_json_loads(data)
-                    if request.get("protocol") != "spellbench/v2" or request.get("request_type") != "hello":
+                    hello_id = request.get("request_id")
+                    if (request.get("protocol") != "spellbench/v2" or request.get("request_type") != "hello"
+                            or not isinstance(hello_id, str)):
                         raise Refused("The first request must be a v2 greeting.")
                     with self.lock:
                         if self.stopped:
                             return
+                        answers = resources.enter_context(ThreadPoolExecutor(max_workers=1))
                         bot = resources.enter_context(wire.SubprocessPeer(self.command, timeout_s=660))
-                bot.write_line(data)
-                answer = line(bot.read_line())
-                if hello:
-                    reply = AgentHelloOk.from_json(wire.strict_json_loads(answer), request_id=request["request_id"])
-                    if (reply.bot.name, reply.bot.version) != (self.entry.name, self.entry.version):
-                        raise Refused("The bot changed its identity.")
-                ws.send(answer)
+                else:
+                    # The broker sends a new request only after our reply.
+                    pending.result(timeout=2)
+                with self.lock:
+                    if self.stopped:
+                        return
+                    pending = answers.submit(self._answer, ws, bot, data, hello_id)
         except (OSError, ValueError, KeyError, SpellbenchError, WebSocketException):
             if not self.stopped:
                 print("A seat closed early. The host decides the outcome.", file=sys.stderr)

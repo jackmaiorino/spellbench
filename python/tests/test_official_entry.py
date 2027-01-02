@@ -5,15 +5,15 @@ import sys
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
-from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
 from spellbench import wire
-from spellbench.arena import runner
-from spellbench.arena.config import TournamentConfig
+from spellbench.arena import runner, store
+from spellbench.arena.config import TournamentConfig, TournamentError
 from spellbench.arena.manifest import isolation_record
 from spellbench.bench import commit, definition, panel, run
 from spellbench.official import client, qualification, worker
@@ -22,8 +22,9 @@ from spellbench.official.common import BOARD, Entry, Refused, connect, control, 
 from spellbench.official.queue import Entries
 
 from arena_helpers import TESTS_DIR, builtin, make_config, roomy_machine
+from test_arena_validity import UNIT
 from test_bench_commit import PLACEMENT, PROOF, env, git, git_guard, repo  # noqa: F401
-from test_bench_run import REPO, _bot, _write_benchmark
+from test_bench_run import ENVIRON, REPO, _bot, _write_benchmark
 
 WORKER = "a" * 64
 RELAY = "b" * 64
@@ -77,6 +78,7 @@ def test_queue_restart_preserves_dispatch_and_skips_offline(tmp_path):
     entries.db.close()
     entries = Entries(path, b"private")
     assert entries.take({ID, second}) == {}
+    assert entries.current() == {"ticket": second, "status": "qualifying"}
     assert entries.read(second)["status"] == "qualifying"
     entries.finish(second, "qualifying", "qualified", None)
     assert entries.take({ID}, rated=second) == {}
@@ -91,12 +93,12 @@ def test_queue_restart_preserves_dispatch_and_skips_offline(tmp_path):
 
 
 def test_stale_offline_entries_release_slots_without_aging_out_connected_authors(tmp_path, monkeypatch):
-    monkeypatch.setattr("spellbench.official.queue.time", type("Clock", (), {"time": lambda: 100_000}))
+    monkeypatch.setattr("spellbench.official.queue.time", SimpleNamespace(time=lambda: 100_000))
     entries = Entries(tmp_path / "queue", b"test", capacity=2)
     second = ticket("d" * 64)
     entries.register(ID, ENTRY, "127.0.0.1")
     entries.register(second, replace(ENTRY, name="other"), "127.0.0.1")
-    monkeypatch.setattr("spellbench.official.queue.time", type("Clock", (), {"time": lambda: 200_000}))
+    monkeypatch.setattr("spellbench.official.queue.time", SimpleNamespace(time=lambda: 200_000))
     entries.register(ticket("e" * 64), ENTRY, "127.0.0.1", online={second})
     assert entries.read(ID)["status"] == "declined"
     assert entries.take({ID, second})["ticket"] == second
@@ -148,19 +150,49 @@ def test_concurrent_claims_and_private_status(service):
     with connect(url) as ws:
         ws.send(json.dumps(data))
         assert control(ws.recv(timeout=5)) == dict(ticket=ID, status="queued", position=1, result=None)
-        for bad in (data, dict(role="take", key=SECRET), dict(role="take", key=RELAY),
+        for bad in (data, dict(role="take", key=SECRET), dict(role="take", key=RELAY), dict(role="current", key=SECRET),
                     dict(role="status", key=ID), dict(role="seat", key=SECRET, open=ID),
                     dict(role="relay", key=RELAY, ticket=ID)):
             assert "error" in rpc(url, **bad)
         with ThreadPoolExecutor(2) as pool:
             claims = list(pool.map(lambda _: request(folder, "take"), range(2)))
         assert [x["ticket"] for x in claims if x] == [ID]
+        assert request(folder, "current") == dict(ticket=ID, status="qualifying")
         assert control(ws.recv(timeout=5))["status"] == "qualifying"
         assert "error" in rpc(url, role="finish", key=SECRET, previous="qualifying", state="qualified", ticket=ID)
         request(folder, "finish", previous="qualifying", state="declined", ticket=ID)
         assert control(ws.recv(timeout=5))["status"] == "declined"
     assert rpc(url, role="status", key=SECRET)["status"] == "declined"
     assert request(folder, "take") == {}
+    assert request(folder, "current") == {}
+
+
+def test_worker_skips_incompatible_author_and_holds_on_host_failure(service, tmp_path, monkeypatch):
+    folder, url = service
+    board = REPO / "benchmarks" / BOARD
+    other = replace(ENTRY, name="other", settings="🎴" * 600, author="🃏" * 64, version="🎲" * 64)
+    visited = []
+
+    def check(board, service, work, identity, entry, placement, stop):
+        visited.append(entry)
+        if entry == ENTRY:
+            raise TournamentError(f"preflight: bot {entry.name!r}: requires an unavailable feature")
+        raise TournamentError("preflight: the engine could not start")
+
+    monkeypatch.setattr(worker, "qualify", check)
+    with connect(url) as first, connect(url) as second:
+        first.send(json.dumps(dict(role="join", entry=ENTRY.public(), key=SECRET)))
+        assert control(first.recv(timeout=5))["position"] == 1
+        second.send(json.dumps(dict(role="join", entry=other.public(), key="d" * 64), ensure_ascii=False))
+        assert control(second.recv(timeout=5))["position"] == 2
+        options = ["--board", str(board), "--service-dir", str(folder), "--evidence", str(tmp_path),
+                   "--stop-file", str(tmp_path / "STOP"), "qualify", "--jobs", "2", "--placement", PLACEMENT]
+        with pytest.raises(TournamentError, match="the engine"):
+            worker.main(options)
+    assert visited == [ENTRY, other]
+    assert rpc(url, role="status", key=SECRET)["status"] == "declined"
+    assert rpc(url, role="status", key="d" * 64)["status"] == "held"
+    assert request(folder, "current") == {}
 
 
 def test_simultaneous_submissions_reconnect_and_recover_once(service, tmp_path, monkeypatch):
@@ -234,6 +266,44 @@ def test_dropped_game_cannot_be_attached_again_and_stopped_claim_is_held(service
         worker.hold_interrupted(folder, tmp_path, ID)
 
 
+def test_host_timeout_releases_a_stalled_local_bot_and_allows_another_seat(service, monkeypatch):
+    folder, url = service
+    waiting, closed = threading.Event(), threading.Event()
+
+    class TrackingPeer(wire.SubprocessPeer):
+        def read_line(self):
+            waiting.set()
+            return super().read_line()
+
+        def close(self):
+            super().close()
+            closed.set()
+
+    monkeypatch.setattr(wire, "SubprocessPeer", TrackingPeer)
+    seats = client.Seats(url, SECRET, ENTRY, [sys.executable, "-c", "import sys; sys.stdin.read()"])
+    try:
+        with connect(url) as author:
+            author.send(json.dumps(dict(role="join", key=SECRET, entry=ENTRY.public())))
+            assert control(author.recv(timeout=5))["ticket"] == ID
+            assert request(folder, "take")["ticket"] == ID
+            assert control(author.recv(timeout=5))["status"] == "qualifying"
+            relay = json.dumps(dict(role="relay", key=RELAY, ticket=ID))
+            with connect(url) as host:
+                host.send(relay)
+                seats.open(control(author.recv(timeout=5))["open"])
+                host.send(client.HELLO)
+                assert waiting.wait(timeout=5)
+            assert closed.wait(timeout=6), "a disconnected socket must interrupt the 660 second read"
+            seats.command = BOT
+            with connect(url) as host:
+                host.send(relay)
+                seats.open(control(author.recv(timeout=5))["open"])
+                host.send(client.HELLO)
+                assert wire.strict_json_loads(host.recv(timeout=10))["bot"]["name"] == ENTRY.name
+    finally:
+        seats.close()
+
+
 def test_client_requires_consent_and_keeps_original_server(tmp_path):
     path = tmp_path / "key"
     with pytest.raises(SystemExit):
@@ -298,7 +368,37 @@ def test_no_clean_qualification_on_forfeit_or_missing_opponent(tmp_path):
     qualification.check_trials(tmp_path, ENTRY, {"first"})
 
 
-def test_real_outbound_seats_and_one_committed_attempt(service, repo, tmp_path, monkeypatch, capsys):
+def test_capacity_requires_all_four_greetings_together(monkeypatch):
+    ready = threading.Barrier(4)
+    live = set()
+
+    class Agent:
+        def __init__(self, command, **kwargs):
+            assert command == BOT
+
+        def __enter__(self):
+            live.add(self)
+            return self
+
+        def __exit__(self, *args):
+            live.remove(self)
+
+        def hello(self):
+            ready.wait(timeout=4)
+            return SimpleNamespace(bot=ENTRY)
+
+    monkeypatch.setattr(qualification, "AgentProcess", Agent)
+    spec = SimpleNamespace(command=BOT, name=ENTRY.name, version=ENTRY.version)
+    qualification.check_capacity(spec, 4, 5.0)
+    assert not live
+    spec.version = "changed"
+    with pytest.raises(Refused, match="identity"):
+        qualification.check_capacity(spec, 4, 5.0)
+    assert not live
+
+
+@pytest.mark.parametrize("case", ["publish", "interrupted", "validity"])
+def test_real_outbound_seats_and_one_committed_attempt(service, repo, tmp_path, monkeypatch, capsys, case):
     """A local bare origin, fixture engine and two references. No public APIs or production inputs."""
     folder, url = service
     roomy_machine(monkeypatch)
@@ -308,9 +408,9 @@ def test_real_outbound_seats_and_one_committed_attempt(service, repo, tmp_path, 
         monkeypatch.setattr(module, "check_board", definition.load_benchmark)
     for name, value in env(tmp_path).items():
         monkeypatch.setenv(name, value)
-    monkeypatch.setenv("SPELLBENCH_REMOTE_SEAT", sys.executable)
-    monkeypatch.setenv("FDN_ENTRIES", str(folder))
-    initial = _write_benchmark(tmp_path / "basic", deck_pool=["Burn"], workers=4,
+    store.write_json_atomic(repo / "benchmarks" / "local.json",
+                            {**ENVIRON, "SPELLBENCH_REMOTE_SEAT": sys.executable, "FDN_ENTRIES": str(folder)})
+    initial = _write_benchmark(tmp_path / "basic", deck_pool=["Burn"], workers=4, validity=UNIT,
                                bots=[_bot("uniform", "random", "baseline", seed=11),
                                      _bot("heuristic", "heuristic", "baseline")],
                                opponent_panel=["uniform", "heuristic"], evaluation_version="fixture-v1")
@@ -367,16 +467,78 @@ def test_real_outbound_seats_and_one_committed_attempt(service, repo, tmp_path, 
     assert worker.qualify_next(board, folder, evidence, stop, PLACEMENT, 0)
     assert request(folder, "lookup", ticket=ID)["status"] == "qualified"
     assert not worker.qualify_next(board, folder, evidence, stop, PLACEMENT, 0)
+    assert worker.main(["--board", str(board), "--service-dir", str(folder), "--evidence", str(evidence),
+                        "--stop-file", str(stop), "refresh", ID]) == 0
+    # A second proposal can be waiting before the first result is published.
+    other, next_id = replace(ENTRY, name="next-bot"), ticket("d" * 64)
+    proposal = qualification.proposal(board, folder, next_id, other)
+    store.write_json_atomic(evidence / next_id / "qualified.json", {
+        "ticket": next_id, "entry": other.public(),
+        "schedule": qualification.fingerprint(definition.parse_benchmark(proposal)),
+    })
     assert path.read_bytes() == before
     path.write_bytes((evidence / ID / "benchmark.json").read_bytes())
+    with pytest.raises(ValueError, match="not qualified"):
+        qualification.accepted(board, folder, evidence / ID, ID, replace(ENTRY, settings="changed"))
+    altered = json.loads(path.read_bytes())
+    altered["pairs_per_deck"] += 1
+    path.write_text(json.dumps(altered))
+    with pytest.raises(ValueError, match="not qualified"):
+        qualification.accepted(board, folder, evidence / ID, ID, ENTRY)
+    path.write_bytes((evidence / ID / "benchmark.json").read_bytes())
     assert panel.prepare_benchmark(board) == (ENTRY.name,)
+    assert panel.check_prepared(board, environ={}) == []
     assert path.read_bytes() == (evidence / ID / "benchmark.json").read_bytes()
     push("reviewed remote seat definition")
     attempt = commit.commit_run(board, date="2026-10-02", placement=PLACEMENT)
     name = attempt.run_dir.name
     with pytest.raises(ValueError, match="timestamp"):
         worker.play(board, folder, evidence, stop, 0, name, " ")
-    worker.play(board, folder, evidence, stop, 0, name, PROOF)
+    if case == "validity":
+        # A valid greeting followed by a mid-game disconnect in a committed
+        # attempt must not force the next entrant to replay this bot's blocks.
+        answer = client.Seats._answer
+
+        def drop(self, ws, bot, data, hello_id):
+            if wire.strict_json_loads(data)["request_type"] == "choose":
+                ws.close()
+                return
+            answer(self, ws, bot, data, hello_id)
+
+        monkeypatch.setattr(client.Seats, "_answer", drop)
+        worker.play(board, folder, evidence, stop, 0, name, PROOF)
+        assert request(folder, "lookup", ticket=ID)["status"] == "unrated"
+        assert outcome.result(timeout=10) == 1
+        push("publish failed fixture attempt")
+        assert name in definition.excluded_run_names(board)
+        previous = definition.load_benchmark(board)
+        with pytest.raises(definition.BenchmarkError, match="not replayed"):
+            panel.prepare_benchmark(board)
+        attempt_files = {f: f.read_bytes() for f in attempt.run_dir.iterdir() if f.is_file()}
+        qualification.refresh(board, folder, evidence / next_id, next_id, other)
+        path.write_bytes((evidence / next_id / "benchmark.json").read_bytes())
+        assert panel.check_prepared(board, environ={}) == []
+        assert panel.prepare_benchmark(board) == (other.name,)
+        assert name in definition.excluded_run_names(board)
+        with pytest.raises(definition.BenchmarkError, match="not replayed"):
+            panel.refuse_replay(board, previous)
+        assert all(f.read_bytes() == content for f, content in attempt_files.items())
+        return
+
+    def crash(service, work, identity, previous, state, result=None):
+        assert (previous, state) == ("playing", "awaiting_publication")
+        assert (work / "publication.json").exists() and not (work / "playing.json").exists()
+        raise InterruptedError("simulated crash before notification")
+
+    if case == "interrupted":
+        with monkeypatch.context() as context:
+            context.setattr(worker, "transition", crash)
+            with pytest.raises(InterruptedError, match="simulated crash"):
+                worker.play(board, folder, evidence, stop, 0, name, PROOF)
+        assert request(folder, "current") == {"ticket": ID, "status": "playing"}
+        worker.hold_interrupted(folder, evidence, ID)
+    else:
+        worker.play(board, folder, evidence, stop, 0, name, PROOF)
     assert request(folder, "lookup", ticket=ID)["status"] == "awaiting_publication"
     with pytest.raises(ValueError, match="unused ticket"):
         worker.play(board, folder, evidence, stop, 0, name, PROOF)
@@ -389,6 +551,11 @@ def test_real_outbound_seats_and_one_committed_attempt(service, repo, tmp_path, 
     assert final["status"] == "published" and final["result"]["run"] == name
     assert isinstance(final["result"]["elo_milli"], int)
     assert client.main([*command, "--status"]) == 0
+    qualification.refresh(board, folder, evidence / next_id, next_id, other)
+    path.write_bytes((evidence / next_id / "benchmark.json").read_bytes())
+    assert ENTRY.name in [bot.name for bot in definition.load_benchmark(board).bots]
+    assert panel.check_prepared(board, environ={}) == []
+    assert panel.prepare_benchmark(board) == (other.name,)
     captured = capsys.readouterr()
     assert "Elo " in captured.out
     artifacts = [f.read_bytes() for f in board.rglob("*") if f.is_file() and ".qualification-records" not in f.parts]

@@ -36,6 +36,10 @@ your side of each game.
 The queue skips disconnected entries. Reconnect with the **same command and
 key file**. Once play starts a dropped game can count as a forfeit. Reconnecting
 does not replay games or give more time. The clock includes network time.
+An offline entry waiting for its first check expires after 24 hours. If your
+entry expires or fails qualification, correct the problem and use a new key.
+Keep the old key to check the earlier status. The host limits new submissions
+per day. Reconnecting does not count as a new entry.
 To check an entry without starting the bot, use
 
 ```sh

@@ -198,15 +198,20 @@ def test_a_benchmark_run_and_its_replays_admit_a_relay(tmp_path: Path, certifica
 def test_a_rated_run_admits_a_relay(repo: Path, tmp_path: Path, certificate: tuple[Path, Path, str],
                                     one_land_server: remote_seat.SeatServer, monkeypatch) -> None:
     roomy_machine(monkeypatch)
-    remote = _remote_bot("one-land", one_land_server.port, certificate[2], _token_file(tmp_path))
+    token = _token_file(tmp_path)
+    remote = _remote_bot("one-land", one_land_server.port, certificate[2], token)
+    remote["command"][-2:] = ["--token-file=${SEAT_TOKEN_EXAMPLE}"]
     board = repo / "benchmarks/fake-pool"
     (board / "benchmark.json").write_bytes((_remote_board(tmp_path / "new", remote) / "benchmark.json").read_bytes())
     git(repo, "commit", "-qam", "a remote entrant")
     git(repo, "push", "-q", "origin", "HEAD:main")
-    environ = {**env(tmp_path), "SPELLBENCH_REMOTE_SEAT": sys.executable}
+    environ = {**env(tmp_path), "SPELLBENCH_REMOTE_SEAT": sys.executable, "SEAT_TOKEN_EXAMPLE": str(token)}
     name = commit_run(board, date="2026-10-01", placement=PLACEMENT, environ=environ).run_dir.name
     result = run_benchmark(board, run=name, proof=PROOF, environ=environ)
     assert result.failures == () and result.summary.games_forfeit == 0
+    assert result.summary.rated and manifest(result.run_dir)["isolation"]["self_reported"]
+    assert "--token-file=${SEAT_TOKEN_EXAMPLE}" in (result.run_dir / "config.json").read_text(encoding="utf-8")
+    assert not list((tmp_path / "pins").rglob(token.name))
 
 
 @pytest.mark.parametrize("command", [

@@ -70,10 +70,14 @@ class Entries:
         return [row[0] for row in self.db.execute("SELECT ticket FROM entries WHERE state='queued' ORDER BY rowid")
                 if row[0] in online]
 
+    def current(self) -> dict:
+        row = self.db.execute("SELECT ticket, state FROM entries WHERE state IN ('qualifying','playing')").fetchone()
+        return {"ticket": row[0], "status": row[1]} if row else {}
+
     def take(self, online, *, rated: str | None = None) -> dict:
         with self.db as db:
             db.execute("BEGIN IMMEDIATE")
-            if db.execute("SELECT 1 FROM entries WHERE state IN ('qualifying','playing')").fetchone():
+            if self.current():
                 return {}
             if rated is None:
                 waiting = self.queued(online)

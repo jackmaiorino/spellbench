@@ -119,6 +119,8 @@ class Broker:
 
     async def host(self, msg: dict) -> dict:
         role = msg["role"]
+        if role == "current":
+            return self.entries.current()
         if role == "lookup":
             return self.entries.read(key(msg["ticket"]))
         if role == "take":
@@ -154,7 +156,7 @@ class Broker:
             if role == "relay" and hmac.compare_digest(credential, self.relay):
                 return await self.play(ws, key(msg["ticket"]))
             if hmac.compare_digest(credential, self.worker):
-                return await ws.send(json.dumps(await self.host(msg)))
+                return await ws.send(json.dumps(await self.host(msg), ensure_ascii=False))
             raise Refused("Request refused.")
         except (ConnectionClosed, TimeoutError):
             return
@@ -190,6 +192,10 @@ def main() -> None:
     parser.add_argument("--daily", type=int, default=3)
     parser.add_argument("--behind-proxy", action="store_true", help="use X-Real-IP set by the local reverse proxy")
     args = parser.parse_args()
+    if not args.state.is_absolute():
+        parser.error("Use an absolute path for the private state directory.")
+    if any((p / ".git").exists() for p in (args.state.resolve(), *args.state.resolve().parents)):
+        parser.error("Keep private state outside the checkout.")
     if args.init:
         args.state.mkdir(mode=0o700)
         for name in ("worker.key", "relay.key"):
