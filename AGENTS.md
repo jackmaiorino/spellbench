@@ -2,6 +2,15 @@
 
 Use the maintainer's current assignment, standing instructions and repository contracts. Preserve engine/protocol pins, player-visible information boundaries, benchmark commitments, budgets, resource reservations and owned worktrees. Engineering integration does not establish rated admission or playing strength.
 
+Check the host's shared project instructions or worker handoff for
+[development queue](docs/host-slots.md#ordinary-local-builds-and-tests)
+enrollment and the launcher path. On enrolled hosts, use the installed queue
+for ordinary local builds and tests. Give workers the path, limits and
+applicable STOP files. Keep the command output, claim ID and final result.
+Resolve a hold or uncertain return with the operator before continuing.
+Leave the practice service, ladder, rated runs, pinned research, timing runs,
+production and hosted CI on their existing launchers.
+
 ## GitHub delivery and cleanup (the maintainer, 2026-10-05)
 
 Applies to mtg-kernel and spellbench, their worktrees and associated collaboration PRs. Assigned agents own the GitHub lifecycle through integration and tracker cleanup. The maintainer authorizes routine reviews, approvals, merges and closures within that scope without another permission request.

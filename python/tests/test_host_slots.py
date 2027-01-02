@@ -3058,7 +3058,10 @@ def _history_source(commit):
     """The upstream file at `commit`, or None only when git works here and the commit is confirmed absent (a shallow
     clone). A git that cannot run, times out or fails otherwise raises, so a broken probe fails visibly."""
     def git(*args):
-        return subprocess.run(["git", "-C", str(TOOLS), *args], capture_output=True, timeout=60)
+        # On Windows, restoring os.environ can drop an empty Git value from
+        # the inherited process environment while keeping it in the mapping.
+        return subprocess.run(["git", "-C", str(TOOLS), *args], env=os.environ.copy(),
+                              capture_output=True, timeout=60)
     if git("rev-parse", "--git-dir").returncode != 0:
         raise RuntimeError("git cannot read this checkout; the history probe cannot decide")
     if git("cat-file", "-e", f"{commit}^{{commit}}").returncode != 0:
@@ -3067,6 +3070,15 @@ def _history_source(commit):
     if source.returncode != 0:
         raise RuntimeError(f"git show failed for present commit {commit}: {source.stderr.decode(errors='replace')}")
     return source.stdout
+
+
+def test_history_probe_preserves_empty_git_config(monkeypatch):
+    # Append a harmless empty value without replacing the caller's Git settings.
+    index = int(os.environ.get("GIT_CONFIG_COUNT") or "0")
+    monkeypatch.setenv("GIT_CONFIG_COUNT", str(index + 1))
+    monkeypatch.setenv(f"GIT_CONFIG_KEY_{index}", "test.empty")
+    monkeypatch.setenv(f"GIT_CONFIG_VALUE_{index}", "")
+    assert _history_source("HEAD")
 
 
 def e2657b8c_engine():
