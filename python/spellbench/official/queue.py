@@ -11,6 +11,7 @@ from ..practice.session import address_group
 from .common import DAILY_LIMIT, DIFFERENT_ENTRY, FULL, NAME_TAKEN, UNKNOWN, Entry, Refused, key
 
 NEXT = {"qualifying": {"qualified", "declined", "held"},
+        "qualified": {"unrated"}, "held": {"unrated"},
         "playing": {"awaiting_publication", "unrated", "held"},
         "awaiting_publication": {"published"}}
 

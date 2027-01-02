@@ -53,6 +53,29 @@ def identity(command: list[str]) -> tuple[str, str]:
     return reply.bot.name, reply.bot.version
 
 
+class SeatProcess(wire.SubprocessPeer):
+    """Allow a socket close to interrupt a write to a bot that stopped reading."""
+
+    def __init__(self, command):
+        super().__init__(command, timeout_s=660)
+        self._writing = threading.Lock()
+        self._ending = threading.Event()
+
+    def write_line(self, payload: bytes) -> None:
+        with self._writing:
+            if self._ending.is_set():
+                raise Refused("The seat has closed.")
+            super().write_line(payload)
+
+    def close(self) -> None:
+        self._ending.set()
+        # A buffered stdin.close() waits on the writer's lock. Follow
+        # SubprocessPeer's timeout path and release a blocked writer first.
+        if self._writing.locked() and self._proc.poll() is None:
+            wire._kill_process_tree(self._proc)
+        super().close()
+
+
 class Seats:
     """Start only the local command. A new channel always gets a fresh process."""
 
@@ -110,7 +133,7 @@ class Seats:
                         if self.stopped:
                             return
                         answers = resources.enter_context(ThreadPoolExecutor(max_workers=1))
-                        bot = resources.enter_context(wire.SubprocessPeer(self.command, timeout_s=660))
+                        bot = resources.enter_context(SeatProcess(self.command))
                 else:
                     # The broker sends a new request only after our reply.
                     pending.result(timeout=2)

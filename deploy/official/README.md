@@ -73,7 +73,10 @@ worker qualify --placement "$PLACEMENT" --jobs "$JOBS" --wait "$WAIT"
 The worker takes one connected author at a time in arrival order. There is no
 approval command or per-author allowlist. It checks four greetings, then runs
 the existing guarded qualification against the fixed opponents with disposable
-secrets. All trial games must end naturally. The worker saves private evidence,
+secrets. All trial games must end naturally. An incompatible greeting or a
+confirmed entrant forfeit declines just that entry. A reference failure,
+an unexplained disagreement between worker counts or a host guard failure
+stops the batch for investigation. The worker saves private evidence,
 a receipt and a proposed benchmark.json under EVIDENCE/TICKET. The public
 board stays unchanged. Keep the service available during the review steps.
 
@@ -81,9 +84,11 @@ board stays unchanged. Keep the service available during the review steps.
 
 1. Finish or reveal the preceding attempt first. On the latest reviewed board
    run `worker refresh "$TICKET"` to bring the private proposal up to date.
-   This preserves credited entries and omits a previous service entrant only
-   if all its blocks failed the validity rule and it has no credited games.
-   The original run stays public and excluded. Its games cannot be repeated.
+   This preserves credited entries. A service entrant with no credited games
+   leaves the active roster if all its blocks failed validity or its commitment
+   ended in a published reveal. The worker finds the ticket in the definition
+   fixed by the original commitment. The attempt stays public and excluded.
+   Its games cannot be repeated.
    Copy only the refreshed benchmark.json to the board on your review branch
    and follow [panel preparation](../../docs/reference-panels.md).
    Check that only this entry is scheduled, that the settings match its receipt
@@ -111,7 +116,7 @@ board stays unchanged. Keep the service available during the review steps.
   the ticket if a claim reply was lost. Inspect host evidence before intervening.
   Never start a second copy to recover a notification.
 * For a lost worker acknowledgement use `worker resend "$TICKET" "$PREVIOUS"`
-  with qualifying, playing or awaiting_publication. This only resends the
+  with the previous state from EVIDENCE/TICKET/updates. This only resends the
   recorded status update. If no update exists and the worker and its children
   are confirmed stopped, use `worker hold-interrupted "$TICKET" --worker-stopped`
   to free the queue. If the host already saved a validated publication receipt,
@@ -119,4 +124,5 @@ board stays unchanged. Keep the service available during the review steps.
   result merges. Other interrupted attempts stay held.
 * Preserve the attempt and inspect the standard manifest or reveal. For an
   abandoned commitment without one follow `spellbench bench reveal` and the
-  normal publication checks. A hold never gives permission to repeat a run.
+  normal publication checks. When the reveal merges, use `worker confirm "$TICKET"`
+  to close the entry as unrated. A hold never gives permission to repeat a run.

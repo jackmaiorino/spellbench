@@ -12,6 +12,7 @@ from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
 from spellbench import wire
+from spellbench.arena import qualification as throughput
 from spellbench.arena import runner, store
 from spellbench.arena.config import TournamentConfig, TournamentError
 from spellbench.arena.manifest import isolation_record
@@ -167,7 +168,8 @@ def test_concurrent_claims_and_private_status(service):
     assert request(folder, "current") == {}
 
 
-def test_worker_skips_incompatible_author_and_holds_on_host_failure(service, tmp_path, monkeypatch):
+@pytest.mark.parametrize("fault", ["engine", "reserve", "unexplained mismatch", "cleanup"])
+def test_worker_skips_incompatible_author_and_holds_on_host_failure(service, tmp_path, monkeypatch, fault):
     folder, url = service
     board = REPO / "benchmarks" / BOARD
     other = replace(ENTRY, name="other", settings="🎴" * 600, author="🃏" * 64, version="🎲" * 64)
@@ -177,9 +179,20 @@ def test_worker_skips_incompatible_author_and_holds_on_host_failure(service, tmp
         visited.append(entry)
         if entry == ENTRY:
             raise TournamentError(f"preflight: bot {entry.name!r}: requires an unavailable feature")
-        raise TournamentError("preflight: the engine could not start")
+        if fault == "engine":
+            raise TournamentError("preflight: the engine could not start")
+        if fault == "reserve":
+            raise run.ThroughputError("The projection would breach the storage reserve.")
+        mismatch = run.ThroughputError("worker counts changed the results of identical games (game 0) "
+                                       "that one worker reproduces; refusing to parallelize")
+        if fault == "cleanup":
+            mismatch.add_note("qualification finalization failed")
+        raise mismatch
 
     monkeypatch.setattr(worker, "qualify", check)
+    # A forfeit must not conceal a separate storage or cleanup failure.
+    if fault in ("cleanup", "reserve"):
+        monkeypatch.setattr(worker, "entrant_forfeited", lambda *args: True)
     with connect(url) as first, connect(url) as second:
         first.send(json.dumps(dict(role="join", entry=ENTRY.public(), key=SECRET)))
         assert control(first.recv(timeout=5))["position"] == 1
@@ -187,7 +200,7 @@ def test_worker_skips_incompatible_author_and_holds_on_host_failure(service, tmp
         assert control(second.recv(timeout=5))["position"] == 2
         options = ["--board", str(board), "--service-dir", str(folder), "--evidence", str(tmp_path),
                    "--stop-file", str(tmp_path / "STOP"), "qualify", "--jobs", "2", "--placement", PLACEMENT]
-        with pytest.raises(TournamentError, match="the engine"):
+        with pytest.raises(TournamentError if fault == "engine" else run.ThroughputError):
             worker.main(options)
     assert visited == [ENTRY, other]
     assert rpc(url, role="status", key=SECRET)["status"] == "declined"
@@ -266,21 +279,46 @@ def test_dropped_game_cannot_be_attached_again_and_stopped_claim_is_held(service
         worker.hold_interrupted(folder, tmp_path, ID)
 
 
-def test_host_timeout_releases_a_stalled_local_bot_and_allows_another_seat(service, monkeypatch):
+@pytest.mark.parametrize("blocked", ["read", "write"])
+def test_host_timeout_releases_a_stalled_local_bot_and_allows_another_seat(service, monkeypatch, blocked):
     folder, url = service
     waiting, closed = threading.Event(), threading.Event()
 
-    class TrackingPeer(wire.SubprocessPeer):
+    class TrackingPeer(client.SeatProcess):
         def read_line(self):
-            waiting.set()
+            if blocked == "read":
+                waiting.set()
             return super().read_line()
+
+        def write_line(self, payload):
+            if blocked == "write" and len(payload) > 1024:
+                # Signal only from inside the underlying, locked write.
+                original = self._proc.stdin
+
+                class FullPipe:
+                    def write(self, data):
+                        waiting.set()
+                        return original.write(data)
+
+                    flush = original.flush
+                    close = original.close
+
+                self._proc.stdin = FullPipe()
+            super().write_line(payload)
 
         def close(self):
             super().close()
             closed.set()
 
-    monkeypatch.setattr(wire, "SubprocessPeer", TrackingPeer)
-    seats = client.Seats(url, SECRET, ENTRY, [sys.executable, "-c", "import sys; sys.stdin.read()"])
+    monkeypatch.setattr(client, "SeatProcess", TrackingPeer)
+    command = [sys.executable, "-c", "import sys; sys.stdin.read()"]
+    if blocked == "write":
+        hello = {"protocol": "spellbench/v2", "request_id": "local", "response_type": "hello_ok",
+                 "bot": {"name": ENTRY.name, "version": ENTRY.version}}
+        command = [sys.executable, "-c",
+                   "import sys, time; sys.stdin.readline(); print(sys.argv[1], flush=True); time.sleep(20)",
+                   json.dumps(hello)]
+    seats = client.Seats(url, SECRET, ENTRY, command)
     try:
         with connect(url) as author:
             author.send(json.dumps(dict(role="join", key=SECRET, entry=ENTRY.public())))
@@ -292,8 +330,11 @@ def test_host_timeout_releases_a_stalled_local_bot_and_allows_another_seat(servi
                 host.send(relay)
                 seats.open(control(author.recv(timeout=5))["open"])
                 host.send(client.HELLO)
+                if blocked == "write":
+                    assert wire.strict_json_loads(host.recv(timeout=10))["bot"]["name"] == ENTRY.name
+                    host.send(b"x" * (2 * 1024 * 1024))
                 assert waiting.wait(timeout=5)
-            assert closed.wait(timeout=6), "a disconnected socket must interrupt the 660 second read"
+            assert closed.wait(timeout=6), "a disconnected socket must interrupt the 660 second pipe operation"
             seats.command = BOT
             with connect(url) as host:
                 host.send(relay)
@@ -360,7 +401,7 @@ def test_no_clean_qualification_on_forfeit_or_missing_opponent(tmp_path):
         path.write_text(json.dumps({"requested_games": 1,
                                    "game_timings": [{"classification": end, "bots": [ENTRY.name, "first"]}]}))
     record("forfeit")
-    with pytest.raises(Refused):
+    with pytest.raises(ValueError, match="without a confirmed entrant forfeit"):
         qualification.check_trials(tmp_path, ENTRY, {"first"})
     record("natural")
     with pytest.raises(ValueError, match="cover"):
@@ -397,7 +438,16 @@ def test_capacity_requires_all_four_greetings_together(monkeypatch):
     assert not live
 
 
-@pytest.mark.parametrize("case", ["publish", "interrupted", "validity"])
+def drop_on_choice(answer):
+    def drop(self, ws, bot, data, hello_id):
+        if wire.strict_json_loads(data)["request_type"] == "choose":
+            ws.close()
+            return
+        answer(self, ws, bot, data, hello_id)
+    return drop
+
+
+@pytest.mark.parametrize("case", ["publish", "interrupted", "validity", "reveal", "parallel"])
 def test_real_outbound_seats_and_one_committed_attempt(service, repo, tmp_path, monkeypatch, capsys, case):
     """A local bare origin, fixture engine and two references. No public APIs or production inputs."""
     folder, url = service
@@ -464,6 +514,34 @@ def test_real_outbound_seats_and_one_committed_attempt(service, repo, tmp_path, 
     with pytest.raises(RuntimeError, match="stopped"):
         worker.qualify_next(board, folder, evidence, stop, PLACEMENT, 0)
     stop.unlink()
+    if case == "parallel":
+        # Force the two-worker comparison on the tiny fixture. Serial play
+        # succeeds twice. Only the parallel trial has a transport forfeit.
+        def compare(config, **kwargs):
+            play = run.qualification_play(config, storage_dir=evidence / ID, files=kwargs["files"])
+            try:
+                indices = (0, 1)
+                _, serial = throughput._trial(play, 1, indices)
+                with monkeypatch.context() as context:
+                    context.setattr(client.Seats, "_answer", drop_on_choice(client.Seats._answer))
+                    _, parallel = throughput._trial(play, 2, indices)
+                throughput._outputs(play, indices, [serial, parallel])
+                pytest.fail("the launcher must refuse differing results")
+            finally:
+                play.finish()
+
+        monkeypatch.setattr(run, "plan_for", compare)
+        with connect(url) as other:
+            other.send(json.dumps(dict(role="join", entry=replace(ENTRY, name="next").public(), key="d" * 64)))
+            assert control(other.recv(timeout=5))["position"] == 2
+            assert worker.qualify_next(board, folder, evidence, stop, PLACEMENT, 0)
+            assert outcome.result(timeout=10) == 1
+            assert request(folder, "lookup", ticket=ID)["status"] == "declined"
+            assert not (evidence / ID / "qualified.json").exists()
+            assert qualification.entrant_forfeited(evidence / ID, ENTRY)
+            assert not qualification.entrant_forfeited(evidence / ID, replace(ENTRY, name="heuristic"))
+            assert request(folder, "take")["ticket"] == ticket("d" * 64)
+        return
     assert worker.qualify_next(board, folder, evidence, stop, PLACEMENT, 0)
     assert request(folder, "lookup", ticket=ID)["status"] == "qualified"
     assert not worker.qualify_next(board, folder, evidence, stop, PLACEMENT, 0)
@@ -494,18 +572,32 @@ def test_real_outbound_seats_and_one_committed_attempt(service, repo, tmp_path, 
     name = attempt.run_dir.name
     with pytest.raises(ValueError, match="timestamp"):
         worker.play(board, folder, evidence, stop, 0, name, " ")
+    if case == "reveal":
+        original = (evidence / ID / "qualified.json").read_bytes()
+        reveal = commit.reveal_run(attempt.run_dir, benchmark_id=BOARD, reason="interrupted")
+        with pytest.raises(ValueError, match="public default branch"):
+            worker.confirm(board, folder, evidence, ID)
+        assert request(folder, "lookup", ticket=ID)["status"] == "qualified"
+        push("publish interrupted attempt without a manifest")
+        assert qualification.revealed_tickets(board) == {ID}
+        with pytest.raises(ValueError, match="already been revealed"):
+            qualification.accepted(board, folder, evidence / ID, ID, ENTRY)
+        worker.confirm(board, folder, evidence, ID)
+        assert outcome.result(timeout=10) == 1
+        assert request(folder, "lookup", ticket=ID)["status"] == "unrated"
+        assert (evidence / ID / "qualified.json").read_bytes() == original
+        old = reveal.read_bytes()
+        qualification.refresh(board, folder, evidence / next_id, next_id, other)
+        path.write_bytes((evidence / next_id / "benchmark.json").read_bytes())
+        assert panel.check_prepared(board, environ={}) == []
+        assert panel.prepare_benchmark(board) == (other.name,)
+        assert reveal.read_bytes() == old
+        assert qualification.revealed_tickets(board) == {ID}
+        return
     if case == "validity":
         # A valid greeting followed by a mid-game disconnect in a committed
         # attempt must not force the next entrant to replay this bot's blocks.
-        answer = client.Seats._answer
-
-        def drop(self, ws, bot, data, hello_id):
-            if wire.strict_json_loads(data)["request_type"] == "choose":
-                ws.close()
-                return
-            answer(self, ws, bot, data, hello_id)
-
-        monkeypatch.setattr(client.Seats, "_answer", drop)
+        monkeypatch.setattr(client.Seats, "_answer", drop_on_choice(client.Seats._answer))
         worker.play(board, folder, evidence, stop, 0, name, PROOF)
         assert request(folder, "lookup", ticket=ID)["status"] == "unrated"
         assert outcome.result(timeout=10) == 1
@@ -527,7 +619,7 @@ def test_real_outbound_seats_and_one_committed_attempt(service, repo, tmp_path, 
 
     def crash(service, work, identity, previous, state, result=None):
         assert (previous, state) == ("playing", "awaiting_publication")
-        assert (work / "publication.json").exists() and not (work / "playing.json").exists()
+        assert (work / "publication.json").exists() and not (work / "updates" / "playing.json").exists()
         raise InterruptedError("simulated crash before notification")
 
     if case == "interrupted":

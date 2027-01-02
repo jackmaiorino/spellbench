@@ -11,14 +11,17 @@ from ..arena.config import TournamentError
 from ..arena.validate import validate_tournament_dir
 from ..bench import commit, definition, panel, run
 from .common import BOARD, Entry, Refused, host_config, key, request, submission
-from .qualification import accepted, check_board, check_capacity, check_stop, qualify, refresh
+from .qualification import (
+    accepted, check_board, check_capacity, check_stop, entrant_forfeited, qualify, refresh, require_public_files,
+    revealed_tickets,
+)
 
 
 def transition(service: Path, work: Path, identity: str, previous: str, state: str, result=None) -> None:
     # Write intent first. A lost reply is recovered by sending the same transition,
     # never by replaying the work. Only this host writes the journal.
     record = dict(ticket=identity, previous=previous, state=state, result=result)
-    store.write_json_atomic(work / f"{previous}.json", record)
+    store.write_json_atomic(work / "updates" / f"{previous}.json", record)
     request(service, "finish", **record)
 
 
@@ -30,7 +33,7 @@ def hold_interrupted(service: Path, evidence: Path, identity: str) -> None:
         raise ValueError("No running claim.")
     work = evidence / key(identity)
     work.mkdir(mode=0o700, exist_ok=True)
-    if (work / f"{previous}.json").exists():
+    if (work / "updates" / f"{previous}.json").exists():
         raise ValueError("A terminal update exists. Use resend instead.")
     if previous == "playing" and (work / "publication.json").is_file():
         # A crash between validating the snapshot and journalling the
@@ -73,8 +76,15 @@ def qualify_next(board: Path, service: Path, evidence: Path, stop: Path, placeme
         except TournamentError as exc:
             # Preflight attributes an incompatible greeting or unmet requirement
             # to one specific bot. Every other preflight error stops this host.
-            if str(exc).startswith(f"preflight: bot {entry.name!r}: "):
+            if str(exc).startswith(f"preflight: bot {entry.name!r}: ") and not getattr(exc, "__notes__", None):
                 raise Refused("The bot failed preflight.") from None
+            raise
+        except run.ThroughputError as exc:
+            # The launcher can reject different serial and parallel outcomes
+            # before check_trials runs. Never absorb a guard or cleanup error.
+            if (str(exc).startswith("worker counts changed the results of identical games (")
+                    and not getattr(exc, "__notes__", None) and entrant_forfeited(work, entry)):
+                raise Refused("The entry forfeited during the worker comparison.") from None
             raise
     except Refused:
         state = "declined"
@@ -149,14 +159,22 @@ def published(folder: Path, tip: str) -> dict:
     files = [store.MANIFEST_NAME, *(row["path"] for row in manifest["files"])]
     if not manifest["run"]["rated"] or manifest["run"]["benchmark_id"] != BOARD:
         raise ValueError("Expected a rated Foundations result.")
-    if (commit._git(folder, "ls-files", "--error-unmatch", "--", *files).returncode
-            or commit._git(folder, "diff", "--quiet", tip, "--", *files).returncode):
-        raise ValueError("The result files do not match the public default branch.")
+    require_public_files(folder, tip, files)
     return manifest
 
 
 def confirm(board: Path, service: Path, evidence: Path, identity: str) -> None:
     work = evidence / key(identity)
+    if not (work / "publication.json").exists():
+        if identity not in revealed_tickets(board):
+            raise ValueError("Expected a validated result or a published reveal for this ticket.")
+        state = request(service, "lookup", ticket=identity)["status"]
+        if state == "unrated":
+            return
+        if state not in ("qualified", "held"):
+            raise ValueError("Reconcile the running claim before confirming a reveal.")
+        transition(service, work, identity, state, "unrated")
+        return
     receipt = store.read_json(work / "publication.json")
     name, snapshot = receipt["run"], receipt["snapshot"]
     definition.run_sort_key(name)
@@ -203,7 +221,7 @@ def main(argv=None) -> int:
     hold.add_argument("--worker-stopped", required=True, action="store_true")
     resend = actions.add_parser("resend", help="recover a lost status update without rerunning anything")
     resend.add_argument("ticket", type=key)
-    resend.add_argument("previous", choices=("qualifying", "playing", "awaiting_publication"))
+    resend.add_argument("previous", choices=("qualifying", "qualified", "playing", "held", "awaiting_publication"))
     args = parser.parse_args(argv)
     board, service, evidence = (p.resolve(strict=True) for p in (args.board, args.service_dir, args.evidence))
     if not evidence.is_dir() or any(commit._enclosing_repository(p) for p in (service, evidence)):
@@ -230,7 +248,7 @@ def main(argv=None) -> int:
     elif args.action == "hold-interrupted":
         hold_interrupted(service, evidence, args.ticket)
     else:
-        journal = store.read_json(evidence / args.ticket / f"{args.previous}.json")
+        journal = store.read_json(evidence / args.ticket / "updates" / f"{args.previous}.json")
         if journal["ticket"] != args.ticket or journal["previous"] != args.previous:
             raise ValueError("The saved update is for a different attempt.")
         request(service, "finish", **journal)

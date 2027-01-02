@@ -9,11 +9,14 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
 
+from .. import wire
 from ..arena import runner, snapshot, store
 from ..arena.drivers import bot_environment
+from ..arena.ledger import LedgerRow
 from ..arena.manifest import isolation_refusals
 from ..arena.qualification import record_evidence
-from ..bench import definition, panel, pinning, run
+from ..arena.validate import check_reveal
+from ..bench import commit, definition, panel, pinning, run
 from ..errors import TransportError
 from ..host.agent_process import AgentProcess
 from ..host.seat import SeatFailure
@@ -35,23 +38,53 @@ def check_stop(path: Path) -> None:
         raise RuntimeError("Entry host stopped.")
 
 
-def failed_entries(board: Path, base: definition.Benchmark) -> set[str]:
+def require_public_files(folder: Path, tip: str, files: list[str]) -> None:
+    if (commit._git(folder, "ls-files", "--error-unmatch", "--", *files).returncode
+            or commit._git(folder, "diff", "--quiet", tip, "--", *files).returncode):
+        raise ValueError("The result files do not match the public default branch.")
+
+
+def revealed_tickets(board: Path) -> set[str]:
+    """A reveal has no roster. Read it from the commit that fixed that run."""
+    tickets = set()
+    for folder in definition.unpublished_runs(board):
+        if not (folder / commit.REVEAL_NAME).is_file():
+            continue
+        if check_reveal(folder):
+            raise ValueError("Invalid reveal. Reconcile the attempt first.")
+        commit._commitment_of(folder, BOARD)
+        revision = commit.pushed_commit(folder)
+        tip = commit._remote_tip(board, commit._default_branch(board))
+        require_public_files(folder, tip, [store.COMMITMENT_NAME, commit.REVEAL_NAME])
+        saved = commit._git(board, "show", f"{revision}:./{definition.BENCHMARK_FILE}")
+        if saved.returncode:
+            raise ValueError("Could not read the committed definition for the revealed run.")
+        frozen = wire.strict_json_loads(saved.stdout)
+        targets = frozen.get("evaluation_targets", [])
+        for bot in frozen["bots"]:
+            if bot["name"] in targets and (identity := submission(bot)):
+                tickets.add(identity)
+    return tickets
+
+
+def retired_entries(board: Path, base: definition.Benchmark, revealed: set[str]) -> set[str]:
     """Retire only unsuccessful service entries, never a credited block or a reference.
 
     Preparation schedules missing matchups for every active entrant, and
-    must refuse to schedule a committed validity failure a second time.
+    must never reschedule a failed or revealed attempt.
     The original definition and all attempts stay in the public history.
     """
-    entrants = {bot.name for bot in base.bots if submission(bot.entry)}
+    entrants = {bot.name: identity for bot in base.bots if (identity := submission(bot.entry))}
     if not entrants:
         return set()
     desired = panel.full_config(base)
     failed = panel.failed_attempts(board, desired)
-    if not failed:
+    if not failed and not revealed:
         return set()
     selected = snapshot.select_blocks(desired, panel.sources(board, base), barred=failed)
     return {name for name in panel.pending_entrants(desired, selected)
-            if name in entrants and all(tuple(sorted((name, ref))) in failed for ref in base.opponent_panel)}
+            if name in entrants and (entrants[name] in revealed or
+                                     all(tuple(sorted((name, ref))) in failed for ref in base.opponent_panel))}
 
 
 def candidate(board: Path, entry: Entry, identity: str) -> dict:
@@ -60,8 +93,6 @@ def candidate(board: Path, entry: Entry, identity: str) -> dict:
     if any(bot.name.casefold() == entry.name.casefold() for bot in base.bots):
         raise Refused("That name already appears on this board.")
     doc = definition._read_json(board / definition.BENCHMARK_FILE)
-    retired = failed_entries(board, base)
-    doc["bots"] = [bot for bot in doc["bots"] if bot["name"] not in retired]
     doc["bots"].append(entry.bot(identity))
     doc["evaluation_targets"] = [entry.name]
     doc.pop("evaluation_matchups", None)
@@ -103,6 +134,23 @@ def fingerprint(benchmark: definition.Benchmark) -> str:
     return hashlib.sha256(store.canonical_bytes(public)).hexdigest()
 
 
+def entrant_forfeited(work: Path, entry: Entry) -> bool:
+    """Attribute failure only from the host ledger, with no other failed seats or halts."""
+    found = False
+    for path in (work / ".qualification-records").glob("qualification-*/trial-*-workers-*.jsonl"):
+        for document in store.read_jsonl(path):
+            row = LedgerRow.from_json(document)
+            if row.classification == "natural":
+                continue
+            if row.classification != "forfeit" or row.adjudication is None:
+                return False
+            loser = next(seat for seat in row.seats if seat.seat == row.adjudication.loser_seat)
+            if (loser.name, loser.version) != (entry.name, entry.version):
+                return False
+            found = True
+    return found
+
+
 def check_trials(work: Path, entry: Entry, expected: set[str]) -> None:
     # Qualification throughput counts forfeits as work. They cannot demonstrate readiness.
     opponents = set()
@@ -112,8 +160,12 @@ def check_trials(work: Path, entry: Entry, expected: set[str]) -> None:
         if len(games) != summary["requested_games"] or not games:
             raise ValueError("Incomplete qualification trial.")
         for game in games:
-            if game["classification"] != "natural" or entry.name not in game["bots"]:
-                raise Refused("Qualification did not finish naturally.")
+            if entry.name not in game["bots"]:
+                raise ValueError("The entry is missing from the qualification trial.")
+            if game["classification"] != "natural":
+                if entrant_forfeited(work, entry):
+                    raise Refused("The entry forfeited a qualification game.")
+                raise ValueError("Qualification failed without a confirmed entrant forfeit.")
             opponents.update(set(game["bots"]) - {entry.name})
     if opponents != expected:
         raise ValueError("Qualification did not cover the fixed reference panel.")
@@ -135,7 +187,12 @@ def save_proposal(work: Path, doc: dict) -> None:
 
 def refresh(board: Path, service: Path, work: Path, identity: str, entry: Entry) -> None:
     """Incorporate other authors' completed attempts without changing this qualification."""
+    revealed = revealed_tickets(board)
+    if identity in revealed:
+        raise ValueError("This entry's commitment has already been revealed.")
+    retired = retired_entries(board, check_board(board), revealed)
     doc = proposal(board, service, identity, entry)
+    doc["bots"] = [bot for bot in doc["bots"] if bot["name"] not in retired]
     benchmark = definition.parse_benchmark(doc)
     check_receipt(work, identity, entry, benchmark)
     panel.refuse_replay(board, benchmark)
@@ -206,6 +263,8 @@ def accepted(board: Path, service: Path, work: Path, identity: str, entry: Entry
     """Only the qualified schedule can use this ticket. Load the reviewed board afresh."""
     benchmark = check_board(board)
     check_receipt(work, identity, entry, benchmark)
+    if identity in revealed_tickets(board):
+        raise ValueError("This entry's commitment has already been revealed.")
     document = definition._read_json(board / definition.BENCHMARK_FILE)
     bot = next(b for b in document["bots"] if b["name"] == entry.name)
     if {k: v for k, v in bot.items() if k != "evaluation_identity"} != entry.bot(identity):
