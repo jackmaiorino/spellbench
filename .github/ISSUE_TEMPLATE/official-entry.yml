@@ -5,7 +5,11 @@ body:
   - type: markdown
     attributes:
       value: |
-        A maintainer will review your entry, qualify it and agree on a schedule
+        For Foundations, check [self-service entry availability](https://github.com/jackmaiorino/spellbench/blob/main/docs/official-foundations.md).
+        When the service is available, the outbound client can qualify your bot
+        without an issue or a booking.
+
+        If you use this form, a maintainer will review your entry, qualify it and agree on a schedule
         with you. The operator must publish a separate benchmark commitment
         before the first game. Practice results never enter Elo.
 

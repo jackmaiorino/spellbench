@@ -1,5 +1,6 @@
 # Remote seats
 
+For automatic Foundations qualification, check the [outbound entry guide](official-foundations.md).
 For a quick private game, use the [practice client](practice.md).
 It connects out from your machine and needs no public endpoint. The setup
 below applies to operator-run seats, including a
@@ -62,8 +63,13 @@ A bot entry is a remote seat when its command starts with exactly:
 
 ```json
 ["${SPELLBENCH_REMOTE_SEAT}", "-m", "spellbench.remote_seat", "relay",
- "--endpoint", "bots.example.org:7443", "--server-sha256", "<pin>", "--token-file", "${SEAT_TOKEN_EXAMPLE}"]
+ "--endpoint", "bots.example.org:7443", "--server-sha256", "<pin>", "--token-file=${SEAT_TOKEN_EXAMPLE}"]
 ```
+
+Keep the token option and placeholder together in a single argument.
+The benchmark runner copies standalone file arguments into its pin store.
+This example is for panels. Ladders require every placeholder argument to
+name a regular file and cannot use this private option.
 
 Set `SPELLBENCH_REMOTE_SEAT` to the arena's own Python, in the environment or in `benchmarks/local.json`. Point each seat's token-file placeholder at a file outside Git. The manifest records the entry as `remote-self-reported`, and the isolation rule admits it whatever its owner, because nothing of the author's runs on the host. A command that starts with the placeholder but is not followed by the relay is an ordinary unsandboxed subprocess. Unless its owner is on the allowlist, it is refused.
 

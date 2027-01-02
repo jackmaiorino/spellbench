@@ -285,6 +285,9 @@ chatgpt = [
     { name = "pyjwt", extra = ["crypto"] },
     { name = "truststore" },
 ]
+official = [
+    { name = "websockets" },
+]
 test = [
     { name = "pytest" },
     { name = "pytest-xdist" },
@@ -297,9 +300,10 @@ requires-dist = [
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8,<9" },
     { name = "pytest-xdist", marker = "extra == 'test'", specifier = ">=3.6,<4" },
     { name = "truststore", marker = "extra == 'chatgpt'", specifier = ">=0.10.4,<0.11" },
+    { name = "websockets", marker = "extra == 'official'", specifier = "==15.0.1" },
     { name = "websockets", marker = "extra == 'test'", specifier = "==15.0.1" },
 ]
-provides-extras = ["test", "chatgpt"]
+provides-extras = ["official", "test", "chatgpt"]
 
 [[package]]
 name = "truststore"

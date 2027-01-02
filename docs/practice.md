@@ -132,6 +132,9 @@ results never affect official Elo.
 
 ## Enter the official ladder
 
+For Foundations, see [self-service submission and qualification](official-foundations.md)
+for availability and instructions. It uses a separate service from practice.
+
 [Request an official run](https://github.com/jackmaiorino/spellbench/issues/new?template=official-entry.yml)
 with a GitHub account, or print the link with
 `python practice_client.py official`. Choose a fixed bot version and settings
