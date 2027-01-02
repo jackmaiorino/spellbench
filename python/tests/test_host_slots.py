@@ -3074,7 +3074,7 @@ def _history_source(commit):
 
 def test_history_probe_preserves_empty_git_config(monkeypatch):
     # Append a harmless empty value without replacing the caller's Git settings.
-    index = int(os.environ.get("GIT_CONFIG_COUNT", "0"))
+    index = int(os.environ.get("GIT_CONFIG_COUNT") or "0")
     monkeypatch.setenv("GIT_CONFIG_COUNT", str(index + 1))
     monkeypatch.setenv(f"GIT_CONFIG_KEY_{index}", "test.empty")
     monkeypatch.setenv(f"GIT_CONFIG_VALUE_{index}", "")
